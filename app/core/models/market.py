@@ -1,0 +1,69 @@
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+
+@dataclass(frozen=True)
+class Candle:
+    symbol: str
+    timeframe: str
+    open_time: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    close_time: datetime | None = None
+    is_closed: bool = True
+
+    @classmethod
+    def from_close(
+        cls,
+        close: float,
+        symbol: str = "BTCUSDT",
+        timeframe: str = "1m",
+    ) -> "Candle":
+        now = datetime.now(timezone.utc)
+        return cls(
+            symbol=symbol,
+            timeframe=timeframe,
+            open_time=now,
+            close_time=now,
+            open=close,
+            high=close,
+            low=close,
+            close=close,
+            volume=0.0,
+        )
+
+
+@dataclass(frozen=True)
+class MarketSnapshot:
+    prices: dict[str, float]
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    spreads: dict[str, float] = field(default_factory=dict)
+
+    def get_price(self, symbol: str) -> float:
+        if symbol not in self.prices:
+            raise KeyError(f"No market price available for {symbol}")
+        return self.prices[symbol]
+
+    def get_spread(self, symbol: str) -> float | None:
+        return self.spreads.get(symbol)
+
+
+class Market:
+    def __init__(self, prices: dict[str, float] | None = None):
+        self.prices = prices or {}
+
+    def get_price(self, symbol: str) -> float:
+        if symbol not in self.prices:
+            raise KeyError(f"No market price available for {symbol}")
+        return self.prices[symbol]
+
+    def update_price(self, symbol: str, price: float):
+        self.prices[symbol] = price
+
+    def snapshot(self) -> MarketSnapshot:
+        return MarketSnapshot(prices=dict(self.prices))
+
+

@@ -1,0 +1,90 @@
+from abc import ABC, abstractmethod
+
+from app.core.models.orders import Fill, OrderAck, OrderRequest
+
+class Broker(ABC):
+    """
+    Abstract base class for implementing a broker interface. 
+    Brokers are responsible for handling connections, managing orders, and retrieving market data.
+    """
+
+    @abstractmethod
+    def connect(self) -> None:
+        """
+        Establish a connection to the broker's API or trading platform.
+        """
+        pass
+
+    @abstractmethod
+    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
+        """
+        Retrieve the order book for a specific trading symbol.
+
+        Args:
+            symbol (str): The trading pair symbol (e.g., 'BTC/USD').
+            limit (int): The maximum number of entries to retrieve (default is 20).
+
+        Returns:
+            dict: A dictionary containing the order book data.
+        """
+        pass
+
+    @abstractmethod
+    def get_balance(self) -> dict[str, float]:
+        """
+        Retrieve the account balance for all assets.
+
+        Returns:
+            dict[str, float]: A dictionary mapping asset symbols to their respective balances.
+        """
+        pass
+
+    @abstractmethod
+    def get_ticker(self, symbol: str) -> float:
+        """
+        Retrieve the latest price ticker for a specific trading symbol.
+
+        Args:
+            symbol (str): The trading pair symbol (e.g., 'BTC/USD').
+
+        Returns:
+            float: The latest price of the trading pair.
+        """
+        pass
+
+    @abstractmethod
+    def place_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        """
+        Place a new order in the market.
+
+        Args:
+            order (OrderRequest): The order request object containing order details.
+
+        Returns:
+            tuple[OrderAck, list[Fill]]: A tuple containing the order acknowledgment and a list of fills.
+        """
+        pass
+
+    @abstractmethod
+    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+        """
+        Cancel an existing order.
+
+        Args:
+            symbol (str): The trading pair symbol (e.g., 'BTC/USD').
+            order_id (str): The unique identifier of the order to cancel.
+
+        Returns:
+            OrderAck: An acknowledgment of the canceled order.
+        """
+        pass
+
+    @abstractmethod
+    def get_positions(self) -> dict:
+        """
+        Retrieve the current open positions.
+
+        Returns:
+            dict: A dictionary containing details of open positions.
+        """
+        pass

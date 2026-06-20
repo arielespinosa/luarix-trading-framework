@@ -1,23 +1,7 @@
-"""
-smc_indicator.py
-
-Python translation of the LuxAlgo Smart Money Concepts Pine Script indicator.
-
-Execution model: bar-by-bar loop that mirrors Pine Script's implicit per-bar
-execution, preserving all 'var' persistent state across bars.
-
-Visualization functions (draw*, fairValueGapBox) are intentionally omitted.
-Only the calculation / detection logic is implemented.
-"""
-
-from __future__ import annotations
-
-import math
-from typing import List, Optional
-
 import numpy as np
 import pandas as pd
-
+import math
+from typing import List, Optional
 from app.tradingview.constants import (
     ATR,
     BEARISH,
@@ -41,6 +25,66 @@ from app.tradingview.types import (
 )
 
 
+# ---------------------------------------------------------------------------
+# Existing indicator
+# ---------------------------------------------------------------------------
+
+def stochastic_oscillator(
+    df: pd.DataFrame,
+    length: int = 14,
+    d_length: int = 3,
+    upper_trigger: float = 80.0,
+    lower_trigger: float = 20.0,
+) -> pd.DataFrame:
+    """
+    Stochastic Oscillator (port directo del Pine Script v3).
+
+    Pine Script equivalencias:
+        lowVal  = lowest(low, length)      → rolling min de low
+        highVal = highest(high, length)    → rolling max de high
+        slowK   = ((close - lowVal) / (highVal - lowVal)) * 100
+        fastD   = sma(slowK, dLength)
+
+    Args:
+        df:            DataFrame OHLCV con columnas 'high', 'low', 'close'.
+        length:        Ventana del oscilador (default 14).
+        d_length:      Ventana del suavizado D (default 3).
+        upper_trigger: Nivel de sobrecompra (default 80).
+        lower_trigger: Nivel de sobreventa  (default 20).
+
+    Returns:
+        DataFrame con columnas:
+            slow_k        – línea %K cruda
+            fast_d        – línea %D (SMA de slow_k)
+            upper_trigger – escalar repetido (sobrecompra)
+            lower_trigger – escalar repetido (sobreventa)
+    """
+    low_val  = df["low"].rolling(length).min()
+    high_val = df["high"].rolling(length).max()
+
+    slow_k = ((df["close"] - low_val) / (high_val - low_val)) * 100
+    fast_d = slow_k.rolling(d_length).mean()
+
+    return pd.DataFrame({
+        "slow_k":        slow_k,
+        "fast_d":        fast_d,
+        "upper_trigger": upper_trigger,
+        "lower_trigger": lower_trigger,
+    }, index=df.index)
+
+"""
+smc_indicator.py
+
+Python translation of the LuxAlgo Smart Money Concepts Pine Script indicator.
+
+Execution model: bar-by-bar loop that mirrors Pine Script's implicit per-bar
+execution, preserving all 'var' persistent state across bars.
+
+Visualization functions (draw*, fairValueGapBox) are intentionally omitted.
+Only the calculation / detection logic is implemented.
+"""
+
+
 class SMCIndicator:
     """
     Stateful bar-by-bar SMC indicator.
@@ -61,9 +105,20 @@ class SMCIndicator:
     # Public API
     # ------------------------------------------------------------------
 
-    def run(self, df: pd.DataFrame) -> SMCResult:
+    def run(
+        self,
+        df: pd.DataFrame,
+        precomputed_atr: Optional[np.ndarray] = None,
+    ) -> SMCResult:
         """
         Process every bar and return a SMCResult.
+
+        precomputed_atr: ATR array ya calentado (misma longitud que df).
+            Útil cuando df empieza con menos de 200 barras de historia
+            y se quiere evitar los NaN del warmup.  Calcular con:
+                extended_df = fetch(start - 6meses, end)
+                atr_full = SMCIndicator._compute_atr(h, l, c, 200)
+                precomputed_atr = atr_full[-len(df):]
         """
         self._reset()
 
@@ -75,8 +130,10 @@ class SMCIndicator:
         lows   = df["low"].to_numpy(dtype=float)
         closes = df["close"].to_numpy(dtype=float)
 
-        # Precompute ATR(200) for every bar — equivalent to ta.atr(200)
-        atr_series = self._compute_atr(highs, lows, closes, period=200)
+        if precomputed_atr is not None:
+            atr_series = precomputed_atr
+        else:
+            atr_series = self._compute_atr(highs, lows, closes, period=200)
 
         n = len(df)
 
@@ -819,3 +876,108 @@ class SMCIndicator:
             abs(highs[i] - closes[i - 1]),
             abs(lows[i]  - closes[i - 1]),
         )
+
+
+# ---------------------------------------------------------------------------
+# Detección de EQH/EQL por tolerancia porcentual (alternativa al enfoque Pine)
+#
+# A diferencia de SMCIndicator (umbral ATR) esta función:
+#   - usa tolerancia relativa:  |p1 - p2| / p1 <= tolerance_pct
+#   - verifica que el nivel no haya sido roto entre los dos toques
+#   - no requiere warmup de ATR → funciona desde la barra 0
+# ---------------------------------------------------------------------------
+
+def detect_equal_hl_pct(
+    df: pd.DataFrame,
+    result: SMCResult,
+    tolerance_pct: float = 0.005,
+) -> tuple[list[EqualLevel], list[EqualLevel]]:
+    """
+    Detecta EQH y EQL sobre los swing pivots devueltos por SMCIndicator,
+    usando tolerancia porcentual en lugar del umbral ATR del Pine Script.
+
+    Args:
+        df:            DataFrame OHLCV original pasado a SMCIndicator.run()
+        result:        SMCResult devuelto por SMCIndicator.run()
+        tolerance_pct: Tolerancia relativa  (0.005 = 0.5 %)
+
+    Returns:
+        (equal_highs, equal_lows): listas de EqualLevel compatibles con result
+    """
+    _df = df.copy()
+    _df.columns = [c.lower() for c in _df.columns]
+    highs = _df["high"].to_numpy(dtype=float)
+    lows  = _df["low"].to_numpy(dtype=float)
+
+    signals = result.signals
+    sig_ph  = signals["swing_pivot_high"].to_numpy(dtype=float)
+    sig_pl  = signals["swing_pivot_low"].to_numpy(dtype=float)
+
+    sh_idx    = [i for i in range(len(sig_ph)) if not np.isnan(sig_ph[i])]
+    sh_prices = [sig_ph[i] for i in sh_idx]
+    sl_idx    = [i for i in range(len(sig_pl)) if not np.isnan(sig_pl[i])]
+    sl_prices = [sig_pl[i] for i in sl_idx]
+
+    equal_highs = _group_equal_pct(highs, lows, sh_idx, sh_prices, tolerance_pct, is_high=True)
+    equal_lows  = _group_equal_pct(highs, lows, sl_idx, sl_prices, tolerance_pct, is_high=False)
+
+    return equal_highs, equal_lows
+
+
+def _group_equal_pct(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    bar_indices: list[int],
+    prices: list[float],
+    tolerance_pct: float,
+    is_high: bool,
+) -> list[EqualLevel]:
+    levels: list[EqualLevel] = []
+    used: set[int] = set()
+
+    for i, (bar_a, price_a) in enumerate(zip(bar_indices, prices)):
+        if i in used:
+            continue
+
+        upper = price_a * (1 + tolerance_pct)
+        lower = price_a * (1 - tolerance_pct)
+        group = [(bar_a, price_a)]
+        used.add(i)
+
+        for j in range(i + 1, len(bar_indices)):
+            if j in used:
+                continue
+
+            last_bar = group[-1][0]
+            bar_j    = bar_indices[j]
+            price_j  = prices[j]
+
+            # Romper si el nivel fue penetrado entre el último toque y este swing
+            between_h = highs[last_bar + 1: bar_j + 1]
+            between_l = lows[last_bar + 1: bar_j + 1]
+            if is_high:
+                if len(between_h) and (between_h > upper).any():
+                    break
+                if lower <= price_j <= upper:
+                    group.append((bar_j, price_j))
+                    used.add(j)
+            else:
+                if len(between_l) and (between_l < lower).any():
+                    break
+                if lower <= price_j <= upper:
+                    group.append((bar_j, price_j))
+                    used.add(j)
+
+        if len(group) < 2:
+            continue
+
+        avg_price = sum(p for _, p in group) / len(group)
+        for k in range(len(group) - 1):
+            levels.append(EqualLevel(
+                first_index=group[k][0],
+                second_index=group[k + 1][0],
+                price=avg_price,
+                bullish=not is_high,
+            ))
+
+    return levels

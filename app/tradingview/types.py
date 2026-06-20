@@ -24,6 +24,11 @@ import pandas as pd
 # ENUMS
 # ==========================================================
 
+class PivotType(Enum):
+    HIGH = "high"
+    LOW = "low"
+
+
 class Trend(Enum):
     BEARISH = -1
     BULLISH = 1
