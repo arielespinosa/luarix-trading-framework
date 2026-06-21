@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
-from binance import Client
+from binance import Client, ThreadedWebsocketManager
 import pandas as pd
 from app.core.models.market import Candle
 from app.brokers.market_data.provider import MarketDataProvider
@@ -75,3 +75,38 @@ class BinanceMarketDataProvider(MarketDataProvider):
             float(item[5]),
             self._ms_to_datetime(item[6])) for item in klines]
         return pd.DataFrame(data, columns=columns)
+
+
+class WebSocketBinanceMarketDataProvider():
+
+    def __init__(self, api_key, api_secret, symbol, interval="1m"):
+        self.symbol = symbol
+        self.interval = interval
+        self.running = False
+        self.twm = ThreadedWebsocketManager(api_key=api_key, api_secret=api_secret)
+
+    def start(self):
+        self.running = True
+        self.twm.start()
+        self.twm.start_kline_socket(
+            callback=self._on_message,
+            symbol=self.symbol,
+            interval=self.interval
+        )
+
+    def _on_message(self, msg):
+        if not self.running:
+            return
+        self.on_kline(msg)
+
+    def on_kline(self, msg):
+        """Sobrescribir o registrar un callback externo."""
+        pass
+
+    def stop(self):
+        if self.running:
+            self.running = False
+            self.twm.stop()
+
+    def wait(self):
+        self.twm.join()

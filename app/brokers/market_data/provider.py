@@ -12,6 +12,10 @@ class MarketDataProvider(ABC):
         return self.get_last_candles(symbol=symbol, interval=interval, limit=limit)
 
     @abstractmethod
+    def async_get_candles(self, symbol: str, interval: str = "1m", limit: int = 100) -> list[Candle]:
+        pass
+
+    @abstractmethod
     def get_last_candles(self, symbol: str, interval: str = "1m", limit: int = 100) -> list[Candle]:
         pass
 
@@ -22,3 +26,5 @@ class MarketDataProvider(ABC):
     @abstractmethod
     def get_order_book(self, symbol: str, limit: int = 20) -> dict:
         pass
+
+    

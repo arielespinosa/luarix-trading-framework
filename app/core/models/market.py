@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 
 @dataclass(frozen=True)
@@ -15,13 +15,30 @@ class Candle:
     close_time: datetime | None = None
     is_closed: bool = True
 
+    @staticmethod
+    def from_binance(msg: dict) -> Candle:
+        k = msg["k"]
+
+        return Candle(
+            symbol=k["s"],
+            timeframe=k["i"],
+            open_time=datetime.fromtimestamp(k["t"] / 1000, tz=UTC),
+            open=float(k["o"]),
+            high=float(k["h"]),
+            low=float(k["l"]),
+            close=float(k["c"]),
+            volume=float(k["v"]),
+            close_time=datetime.fromtimestamp(k["T"] / 1000, tz=UTC),
+            is_closed=k["x"],
+        )
+    
     @classmethod
     def from_close(
         cls,
         close: float,
         symbol: str = "BTCUSDT",
         timeframe: str = "1m",
-    ) -> "Candle":
+    ) -> Candle:
         now = datetime.now(timezone.utc)
         return cls(
             symbol=symbol,
