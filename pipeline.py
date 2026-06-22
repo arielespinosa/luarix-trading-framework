@@ -1,9 +1,14 @@
+from datetime import datetime
 import time
 from binance import ThreadedWebsocketManager
+import pandas as pd
 from app.brokers.market_data.binance import WebSocketBinanceMarketDataProvider
 from app.core.models.market import Candle
+from app.tradingview.types import Trend
 from config import settings
-from strategy import calc_strategy_score, tick_broke_fractal
+from market_data import get_anual_high_and_low, get_semester_high_and_low
+from models import StrategyContext
+from strategy import calc_strategy_score, get_high_and_low, initialize_ipda_target_elements, tick_broke_fractal
 
 
 api_key = settings.TEST_BINANCE_API_KEY
@@ -12,13 +17,27 @@ symbol = 'BTCUSDT'
 interval="1m"
 
 feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
+context = StrategyContext(start=datetime(2010, 1, 1))
 
-strategy_store = None
 
-def luis_strategy_pipeline(msg):
+def luis_strategy():
 
-    print(msg)
+    # 1. Marcar alto y bajo anual
+    year = datetime.now().year
+    high, low = get_anual_high_and_low(symbol=symbol, year=year)
+    context.annual_high = high
+    context.annual_low = low
 
+    # 2. Marcar alto y bajo semestre en curso
+    high, low = get_semester_high_and_low(symbol=symbol, year=year)
+    context.semester_high = high
+    context.semester_low = low
+
+    # 3. Marcar tendencia
+    context.trend = Trend.BULLISH   
+
+
+def luis_strategy_4h_operative(msg):
     # Convertir los datos de entrada en una vela
     tick = Candle.from_binance(msg)
     
@@ -26,15 +45,19 @@ def luis_strategy_pipeline(msg):
     if tick_broke_fractal(tick):
         feed.stop()
 
-    # 2. Obtener puntuación de indicadores
-    score = calc_strategy_score(tick)
+    # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA
+    initialize_ipda_target_elements(context)
+    
+    # 5. Obtener puntuación de indicadores
+    score = calc_strategy_score(tick, context)
     if score > 50:
-        # 3. Hacer entrada
+        # 6. Hacer entrada
+        pass
 
    
 
 def main():
-    feed.on_kline = luis_strategy_pipeline
+    feed.on_kline = luis_strategy_4h_operative
     feed.start()
     feed.wait()
 

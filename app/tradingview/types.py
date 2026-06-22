@@ -179,6 +179,27 @@ class TrailingExtremes:
 
 
 # ==========================================================
+# TREND ZONE
+# Equivalent to Pine's "Color Candles" feature:
+#   candleColor = internalTrend.bias == BULLISH ? bullishColor : bearishColor
+# Each zone spans [start_index, end_index] (both inclusive).
+# ==========================================================
+
+@dataclass
+class TrendZone:
+    """
+    A contiguous block of bars sharing the same internal trend direction.
+    Maps directly to the candle coloring Pine does with internalTrend.bias.
+    """
+
+    start_index: int
+
+    end_index: int
+
+    direction: Direction
+
+
+# ==========================================================
 # STRUCTURE EVENT
 # ==========================================================
 
@@ -287,14 +308,15 @@ class SMCResult:
     """
     Output produced by SMCIndicator.run().
 
-    structure_events    — chronological list of all BOS/CHoCH detected
-    swing_order_blocks  — swing OBs active at end of data (unmitigated)
+    structure_events      — chronological list of all BOS/CHoCH detected
+    swing_order_blocks    — swing OBs active at end of data (unmitigated)
     internal_order_blocks — internal OBs active at end of data
-    fair_value_gaps     — FVGs active at end of data (unfilled)
-    equal_highs         — all EQH detected
-    equal_lows          — all EQL detected
-    trailing            — final trailing swing extremes state
-    signals             — per-bar DataFrame with all signals
+    fair_value_gaps       — FVGs active at end of data (unfilled)
+    equal_highs           — all EQH detected
+    equal_lows            — all EQL detected
+    trailing              — final trailing swing extremes state
+    trends                — contiguous internal trend zones (equiv. to Color Candles)
+    signals               — per-bar DataFrame with all signals
     """
 
     structure_events: List[StructureEvent] = field(default_factory=list)
@@ -310,5 +332,7 @@ class SMCResult:
     equal_lows: List[EqualLevel] = field(default_factory=list)
 
     trailing: TrailingExtremes = field(default_factory=TrailingExtremes)
+
+    trends: List[TrendZone] = field(default_factory=list)
 
     signals: Optional[pd.DataFrame] = None

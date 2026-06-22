@@ -22,6 +22,7 @@ from app.tradingview.types import (
     StructureType,
     SwingType,
     TrailingExtremes,
+    TrendZone,
 )
 
 
@@ -172,9 +173,22 @@ class SMCIndicator:
             # ----------------------------------------------------------------
             prev_close = closes[i - 1] if i > 0 else math.nan
 
+            prev_int_trend = self._internal_trend
             int_bos, int_choch = self._detect_structure(
                 i, h, l, c, prev_close, o, internal=True
             )
+
+            # Track internal trend zones (Pine: candleColor = internalTrend.bias)
+            if self._internal_trend != prev_int_trend:
+                if prev_int_trend != 0:
+                    self._trend_zones.append(TrendZone(
+                        start_index=self._trend_zone_start,
+                        end_index=i - 1,
+                        direction=Direction.BULLISH if prev_int_trend == BULLISH else Direction.BEARISH,
+                    ))
+                self._trend_zone_start = i
+                self._trend_zone_dir   = self._internal_trend
+
             sw_bos, sw_choch = self._detect_structure(
                 i, h, l, c, prev_close, o, internal=False
             )
@@ -198,6 +212,14 @@ class SMCIndicator:
             if self.cfg.detect_fvg and i >= 2:
                 self._detect_fair_value_gaps(i, highs, lows, closes, opens)
                 self._delete_fair_value_gaps(i, h, l)
+
+        # Close the last open trend zone
+        if self._trend_zone_dir != 0:
+            self._trend_zones.append(TrendZone(
+                start_index=self._trend_zone_start,
+                end_index=n - 1,
+                direction=Direction.BULLISH if self._trend_zone_dir == BULLISH else Direction.BEARISH,
+            ))
 
         # Build signals DataFrame
         idx = df.index
@@ -225,6 +247,7 @@ class SMCIndicator:
             equal_highs=list(self._equal_highs),
             equal_lows=list(self._equal_lows),
             trailing=self._trailing,
+            trends=list(self._trend_zones),
             signals=signals,
         )
 
@@ -272,6 +295,11 @@ class SMCIndicator:
         self._structure_events: List[StructureEvent] = []
         self._equal_highs: List[EqualLevel] = []
         self._equal_lows:  List[EqualLevel] = []
+
+        # Trend zone tracking (equiv. to Pine "Color Candles" / internalTrend.bias)
+        self._trend_zones:      List[TrendZone] = []
+        self._trend_zone_start: int = 0   # bar index where current zone started
+        self._trend_zone_dir:   int = 0   # 0=unset, BULLISH=1, BEARISH=-1
 
     # ------------------------------------------------------------------
     # _compute_leg — Pine: leg(int size)

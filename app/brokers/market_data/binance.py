@@ -29,13 +29,9 @@ class BinanceMarketDataProvider(MarketDataProvider):
             format: DataFormat = DataFormat.OHLCV
         ) -> list[Candle] | pd.DataFrame:
 
-        #start_str = start.strftime("%d-%m-%Y %H:%M:%S") if start else None
-        #end_str = end.strftime("%d-%m-%Y %H:%M:%S") if end else None
+        start_str = start.strftime("%Y-%m-%d %H:%M:%S") if start else None
+        end_str   = end.strftime("%Y-%m-%d %H:%M:%S") if end else None
 
-        start_str = start.strftime("%Y-%m-%d %H:%M:%S")
-        end_str   = end.strftime("%Y-%m-%d %H:%M:%S")
-
-        print(start_str, " - ", end_str)
         klines = self.client.get_historical_klines(symbol, interval, start_str, end_str, limit)
 
         if format == DataFormat.OHLCV:
@@ -75,7 +71,9 @@ class BinanceMarketDataProvider(MarketDataProvider):
             float(item[5]),
             self._ms_to_datetime(item[6])) for item in klines]
         return pd.DataFrame(data, columns=columns)
-
+    
+    def async_get_candles(self, symbol: str, interval: str = "1m", limit: int = 100):
+        pass
 
 class WebSocketBinanceMarketDataProvider():
 
@@ -110,3 +108,4 @@ class WebSocketBinanceMarketDataProvider():
 
     def wait(self):
         self.twm.join()
+
