@@ -55,6 +55,13 @@ def luis_strategy_4h_operative(msg):
     # Convertir los datos de entrada en una vela
     tick = Candle.from_binance(msg)
 
+    # Acumular la nueva vela al DataFrame histórico
+    new_row = pd.DataFrame([{
+        'open': tick.open, 'high': tick.high, 'low': tick.low,
+        'close': tick.close, 'volume': tick.volume
+    }])
+    candle_df = pd.concat([candle_df, new_row], ignore_index=True)
+
     # 1. Chequear si la data no ha roto los límites del fractal
     if tick_broke_fractal(tick):
         feed.stop()
