@@ -10,7 +10,7 @@ from app.core.models.orders import OrderAck
 from app.core.models.signals import Side
 from app.tradingview.types import Trend
 from config import settings
-from market_data import get_anual_high_and_low, get_semester_high_and_low
+from market_data import get_anual_high_and_low, get_historical_ohlcv, get_semester_high_and_low
 from models import StrategyContext
 from strategy import calc_strategy_score, create_entries, update_take_proffit, get_trend, initialize_ipda_target_elements, tick_broke_fractal
 
@@ -27,6 +27,7 @@ feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
 context = StrategyContext(start=datetime(2010, 1, 1))
 
 fractal = Fractal(high=60000, low=47000, trend=Trend.BULLISH, start_date=datetime(2026, 4, 1))
+candle_df = get_historical_ohlcv(broker.market_data_provider, symbol, interval, limit=500)
 
 
 def luis_strategy():
@@ -49,6 +50,8 @@ def luis_strategy():
 
 
 def luis_strategy_4h_operative(msg):
+    global candle_df
+
     # Convertir los datos de entrada en una vela
     tick = Candle.from_binance(msg)
 
@@ -59,10 +62,10 @@ def luis_strategy_4h_operative(msg):
     if context.ammount_of_entries == 0:
         # Si no tengo ninguna entrada
         # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA
-        initialize_ipda_target_elements(context)
+        initialize_ipda_target_elements(candle_df, context)
         
         # 5. Obtener puntuación de indicadores
-        score = calc_strategy_score(tick, context)
+        score = calc_strategy_score(tick, candle_df, context)
         if score > 50:
             # 6. Hacer entrada
             side = Side.SELL # Esto hay que cambiarlo
