@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pandas as pd
 from app.brokers.factory import BrokerFactory, AvailableBrokers
-from app.brokers.market_data.binance import DataFormat
+from app.brokers.market_data.provider import DataFormat
 
 
 binance_provider = BrokerFactory.get_broker(AvailableBrokers.BINANCE, False)

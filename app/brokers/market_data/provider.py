@@ -1,9 +1,14 @@
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+from enum import Enum
 
 import pandas as pd
-from app.brokers.market_data.binance import DataFormat
 from app.core.models.market import Candle
+
+
+class DataFormat(Enum):
+    OHLCV = "ohlcv"
+    CANDLE = "candle"
 
 
 class MarketDataProvider(ABC):

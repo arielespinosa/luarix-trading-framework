@@ -17,7 +17,7 @@ class Candle:
     is_closed: bool = True
 
     @staticmethod
-    def from_binance(msg: dict) -> Candle:
+    def from_binance(msg: dict) -> "Candle":
         k = msg["k"]
 
         return Candle(
@@ -39,7 +39,7 @@ class Candle:
         close: float,
         symbol: str = "BTCUSDT",
         timeframe: str = "1m",
-    ) -> Candle:
+    ) -> "Candle":
         now = datetime.now(timezone.utc)
         return cls(
             symbol=symbol,

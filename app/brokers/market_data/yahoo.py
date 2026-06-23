@@ -3,8 +3,7 @@ from datetime import datetime
 import pandas as pd
 import yfinance as yf
 from app.core.models.market import Candle
-from app.brokers.market_data.binance import DataFormat
-from app.brokers.market_data.provider import MarketDataProvider
+from app.brokers.market_data.provider import DataFormat, MarketDataProvider
 
 
 class YahooMarketDataProvider(MarketDataProvider):

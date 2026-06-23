@@ -1,14 +1,8 @@
 from datetime import datetime
-from enum import Enum
 from binance import Client, ThreadedWebsocketManager
 import pandas as pd
 from app.core.models.market import Candle
-from app.brokers.market_data.provider import MarketDataProvider
-
-
-class DataFormat(Enum):
-    OHLCV = "ohlcv"
-    CANDLE = "candle"
+from app.brokers.market_data.provider import DataFormat, MarketDataProvider
 
 
 class BinanceMarketDataProvider(MarketDataProvider):
