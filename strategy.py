@@ -78,11 +78,11 @@ def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: 
     context.entry_last_30 = entry_last_30
 
 
-def exist_equals():
-    return True
+def exist_equals(context: StrategyContext):
+    return len(context.equal_highs) > 0 or len(context.equal_lows) > 0
 
-def exist_orderblock():
-    return True
+def exist_orderblock(context: StrategyContext):
+    return len(context.order_blocks) > 0
 
 def is_stochastic_oscillator_in_over_sell():
     return True
@@ -93,16 +93,25 @@ def is_stochastic_oscillator_in_over_buy():
 def stochastic_oscillator_have_divergence():
     return True
 
-def bb50_entry_exist():
+def bb50_entry_exist(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> bool:
+    # bb = ta.bbands(df["close"], length=50, std=2)
+    # last = bb.iloc[-1]
+    # close = tick.close
+
+    # if context.trend == Trend.BULLISH:
+    #     return close <= last["BBL_50_2.0"]
+    # elif context.trend == Trend.BEARISH:
+    #     return close >= last["BBU_50_2.0"]
+    # return False
     return True
 
 
-def calc_strategy_score(tick: Candle, context: StrategyContext) -> int:
+def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> int:
     score = 0
-    if exist_equals():
+    if exist_equals(context):
         score += 30
 
-    if exist_orderblock():
+    if exist_orderblock(context):
         score += 20
 
     if stochastic_oscillator_have_divergence():
@@ -111,7 +120,7 @@ def calc_strategy_score(tick: Candle, context: StrategyContext) -> int:
     if is_stochastic_oscillator_in_over_buy():
         score += 5
 
-    if bb50_entry_exist():
+    if bb50_entry_exist(tick, df, context):
         score += 10
 
     return score
