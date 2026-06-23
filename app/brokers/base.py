@@ -1,5 +1,7 @@
 from abc import ABC, abstractmethod
 
+from app.brokers.account_data.base import AccountDataProvider
+from app.brokers.market_data.provider import MarketDataProvider
 from app.core.models.orders import Fill, OrderAck, OrderRequest
 
 class Broker(ABC):
@@ -7,6 +9,8 @@ class Broker(ABC):
     Abstract base class for implementing a broker interface. 
     Brokers are responsible for handling connections, managing orders, and retrieving market data.
     """
+    market_data_provider: MarketDataProvider
+    account_data_provider: AccountDataProvider 
 
     @abstractmethod
     def connect(self) -> None:

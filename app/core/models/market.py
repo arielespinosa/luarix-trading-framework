@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timezone
+from app.tradingview.types import Trend
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,18 @@ class Candle:
             close=close,
             volume=0.0,
         )
+
+
+@dataclass
+class Fractal:
+    """
+    Fractal marcado manualmente por Luis.
+    Define el contexto institucional del mercado (pasos 1-3 del análisis previo).
+    """
+    high:       float     # alto del fractal
+    low:        float     # bajo del fractal
+    trend:      Trend     # tendencia
+    start_date: datetime  # inicio del mes donde comienza el fractal
 
 
 @dataclass(frozen=True)

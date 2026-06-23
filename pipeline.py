@@ -2,25 +2,31 @@ from datetime import datetime
 import time
 from binance import ThreadedWebsocketManager
 import pandas as pd
+from app.brokers.binance import BinanceBroker
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.binance import WebSocketBinanceMarketDataProvider
-from app.core.models.market import Candle
+from app.core.models.market import Candle, Fractal
+from app.core.models.orders import OrderAck
 from app.core.models.signals import Side
 from app.tradingview.types import Trend
 from config import settings
 from market_data import get_anual_high_and_low, get_semester_high_and_low
 from models import StrategyContext
-from strategy import calc_strategy_score, create_entries, initialize_ipda_target_elements, tick_broke_fractal
+from strategy import calc_strategy_score, create_entries, update_take_proffit, get_trend, initialize_ipda_target_elements, tick_broke_fractal
 
 
 api_key = settings.TEST_BINANCE_API_KEY
 api_secret = settings.TEST_BINANCE_API_SECRET
 symbol = 'BTCUSDT'
 interval="1m"
+stop_loss_percent = 0.10
+stop_limit_percent = 0.12
 
-broker = BrokerFactory.get_broker(broker_name=AvailableBrokers.BINANCE, testnet=True, test_order=True)
+broker: BinanceBroker = BrokerFactory.get_broker(broker_name=AvailableBrokers.BINANCE, testnet=True, test_order=True)
 feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
 context = StrategyContext(start=datetime(2010, 1, 1))
+
+fractal = Fractal(high=60000, low=47000, trend=Trend.BULLISH, start_date=datetime(2026, 4, 1))
 
 
 def luis_strategy():
@@ -37,14 +43,15 @@ def luis_strategy():
     context.semester_low = low
 
     # 3. Marcar tendencia
-    context.trend = Trend.BULLISH   
+    context.trend = get_trend()
+
+    # 4. Marcar fractal manual  
 
 
 def luis_strategy_4h_operative(msg):
     # Convertir los datos de entrada en una vela
     tick = Candle.from_binance(msg)
 
-    
     # 1. Chequear si la data no ha roto los límites del fractal
     if tick_broke_fractal(tick):
         feed.stop()
@@ -60,12 +67,11 @@ def luis_strategy_4h_operative(msg):
             # 6. Hacer entrada
             side = Side.SELL # Esto hay que cambiarlo
             quantity = 10000
-            create_entries(broker=broker, context=context, symbol=symbol, side=side, quantity=quantity)
+            create_entries(broker=broker, context=context, symbol=symbol, side=side, price=tick.low, quantity=quantity)
     else:
-        """
-        Si tengo al menos una entrada marcada no hago nada.
-        El otro callback (luis_strategy_detect_order_status_change) se encarga de monitorizarlas y concluir el proceso
-        """
+        # Si tengo al menos una entrada marcada actualizo el takeprofit para cada una porque es dinámico
+        if context.entry_first_30:
+            update_take_proffit
         pass
 
 
@@ -73,9 +79,33 @@ def luis_strategy_detect_order_status_change(msg):
     order_status = msg.get("X")   # FILLED, PARTIALLY_FILLED, NEW, CANCELED...
     
     if order_status == "FILLED":
-        # Si una de las entradas puestas se activa para compra o venta, seteo el SL y el TP
+        # Si una de las entradas puestas se activa, seteo el SL y el TP
+        tp_ack: OrderAck
+        sl_ack: OrderAck
+        client_order_id = msg.get("c")
+        exchange_order_id = msg.get("i")
+
+        # Busco mi entry en el context
+        entry = context.get_entry(client_order_id, exchange_order_id)
+
+        # Calculo los SL
+        stop_price = entry.price - (entry.price * stop_loss_percent)
+        stop_limit_price = entry.price - (entry.price * stop_limit_percent) 
+
+        # Calculo el TP inicial
+        take_proffit = update_take_proffit(broker, entry, context.start)
         
-        tp_ack, sl_ack = broker.place_oco_order()
+        tp_ack, sl_ack = broker.place_oco_order(
+            symbol=entry.symbol, 
+            side=entry.side, 
+            quantity=entry.quantity, 
+            take_profit_price=take_proffit,
+            stop_price=stop_price,
+            stop_limit_price=stop_limit_price
+        )
+
+        entry.tp_ack = tp_ack
+        entry.sl_ack = sl_ack
 
         
 def main():

@@ -1,5 +1,8 @@
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+
+import pandas as pd
+from app.brokers.market_data.binance import DataFormat
 from app.core.models.market import Candle
 
 
@@ -10,6 +13,18 @@ class MarketDataProvider(ABC):
 
     def get_candles(self, symbol: str, interval: str = "1m", limit: int = 100) -> list[Candle]:
         return self.get_last_candles(symbol=symbol, interval=interval, limit=limit)
+
+    @abstractmethod
+    def get_historical_candles(
+        self, 
+        symbol: str, 
+        interval: str = "1m", 
+        start: datetime | None = None, 
+        end: datetime | None = None,  
+        limit: int | None = None, 
+        format: DataFormat = DataFormat.OHLCV
+    ) -> list[Candle] | pd.DataFrame:
+        pass
 
     @abstractmethod
     def async_get_candles(self, symbol: str, interval: str = "1m", limit: int = 100) -> list[Candle]:

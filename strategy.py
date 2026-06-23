@@ -15,6 +15,12 @@ from models import Entry, StrategyContext
 contador = 0
 
 
+def calc_quantity(price: float, capital: float, percent: float):
+    if not 0 < percent < 1:
+        raise ValueError("Percent must be between (0, 1)")
+    return round((capital * percent) / price, 2)
+
+
 def tick_broke_fractal(tick: Candle):
     global contador
     contador += 1
@@ -44,6 +50,10 @@ def get_swings(df: pd.DataFrame, window=2):
     return pivots
 
 
+def get_trend():
+    return Trend.BULLISH 
+
+
 def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
     atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
     ohlcv_df = df.reset_index(drop=True)
@@ -58,25 +68,47 @@ def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
     context.trend_zones = result.trends
 
 
-def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, quantity:float, price_space_percent=0.1):
+def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, price:float, quantity:float, capital=1000, price_space_percent=0.1):
     start = datetime.now()
+    price = price
 
-    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity)
+    # Primera entrada del 30% del capital
+    quantity = calc_quantity(price, capital, 0.3)
+    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
     entry_ack, fills = broker.place_order(entry)
-    entry_first_30 = Entry(start=start, ack=entry_ack, fills=fills)
-
-    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity * (1 + price_space_percent))
-    entry_ack, fills = broker.place_order(entry)
-    entry_40 = Entry(start=start, ack=entry_ack, fills=fills)
-
-    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity * (1 + price_space_percent * 2))
-    entry_ack, fills = broker.place_order(entry)
-    entry_last_30 = Entry(start=start, ack=entry_ack, fills=fills)
-
+    entry_first_30 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)
     context.entry_first_30 = entry_first_30
+
+    # Segunda entrada del 40% del capital
+    price -= (price * price_space_percent)
+    quantity = calc_quantity(price, capital, 0.4)
+    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
+    entry_ack, fills = broker.place_order(entry)
+    entry_40 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)
     context.entry_40 = entry_40
+
+    # Tercera entrada del 30% del capital
+    price -= (price * price_space_percent)
+    quantity = calc_quantity(price, capital, 0.4)
+    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
+    entry_ack, fills = broker.place_order(entry)
+    entry_last_30 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)    
     context.entry_last_30 = entry_last_30
 
+
+def update_take_proffit(broker: Broker, entry: Entry, start:datetime):
+    ohvl_df = broker.market_data_provider.get_historical_candles(
+        symbol=entry.symbol,
+        interval="4h",
+        start=start
+    )
+    # Obtener ultimo alto
+    last_high = 14
+
+    # Obtener ultimo valor del BB50
+    last_bb50 = 67
+
+    return last_high if last_high < last_bb50 else last_bb50
 
 def exist_equals():
     return True

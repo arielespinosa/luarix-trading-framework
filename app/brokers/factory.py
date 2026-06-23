@@ -1,5 +1,6 @@
 from enum import Enum
 
+from app.brokers.base import Broker
 from config.settings import (
     ALLOW_LIVE_TRADING,
     BINANCE_API_KEY,
@@ -26,12 +27,7 @@ class BrokerFactory:
     """
 
     @classmethod
-    def get_broker(
-        cls,
-        broker_name: str | AvailableBrokers,
-        testnet: bool | None = True,
-        test_order: bool = True,
-    ):
+    def get_broker(cls, broker_name: str | AvailableBrokers, testnet: bool | None = True, test_order: bool = True) -> Broker:
         """Devuelve una instancia del broker solicitado, lista para usar.
 
         Punto de entrada principal del framework para obtener un broker.

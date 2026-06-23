@@ -5,6 +5,7 @@ from enum import Enum, auto
 from typing import List
 
 from app.core.models.orders import Fill, OrderAck
+from app.core.models.signals import Side
 from app.tradingview.constants import BOS
 from app.tradingview.types import EqualLevel, OrderBlock, StructureEvent, Trend, TrendZone
 
@@ -30,15 +31,25 @@ class EntryStatus(Enum):
 
 @dataclass
 class Entry:
+    symbol: str
+    side: Side
+    price: float
+    quantity: float
     start: datetime
     end: datetime | None = None
     ack: OrderAck | None = None
     fills: List[Fill] = field(default_factory=list)
     status: EntryStatus = EntryStatus.WAITING
 
+    # --- Identificadores ---
+    client_order_id: str | None = None
+    exchange_order_id: str | None = None
+
     # --- TP/SL dinámicos ---
     tp_price: float | None = None
     sl_price: float | None = None
+    tp_ack: OrderAck | None = None
+    sl_ack: OrderAck | None = None
 
     # --- OCO asociado ---
     oco_list_id: int | None = None
@@ -82,9 +93,9 @@ class StrategyContext:
     #primary_highs = 
     #primary_lows =
 
-    entry_first_30: Entry| None = None
-    entry_40: Entry| None = None
-    entry_last_30: Entry| None = None
+    entry_first_30: Entry | None = None
+    entry_40: Entry | None = None
+    entry_last_30: Entry | None = None
 
     @property
     def ammount_of_entries(self):
@@ -96,4 +107,12 @@ class StrategyContext:
         if self.entry_last_30:
             total += 1
         return total
+    
+    def get_entry(self, client_order_id: str, exchange_order_id: str) -> Entry | None:
+        if self.entry_first_30.client_order_id == client_order_id and  self.entry_first_30.exchange_order_id == exchange_order_id:
+            return self.entry_first_30
+        elif self.entry_40.client_order_id == client_order_id and  self.entry_40.exchange_order_id == exchange_order_id:
+            return self.entry_40
+        elif self.entry_last_30.client_order_id == client_order_id and  self.entry_last_30.exchange_order_id == exchange_order_id:
+            return self.entry_last_30
 
