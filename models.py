@@ -4,6 +4,7 @@ from datetime import datetime
 from enum import Enum, auto
 from typing import List
 
+from app.core.models.orders import Fill, OrderAck
 from app.tradingview.constants import BOS
 from app.tradingview.types import EqualLevel, OrderBlock, StructureEvent, Trend, TrendZone
 
@@ -21,6 +22,7 @@ class StrategyPhase(Enum):
 
 class EntryStatus(Enum):
     WAITING = "waiting"
+    FILLED = "filled"
     STARTED = "started"
     STOP_lOSS_BROKED = "stop_loss_broked"
     TAKED = "taked"
@@ -29,11 +31,32 @@ class EntryStatus(Enum):
 @dataclass
 class Entry:
     start: datetime
-    price: float
-    stop_loss: float
-    take_profit: float
     end: datetime | None = None
-    status = EntryStatus.WAITING
+    ack: OrderAck | None = None
+    fills: List[Fill] = field(default_factory=list)
+    status: EntryStatus = EntryStatus.WAITING
+
+    # --- TP/SL dinámicos ---
+    tp_price: float | None = None
+    sl_price: float | None = None
+
+    # --- OCO asociado ---
+    oco_list_id: int | None = None
+    oco_tp_order_id: int | None = None
+    oco_sl_order_id: int | None = None
+
+    # --- Métodos útiles ---
+    def add_fill(self, fill: Fill):
+        self.fills.append(fill)
+
+    def update_tp(self, new_tp: float):
+        self.tp_price = new_tp
+
+    def update_sl(self, new_sl: float):
+        self.sl_price = new_sl
+
+    def is_open(self) -> bool:
+        return self.status in (EntryStatus.WAITING, EntryStatus.STARTED, EntryStatus.FILLED)
 
 
 @dataclass
@@ -55,10 +78,22 @@ class StrategyContext:
     equal_highs: List[EqualLevel] = field(default_factory=list)
     equal_lows: List[EqualLevel] = field(default_factory=list)
 
-    trend_zones = List[TrendZone] = field(default_factory=list)
+    trend_zones: List[TrendZone] = field(default_factory=list)
     #primary_highs = 
     #primary_lows =
 
-    entry_fisrt_30: Entry| None = None
+    entry_first_30: Entry| None = None
     entry_40: Entry| None = None
-    entry_lastt_30: Entry| None = None
+    entry_last_30: Entry| None = None
+
+    @property
+    def ammount_of_entries(self):
+        total = 0
+        if self.entry_first_30:
+            total += 1
+        if self.entry_40:
+            total += 1
+        if self.entry_last_30:
+            total += 1
+        return total
+

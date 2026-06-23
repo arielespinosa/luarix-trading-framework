@@ -91,14 +91,40 @@ class WebSocketBinanceMarketDataProvider():
             symbol=self.symbol,
             interval=self.interval
         )
+        self.twm.start_user_socket(
+            callback=self._on_message
+        )
 
     def _on_message(self, msg):
         if not self.running:
             return
-        self.on_kline(msg)
+        
+        event = msg.get("e")
+
+        if event == "kline":
+            self.on_kline(msg)
+
+        elif event == "executionReport":
+            self.on_execution_report(msg)
+
+        elif event == "outboundAccountPosition":
+            self.on_account_update(msg)
+
+        elif event == "balanceUpdate":
+            self.on_balance_update(msg)
+            
 
     def on_kline(self, msg):
         """Sobrescribir o registrar un callback externo."""
+        pass
+
+    def on_execution_report(self, msg):
+        pass
+
+    def on_account_update(self, msg):
+        pass
+
+    def on_balance_update(self, msg):
         pass
 
     def stop(self):

@@ -1,6 +1,7 @@
 import decimal
 import math
 from dataclasses import dataclass, field
+from uuid import uuid4
 
 from binance import Client
 from binance.exceptions import BinanceAPIException, BinanceOrderException
@@ -14,12 +15,33 @@ from app.brokers.market_data.binance import BinanceMarketDataProvider
 
 @dataclass
 class SymbolFilters:
+    """Reglas de precisión que Binance exige para un símbolo.
+
+    Binance rechaza órdenes que no respetan estos límites.
+    Se obtienen una sola vez por símbolo y se cachean.
+
+    Atributos:
+        step_size:    Mínima variación de cantidad permitida (ej: "0.001" para BTC).
+        tick_size:    Mínima variación de precio permitida (ej: "0.01" para BTCUSDT).
+        min_notional: Valor mínimo de la orden en moneda quote (ej: 10.0 USDT).
+    """
     step_size: str = "1"
     tick_size: str = "0.01"
     min_notional: float = 10.0
 
 
 class BinanceBroker(Broker):
+    """Broker que conecta el framework con la API de Binance.
+
+    Maneja tres modos de operación controlados por las variables de entorno:
+        - paper   (TRADING_MODE=paper):   Simula las órdenes localmente, sin tocar Binance.
+        - testnet (testnet=True):          Usa la red de prueba de Binance (dinero ficticio).
+        - live    (trading_mode=live):     Opera con dinero real. Requiere ALLOW_LIVE_TRADING=true.
+
+    Además, `test_order=True` añade una capa extra: valida la orden contra la API
+    de Binance sin ejecutarla realmente (útil para verificar parámetros).
+    """
+
     def __init__(
         self,
         api_key: str,
@@ -29,21 +51,36 @@ class BinanceBroker(Broker):
         trading_mode: str = "paper",
         allow_live_trading: bool = False,
     ):
+        """Inicializa el broker y establece la conexión con Binance.
+
+        Args:
+            api_key:            Clave API de Binance (de testnet o producción según `testnet`).
+            api_secret:         Secreto API correspondiente.
+            testnet:            Si True, conecta a la testnet de Binance (dinero ficticio).
+            test_order:         Si True, todas las órdenes usan `create_test_order` —
+                                se validan contra la API pero NO se ejecutan.
+            trading_mode:       "paper" | "testnet" | "live". Controla validaciones adicionales.
+            allow_live_trading: Segundo candado para modo live. Debe ser True explícitamente
+                                además de trading_mode="live" para operar con dinero real.
+        """
         self.api_key = api_key
         self.api_secret = api_secret
         self.testnet = testnet
         self.test_order = test_order
         self.trading_mode = trading_mode
         self.allow_live_trading = allow_live_trading
-        self.client = Client(self.api_key, self.api_secret, testnet=self.testnet) 
+        self.client = Client(self.api_key, self.api_secret, testnet=self.testnet)
         self.market_data_provider = BinanceMarketDataProvider(client=self.client)
         self.account_data_provider = BinanceAccountDataProvider(client=self.client)
+        # Caché de filtros por símbolo para evitar llamadas repetidas a la API
         self._filters_cache: dict[str, SymbolFilters] = {}
 
     def connect(self) -> None:
+        """Verifica que la conexión con Binance está activa (ping)."""
         self.client.ping()
 
     def _client(self) -> Client:
+        """Devuelve el cliente de Binance, inicializando la conexión si es necesario."""
         if self.client is None:
             self.connect()
         return self.client
@@ -53,10 +90,12 @@ class BinanceBroker(Broker):
     # ─────────────────────────────────────────────
 
     def get_ticker(self, symbol: str) -> float:
+        """Devuelve el último precio de mercado para el símbolo indicado."""
         ticker = self._client().get_symbol_ticker(symbol=symbol)
         return float(ticker["price"])
 
     def get_order_book(self, symbol: str, limit: int = 20) -> dict:
+        """Devuelve el order book (bids y asks) para el símbolo indicado."""
         return self._client().get_order_book(symbol=symbol, limit=limit)
 
     # ─────────────────────────────────────────────
@@ -64,11 +103,13 @@ class BinanceBroker(Broker):
     # ─────────────────────────────────────────────
 
     def get_balance(self) -> dict[str, float]:
+        """Devuelve el balance de todos los activos en la cuenta."""
         if self.account_data_provider is None:
             self.connect()
         return self.account_data_provider.get_balance()
 
     def get_positions(self) -> dict:
+        """Devuelve solo los activos con balance mayor a cero (posiciones abiertas)."""
         return {asset: amount for asset, amount in self.get_balance().items() if amount > 0}
 
     # ─────────────────────────────────────────────
@@ -76,13 +117,32 @@ class BinanceBroker(Broker):
     # ─────────────────────────────────────────────
 
     def place_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        """Envía una orden a Binance y devuelve la confirmación y los fills.
+
+        Flujo:
+            1. Valida que el modo de trading lo permite (_validate_pre_trade).
+            2. Obtiene las reglas de precisión del símbolo (_get_symbol_filters).
+            3. Construye el payload para la API (_build_order_payload).
+            4a. Si test_order=True: valida sin ejecutar → devuelve status NEW sin fills.
+            4b. Si test_order=False: ejecuta la orden real → devuelve status y fills reales.
+            5. En caso de error de Binance: devuelve status REJECTED.
+
+        Args:
+            order: El OrderRequest a enviar.
+
+        Returns:
+            Tuple (OrderAck, list[Fill]):
+                - OrderAck: confirmación con el estado de la orden.
+                - list[Fill]: ejecuciones reales. Vacío si es test_order o si la orden
+                  quedó en estado NEW (pendiente de ejecución, como una LIMIT no ejecutada).
+        """
         self._validate_pre_trade(order)
         filters = self._get_symbol_filters(order.symbol)
         payload = self._build_order_payload(order, filters)
 
         try:
             if self.test_order:
-                # Validates order against the API without executing — no fills generated.
+                # Valida la orden contra la API sin ejecutarla — no genera fills.
                 self._client().create_test_order(**payload)
                 ack = OrderAck(
                     client_order_id=order.client_order_id,
@@ -96,6 +156,7 @@ class BinanceBroker(Broker):
             raw = self._client().create_order(**payload)
 
         except (BinanceAPIException, BinanceOrderException) as exc:
+            # Binance rechazó la orden: fondos insuficientes, precisión inválida, etc.
             ack = OrderAck(
                 client_order_id=order.client_order_id,
                 symbol=order.symbol,
@@ -117,6 +178,19 @@ class BinanceBroker(Broker):
         return ack, self._extract_fills(order, raw)
 
     def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+        """Cancela una orden LIMIT pendiente en Binance.
+
+        Útil para cancelar una entrada que no se ejecutó, o para cancelar
+        manualmente una orden de TP o SL. Solo funciona con órdenes en estado
+        NEW o PARTIALLY_FILLED — las ya ejecutadas no se pueden cancelar.
+
+        Args:
+            symbol:   Par de trading (ej: "BTCUSDT").
+            order_id: El exchange_order_id devuelto por Binance al colocar la orden.
+
+        Returns:
+            OrderAck con status CANCELED si fue exitoso.
+        """
         raw = self._client().cancel_order(symbol=symbol, orderId=order_id)
         side = Side(raw["side"]) if raw.get("side") in Side._value2member_map_ else Side.BUY
         return OrderAck(
@@ -128,11 +202,154 @@ class BinanceBroker(Broker):
             raw=raw,
         )
 
+    def place_oco_order(
+        self,
+        symbol: str,
+        side: Side,
+        quantity: float,
+        take_profit_price: float,
+        stop_price: float,
+        stop_limit_price: float,
+    ) -> tuple[OrderAck, OrderAck]:
+        """Coloca un OCO (One-Cancels-Other) para cerrar una posición con TP y SL.
+
+        Un OCO coloca dos órdenes simultáneamente en Binance:
+            - Una orden LIMIT al precio de take_profit (se ejecuta si el precio sube/baja hasta ahí).
+            - Una orden STOP-LIMIT al precio de stop_loss (se ejecuta si el precio va en contra).
+        Binance cancela automáticamente la que no se ejecutó cuando la otra sí lo hace.
+
+        Este método debe llamarse DESPUÉS de que la entrada se haya ejecutado
+        (verificar que ack.status == OrderStatus.FILLED antes de llamarlo).
+
+        La `side` debe ser el LADO OPUESTO al de la entrada:
+            - Si entraste con BUY → side=SELL para cerrar.
+            - Si entraste con SELL → side=BUY para cerrar.
+
+        Diferencia entre stop_price y stop_limit_price:
+            stop_price:       Precio de activación del stop. Cuando el mercado llega aquí,
+                              se activa la orden STOP.
+            stop_limit_price: Precio límite de la orden STOP ya activada. Debe ser
+                              ligeramente peor que stop_price para asegurar ejecución:
+                              - Para SELL: stop_limit_price < stop_price (ej: SL en 49000,
+                                stop_limit en 48900)
+                              - Para BUY:  stop_limit_price > stop_price
+
+        Args:
+            symbol:             Par de trading (ej: "BTCUSDT").
+            side:               Dirección de cierre (opuesta a la entrada).
+            quantity:           Cantidad a cerrar (igual a la cantidad de la entrada).
+            take_profit_price:  Precio objetivo de ganancia (orden LIMIT).
+            stop_price:         Precio de activación del stop loss.
+            stop_limit_price:   Precio límite de la orden stop (ligeramente peor que stop_price).
+
+        Returns:
+            Tuple (tp_ack, sl_ack):
+                - tp_ack: confirmación de la orden LIMIT de take profit.
+                - sl_ack: confirmación de la orden STOP-LIMIT de stop loss.
+                Ambas tendrán status NEW si Binance las aceptó (quedan pendientes de ejecutarse).
+
+        Ejemplo:
+            # Entrada BUY de 0.01 BTC a 50000
+            entry = OrderRequest(symbol="BTCUSDT", side=Side.BUY, quantity=0.01)
+            ack, fills = broker.place_order(entry)
+
+            # Una vez ejecutada la entrada, colocar el OCO de cierre:
+            if ack.status == OrderStatus.FILLED:
+                tp_ack, sl_ack = broker.place_oco_order(
+                    symbol="BTCUSDT",
+                    side=Side.SELL,          # opuesto a BUY
+                    quantity=0.01,
+                    take_profit_price=52000, # TP: 4% de ganancia
+                    stop_price=49000,        # SL trigger: 2% de pérdida
+                    stop_limit_price=48900,  # SL limit: 100 USD por debajo del trigger
+                )
+        """
+        # Reutilizamos _validate_pre_trade creando un OrderRequest temporal solo para la validación
+        self._validate_pre_trade(
+            OrderRequest(symbol=symbol, side=side, quantity=quantity)
+        )
+        filters = self._get_symbol_filters(symbol)
+        payload = self._build_oco_payload(
+            symbol, side, quantity,
+            take_profit_price, stop_price, stop_limit_price,
+            filters,
+        )
+
+        if self.test_order:
+            # Binance no tiene endpoint de test para OCO — simulamos las confirmaciones
+            tp_ack = OrderAck(
+                client_order_id=payload["limitClientOrderId"],
+                symbol=symbol,
+                side=side,
+                status=OrderStatus.NEW,
+                raw={"test_order": True, "type": "LIMIT_MAKER"},
+            )
+            sl_ack = OrderAck(
+                client_order_id=payload["stopClientOrderId"],
+                symbol=symbol,
+                side=side,
+                status=OrderStatus.NEW,
+                raw={"test_order": True, "type": "STOP_LOSS_LIMIT"},
+            )
+            return tp_ack, sl_ack
+
+        try:
+            raw = self._client().create_oco_order(**payload)
+        except (BinanceAPIException, BinanceOrderException) as exc:
+            rejected = OrderAck(
+                client_order_id=payload.get("listClientOrderId", ""),
+                symbol=symbol,
+                side=side,
+                status=OrderStatus.REJECTED,
+                raw={"error": str(exc)},
+            )
+            return rejected, rejected
+
+        # La respuesta incluye "orderReports" con las dos órdenes del OCO
+        reports = raw.get("orderReports", [])
+        tp_report = next((r for r in reports if r.get("type") == "LIMIT_MAKER"), {})
+        sl_report = next((r for r in reports if r.get("type") == "STOP_LOSS_LIMIT"), {})
+
+        tp_ack = OrderAck(
+            client_order_id=tp_report.get("clientOrderId", payload["limitClientOrderId"]),
+            symbol=symbol,
+            side=side,
+            status=self._map_status(tp_report.get("status", OrderStatus.NEW.value)),
+            exchange_order_id=str(tp_report["orderId"]) if tp_report.get("orderId") else None,
+            raw=tp_report,
+        )
+        sl_ack = OrderAck(
+            client_order_id=sl_report.get("clientOrderId", payload["stopClientOrderId"]),
+            symbol=symbol,
+            side=side,
+            status=self._map_status(sl_report.get("status", OrderStatus.NEW.value)),
+            exchange_order_id=str(sl_report["orderId"]) if sl_report.get("orderId") else None,
+            raw=sl_report,
+        )
+        return tp_ack, sl_ack
+
     # ─────────────────────────────────────────────
     # Symbol filters — one API call per symbol, cached
     # ─────────────────────────────────────────────
 
     def _get_symbol_filters(self, symbol: str) -> SymbolFilters:
+        """Obtiene las reglas de precisión que Binance exige para este símbolo.
+
+        Binance rechaza órdenes que usen más decimales de los permitidos para
+        la cantidad (LOT_SIZE) o el precio (PRICE_FILTER). Este método consulta
+        esas reglas una vez y las cachea para no repetir la llamada a la API.
+
+        Reglas que extrae:
+            LOT_SIZE:    step_size → incremento mínimo de cantidad (ej: 0.001 BTC).
+            PRICE_FILTER: tick_size → incremento mínimo de precio (ej: 0.01 USDT).
+            MIN_NOTIONAL: min_notional → valor mínimo de la orden en quote (ej: 10 USDT).
+
+        Args:
+            symbol: Par de trading (ej: "BTCUSDT").
+
+        Returns:
+            SymbolFilters con las reglas del símbolo.
+        """
         if symbol in self._filters_cache:
             return self._filters_cache[symbol]
 
@@ -156,6 +373,12 @@ class BinanceBroker(Broker):
     # ─────────────────────────────────────────────
 
     def _validate_pre_trade(self, order: OrderRequest) -> None:
+        """Bloquea la ejecución si se intenta operar en live sin autorización explícita.
+
+        Es un candado de seguridad doble: el modo debe ser "live" Y
+        allow_live_trading debe ser True. Así se evita operar con dinero real
+        por error de configuración.
+        """
         if self.trading_mode == "live" and not self.allow_live_trading:
             raise RuntimeError(
                 "Live trading is blocked. Set ALLOW_LIVE_TRADING=true to enable."
@@ -166,6 +389,28 @@ class BinanceBroker(Broker):
     # ─────────────────────────────────────────────
 
     def _build_order_payload(self, order: OrderRequest, filters: SymbolFilters) -> dict:
+        """Construye el diccionario de parámetros que espera la API de Binance.
+
+        Aplica las reglas de precisión del símbolo antes de enviar:
+        - Redondea la cantidad al step_size permitido.
+        - Para órdenes LIMIT: redondea el precio al tick_size.
+
+        Diferencia entre MARKET y LIMIT en el payload:
+            MARKET: solo necesita symbol, side, type, quantity.
+            LIMIT:  además necesita price y timeInForce (cuánto dura activa).
+
+        Args:
+            order:   El OrderRequest con los parámetros de la orden.
+            filters: Las reglas de precisión del símbolo.
+
+        Returns:
+            Dict listo para pasar a `client.create_order(**payload)`.
+
+        Raises:
+            ValueError: Si la cantidad redondeada resulta en 0 o si una orden
+                        LIMIT no especifica precio.
+        """
+        # Redondea hacia abajo al múltiplo más cercano del step_size
         quantity = _round_to_step(order.quantity, filters.step_size)
         if quantity <= 0:
             raise ValueError(f"Rounded quantity is 0 for {order.symbol} (step_size={filters.step_size})")
@@ -182,11 +427,57 @@ class BinanceBroker(Broker):
             if order.price is None:
                 raise ValueError("Limit orders require price")
             payload["price"] = _round_to_step(order.price, filters.tick_size)
+            # GTC por defecto: la orden queda activa hasta ejecutarse o cancelarse
             payload["timeInForce"] = order.time_in_force.value if order.time_in_force else "GTC"
 
         return payload
 
+    def _build_oco_payload(
+        self,
+        symbol: str,
+        side: Side,
+        quantity: float,
+        take_profit_price: float,
+        stop_price: float,
+        stop_limit_price: float,
+        filters: SymbolFilters,
+    ) -> dict:
+        """Construye el payload para la API de Binance de una orden OCO.
+
+        Genera IDs únicos con prefijos "tb-tp-" (take profit) y "tb-sl-" (stop loss)
+        para poder identificar cada orden en el historial de Binance.
+        """
+        quantity_r = _round_to_step(quantity, filters.step_size)
+        if quantity_r <= 0:
+            raise ValueError(f"Rounded quantity is 0 for {symbol} (step_size={filters.step_size})")
+
+        return {
+            "symbol": symbol,
+            "side": side.value,
+            "quantity": quantity_r,
+            "price": _round_to_step(take_profit_price, filters.tick_size),
+            "stopPrice": _round_to_step(stop_price, filters.tick_size),
+            "stopLimitPrice": _round_to_step(stop_limit_price, filters.tick_size),
+            "stopLimitTimeInForce": "GTC",
+            "limitClientOrderId": f"tb-tp-{uuid4().hex[:16]}",
+            "stopClientOrderId": f"tb-sl-{uuid4().hex[:16]}",
+        }
+
     def _extract_fills(self, order: OrderRequest, raw: dict) -> list[Fill]:
+        """Parsea los fills devueltos por Binance y los convierte a objetos Fill.
+
+        Las órdenes MARKET se ejecutan frecuentemente contra múltiples precios
+        en el order book (diferentes "niveles de liquidez"), generando varios fills.
+        Las órdenes LIMIT generalmente generan un solo fill cuando se ejecutan.
+
+        Args:
+            order: La orden original enviada.
+            raw:   Respuesta cruda de la API de Binance.
+
+        Returns:
+            Lista de Fill con los detalles de cada ejecución (precio, cantidad, comisión).
+            Lista vacía si la orden no se ejecutó todavía (ej: LIMIT pendiente).
+        """
         fills = []
         for idx, item in enumerate(raw.get("fills", []), start=1):
             fills.append(
@@ -205,10 +496,26 @@ class BinanceBroker(Broker):
         return fills
 
     def _map_status(self, status: str) -> OrderStatus:
+        """Convierte el string de estado de Binance al enum interno OrderStatus."""
         return OrderStatus.__members__.get(status, OrderStatus.REJECTED)
 
 
 def _round_to_step(value: float, step: str) -> float:
+    """Redondea un valor al múltiplo más cercano del step permitido (hacia abajo).
+
+    Binance rechaza órdenes si la cantidad o el precio tienen más decimales
+    de los permitidos por el símbolo. Esta función aplica el redondeo correcto
+    usando aritmética de decimales para evitar errores de punto flotante.
+
+    Ejemplo: value=0.12345, step="0.001" → 0.123 (no 0.124, siempre hacia abajo).
+
+    Args:
+        value: El valor a redondear (cantidad o precio).
+        step:  El incremento mínimo permitido como string (ej: "0.001", "0.01").
+
+    Returns:
+        El valor redondeado hacia abajo al múltiplo más cercano del step.
+    """
     step_d = decimal.Decimal(step).normalize()
     value_d = decimal.Decimal(str(value))
     rounded = (value_d / step_d).to_integral_value(rounding=decimal.ROUND_DOWN) * step_d

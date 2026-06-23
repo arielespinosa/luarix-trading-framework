@@ -8,17 +8,41 @@ from app.core.models.signals import Side
 
 
 class OrderType(Enum):
+    """Tipo de orden que se enviará a Binance.
+
+    MARKET: Se ejecuta inmediatamente al precio actual del mercado.
+            No requiere especificar precio.
+    LIMIT:  Se ejecuta solo cuando el precio llega al nivel indicado.
+            Requiere especificar `price` y `time_in_force`.
+    """
     MARKET = "MARKET"
     LIMIT = "LIMIT"
 
 
 class TimeInForce(Enum):
+    """Controla cuánto tiempo permanece activa una orden LIMIT antes de cancelarse.
+
+    GTC (Good-Till-Canceled): La orden queda abierta indefinidamente hasta que
+        se ejecute o el usuario la cancele manualmente. Es la más común.
+    IOC (Immediate-Or-Cancel): Se ejecuta de inmediato lo que se pueda y el
+        resto se cancela automáticamente.
+    FOK (Fill-Or-Kill): Se ejecuta completa de inmediato o se cancela entera.
+        No permite ejecuciones parciales.
+    """
     GTC = "GTC"
     IOC = "IOC"
     FOK = "FOK"
 
 
 class OrderStatus(Enum):
+    """Estado de una orden después de enviarla a Binance.
+
+    NEW:              La orden fue aceptada por Binance pero aún no se ejecutó.
+    PARTIALLY_FILLED: La orden se ejecutó parcialmente (para órdenes LIMIT).
+    FILLED:           La orden se ejecutó completamente.
+    CANCELED:         La orden fue cancelada (por el usuario o por TIF).
+    REJECTED:         Binance rechazó la orden (fondos insuficientes, precio inválido, etc.).
+    """
     NEW = "NEW"
     PARTIALLY_FILLED = "PARTIALLY_FILLED"
     FILLED = "FILLED"
@@ -28,6 +52,28 @@ class OrderStatus(Enum):
 
 @dataclass(frozen=False)
 class TradeIntent:
+    """Representa la intención de un trade — qué quiere hacer la estrategia y por qué.
+
+    Es el "plan de trading": contiene toda la información de la idea, incluyendo los
+    niveles de riesgo. NO es una instrucción directa a Binance — para eso se usa
+    OrderRequest.
+
+    IMPORTANTE: `stop_loss` y `take_profit` son solo datos informativos aquí.
+    No se colocan automáticamente como órdenes en Binance. Para eso habría que
+    crear órdenes OCO separadas usando esos niveles como referencia.
+
+    Atributos:
+        symbol:        Par de trading (ej: "BTCUSDT").
+        side:          Dirección: BUY para comprar, SELL para vender.
+        quantity:      Cantidad del activo a operar.
+        entry_price:   Precio al que se quiere entrar al mercado.
+        stop_loss:     Precio al que se cierra la posición si va en contra (límite de pérdida).
+        take_profit:   Precio objetivo al que se cierra la posición con ganancia.
+        risk_amount:   Monto en USD/quote que se está dispuesto a perder en este trade.
+        strategy_name: Nombre de la estrategia que generó esta intención.
+        confidence:    Nivel de confianza de la señal (0.0 a 1.0).
+        metadata:      Datos adicionales opcionales (indicadores, notas, etc.).
+    """
     symbol: str
     side: Side
     quantity: float
@@ -41,11 +87,30 @@ class TradeIntent:
 
     @property
     def notional(self) -> float:
+        """Valor nocional total del trade (cantidad × precio de entrada)."""
         return self.quantity * self.entry_price
 
 
 @dataclass(frozen=True)
 class OrderRequest:
+    """Instrucción concreta para enviar una orden a Binance.
+
+    A diferencia de TradeIntent (que es la "idea"), OrderRequest es la
+    "instrucción ejecutable" — los datos exactos que se envían al exchange.
+    Es inmutable (frozen=True) para evitar modificaciones accidentales antes de enviarla.
+
+    Atributos:
+        symbol:           Par de trading (ej: "BTCUSDT").
+        side:             BUY o SELL.
+        quantity:         Cantidad a operar (será redondeada al step_size del símbolo).
+        order_type:       MARKET (precio actual) o LIMIT (precio específico).
+        price:            Precio deseado. Solo requerido para órdenes LIMIT.
+        time_in_force:    Cuánto dura la orden activa. Requerido para LIMIT (GTC recomendado).
+        client_order_id:  ID único generado automáticamente con prefijo "tb-". Permite
+                          rastrear la orden en Binance aunque se pierda el orderId.
+        strategy_name:    Nombre de la estrategia que originó esta orden (trazabilidad).
+        metadata:         Datos adicionales opcionales.
+    """
     symbol: str
     side: Side
     quantity: float
@@ -59,6 +124,20 @@ class OrderRequest:
 
 @dataclass(frozen=True)
 class OrderAck:
+    """Confirmación de que Binance recibió (o rechazó) una orden.
+
+    Se obtiene como resultado de `broker.place_order()`. No garantiza que la
+    orden se ejecutó — solo que fue recibida. Para saber si se ejecutó,
+    verificar que `status == OrderStatus.FILLED`.
+
+    Atributos:
+        client_order_id:   El ID que nosotros asignamos (prefijo "tb-").
+        symbol:            Par de trading.
+        side:              BUY o SELL.
+        status:            Estado actual de la orden en Binance.
+        exchange_order_id: El ID que Binance asigna internamente (None en test orders).
+        raw:               Respuesta completa de la API de Binance (útil para depuración).
+    """
     client_order_id: str
     symbol: str
     side: Side
@@ -69,6 +148,25 @@ class OrderAck:
 
 @dataclass(frozen=True)
 class Fill:
+    """Representa una ejecución real de una orden en el mercado.
+
+    Una orden puede generar múltiples fills si se ejecuta contra distintos
+    precios en el order book (ejecución parcial a distintos niveles).
+    Por ejemplo, una orden MARKET de 1 BTC puede ejecutarse parcialmente
+    a $50,000 y el resto a $50,001.
+
+    Atributos:
+        symbol:            Par de trading.
+        side:              BUY o SELL.
+        quantity:          Cantidad ejecutada en este fill específico.
+        price:             Precio al que se ejecutó.
+        fee:               Comisión cobrada por Binance en este fill.
+        fee_asset:         Moneda en la que se cobró la comisión (ej: "BNB", "USDT").
+        client_order_id:   ID que asignamos a la orden original.
+        exchange_order_id: ID de Binance para la orden original.
+        fill_id:           ID único de este fill específico (tradeId de Binance).
+        timestamp:         Momento en que se registró el fill (UTC).
+    """
     symbol: str
     side: Side
     quantity: float
@@ -82,11 +180,24 @@ class Fill:
 
     @property
     def notional(self) -> float:
+        """Valor total ejecutado en este fill (cantidad × precio)."""
         return self.quantity * self.price
 
 
 @dataclass
 class OrderPlan:
+    """Plan de ejecución con múltiples entradas escalonadas (DCA / pyramid).
+
+    Permite dividir una posición en varias entradas para promediar el precio
+    de entrada o construir la posición gradualmente.
+
+    Atributos:
+        entries: Lista de OrderRequest a enviar en orden.
+        intent:  El TradeIntent original que originó este plan.
+        splits:  Proporciones de la cantidad total para cada entrada.
+                 Por defecto [1.0] = una sola entrada con el 100% de la cantidad.
+                 Ejemplo: [0.5, 0.3, 0.2] = tres entradas con 50%, 30% y 20%.
+    """
     entries: list[OrderRequest]
     intent: "TradeIntent"
     splits: list[float] = field(default_factory=lambda: [1.0])
