@@ -1,15 +1,18 @@
+from datetime import datetime
 from typing import List
 
 import pandas as pd
 import pandas_ta_classic as ta
+from app.brokers.base import Broker
 from app.core.models.market import Candle
+from app.core.models.orders import OrderRequest
+from app.core.models.signals import Side
 from app.tradingview.smc_indicator import SMCIndicator
 from app.tradingview.types import OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
-from models import StrategyContext
+from models import Entry, StrategyContext
 
 
 contador = 0
-
 
 
 def tick_broke_fractal(tick: Candle):
@@ -40,7 +43,6 @@ def get_swings(df: pd.DataFrame, window=2):
 
     return pivots
 
-    
 
 def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
     atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
@@ -55,6 +57,25 @@ def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
     context.order_blocks = result.internal_order_blocks + result.swing_order_blocks
     context.trend_zones = result.trends
 
+
+def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, quantity:float, price_space_percent=0.1):
+    start = datetime.now()
+
+    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity)
+    entry_ack, fills = broker.place_order(entry)
+    entry_first_30 = Entry(start=start, ack=entry_ack, fills=fills)
+
+    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity * (1 + price_space_percent))
+    entry_ack, fills = broker.place_order(entry)
+    entry_40 = Entry(start=start, ack=entry_ack, fills=fills)
+
+    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity * (1 + price_space_percent * 2))
+    entry_ack, fills = broker.place_order(entry)
+    entry_last_30 = Entry(start=start, ack=entry_ack, fills=fills)
+
+    context.entry_first_30 = entry_first_30
+    context.entry_40 = entry_40
+    context.entry_last_30 = entry_last_30
 
 
 def exist_equals():
@@ -76,7 +97,7 @@ def bb50_entry_exist():
     return True
 
 
-def calc_strategy_score(tick: Candle, context: StrategyContext):
+def calc_strategy_score(tick: Candle, context: StrategyContext) -> int:
     score = 0
     if exist_equals():
         score += 30
