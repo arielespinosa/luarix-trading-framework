@@ -2,7 +2,6 @@ from datetime import datetime
 import time
 from binance import ThreadedWebsocketManager
 import pandas as pd
-from app.brokers.binance import BinanceBroker
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.binance import WebSocketBinanceMarketDataProvider
 from app.brokers.market_data.provider import DataFormat
@@ -17,16 +16,24 @@ from strategy import calc_strategy_score, create_entries, update_take_proffit, g
 from pipeline_logger import get_entry_label, log_entries_placed, log_entry_filled, log_pipeline_event
 
 
-api_key = settings.TEST_BINANCE_API_KEY
-api_secret = settings.TEST_BINANCE_API_SECRET
-symbol = 'BTCUSDT'
-interval="1m"
+symbol = settings.PIPELINE_SYMBOL
+interval = settings.PIPELINE_INTERVAL
 stop_loss_percent = 0.10
 stop_limit_percent = 0.12
 start = datetime(2000, 1, 1)
 
-broker: BinanceBroker = BrokerFactory.get_broker(broker_name=AvailableBrokers.BINANCE, testnet=True, test_order=True)
-feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
+if settings.PIPELINE_BROKER == "binance":
+    broker_name = AvailableBrokers.BINANCE
+    api_key = settings.TEST_BINANCE_API_KEY if settings.PIPELINE_TESTNET else settings.BINANCE_API_KEY
+    api_secret = settings.TEST_BINANCE_API_SECRET if settings.PIPELINE_TESTNET else settings.BINANCE_API_SECRET
+    feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
+else:
+    broker_name = AvailableBrokers.BITUNIX
+    api_key = settings.TEST_BITUNIX_API_KEY if settings.PIPELINE_TESTNET else settings.BITUNIX_API_KEY
+    api_secret = settings.TEST_BITUNIX_API_SECRET if settings.PIPELINE_TESTNET else settings.BITUNIX_API_SECRET
+    feed = None
+
+broker = BrokerFactory.get_broker(broker_name=broker_name, testnet=settings.PIPELINE_TESTNET, test_order=True)
 context = StrategyContext(start=start)
 
 candle_df = get_historical_ohlcv(broker.market_data_provider, symbol, interval, limit=500)

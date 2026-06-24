@@ -1,0 +1,73 @@
+from bitunix import BitunixClient
+
+from app.brokers.account_data.bitunix import BitunixAccountDataProvider
+from app.brokers.base import Broker
+from app.brokers.market_data.bitunix import BitunixMarketDataProvider
+from app.core.models.orders import Fill, OrderAck, OrderRequest, OrderStatus, OrderType
+from app.core.models.signals import Side
+
+
+class BitunixBroker(Broker):
+
+    def __init__(
+        self,
+        api_key: str,
+        api_secret: str,
+        trading_mode: str = "paper",
+        allow_live_trading: bool = False,
+    ):
+        self.api_key = api_key
+        self.api_secret = api_secret
+        self.trading_mode = trading_mode
+        self.allow_live_trading = allow_live_trading
+        self.client = BitunixClient(api_key, api_secret)
+        self.market_data_provider = BitunixMarketDataProvider(api_key, api_secret)
+        self.account_data_provider = BitunixAccountDataProvider(self.client)
+
+    def connect(self) -> None:
+        pass
+
+    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
+        return self.market_data_provider.get_order_book(symbol, limit)
+
+    def get_balance(self) -> dict[str, float]:
+        return self.account_data_provider.get_balance()
+
+    def get_ticker(self, symbol: str) -> float:
+        return self.market_data_provider.get_last_price(symbol)
+
+    _SIDE_MAP = {Side.BUY: 1, Side.SELL: 2}
+    _TYPE_MAP = {OrderType.MARKET: 1, OrderType.LIMIT: 2}
+
+    def place_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        side = self._SIDE_MAP.get(order.side, 2)
+        order_type = self._TYPE_MAP.get(order.order_type, 1)
+        volume = str(order.quantity)
+        price = str(order.price) if order.price else "0"
+
+        raw = self.client.place_order(side=side, order_type=order_type, volume=volume, price=price, symbol=order.symbol)
+        data = raw.get("data", {}) if isinstance(raw, dict) else {}
+
+        order_id = str(data.get("orderId", ""))
+        ack = OrderAck(
+            order_id=order_id,
+            symbol=order.symbol,
+            status=OrderStatus.NEW,
+            side=order.side,
+            quantity=order.quantity,
+        )
+        fills = []
+        return ack, fills
+
+    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+        raw = self.client.cancel_orders([{"orderId": order_id, "symbol": symbol}])
+        return OrderAck(order_id=order_id, symbol=symbol, status=OrderStatus.CANCELED, side=Side.BUY, quantity=0.0)
+
+    def update_order(self, symbol: str, order_id: str) -> OrderAck:
+        raw = self.client.query_matching_orders(order_id=order_id, symbol=symbol)
+        data = raw.get("data", {}) if isinstance(raw, dict) else {}
+        status = OrderStatus(data.get("status", "NEW"))
+        return OrderAck(order_id=order_id, symbol=symbol, status=status, side=Side.BUY, quantity=float(data.get("volume", 0)))
+
+    def get_positions(self) -> dict:
+        return {}
