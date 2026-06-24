@@ -5,16 +5,22 @@ from config.settings import (
     ALLOW_LIVE_TRADING,
     BINANCE_API_KEY,
     BINANCE_API_SECRET,
+    BITUNIX_API_KEY,
+    BITUNIX_API_SECRET,
     TEST_BINANCE_API_KEY,
     TEST_BINANCE_API_SECRET,
+    TEST_BITUNIX_API_KEY,
+    TEST_BITUNIX_API_SECRET,
     TRADING_MODE,
 )
 from app.brokers.binance import BinanceBroker
+from app.brokers.bitunix import BitunixBroker
 
 
 class AvailableBrokers(Enum):
     """Brokers disponibles en el framework."""
-    BINANCE = " BINANCE"
+    BINANCE = "BINANCE"
+    BITUNIX = "BITUNIX"
     KUCOIN = "KUCOIN"
 
 
@@ -55,6 +61,10 @@ class BrokerFactory:
                 api_key = BINANCE_API_KEY
                 api_secret = BINANCE_API_SECRET
                 broker = cls.__create_binance__(api_key, api_secret, testnet, test_order)
+            case AvailableBrokers.BITUNIX:
+                api_key = BITUNIX_API_KEY
+                api_secret = BITUNIX_API_SECRET
+                broker = cls.__create_bitunix__(api_key, api_secret, testnet)
             case _:
                 pass
         return broker
@@ -94,6 +104,23 @@ class BrokerFactory:
             api_secret=secret,
             testnet=use_testnet,
             test_order=test_order,
+            trading_mode=TRADING_MODE,
+            allow_live_trading=ALLOW_LIVE_TRADING,
+        )
+
+    @classmethod
+    def __create_bitunix__(
+        cls,
+        api_key: str | None = None,
+        api_secret: str | None = None,
+        testnet: bool | None = True,
+    ) -> BitunixBroker:
+        key = api_key or BITUNIX_API_KEY if not testnet else TEST_BITUNIX_API_KEY
+        secret = api_secret or BITUNIX_API_SECRET if not testnet else TEST_BITUNIX_API_SECRET
+
+        return BitunixBroker(
+            api_key=key,
+            api_secret=secret,
             trading_mode=TRADING_MODE,
             allow_live_trading=ALLOW_LIVE_TRADING,
         )
