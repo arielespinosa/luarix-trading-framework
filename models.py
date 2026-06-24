@@ -5,6 +5,7 @@ from enum import Enum, auto
 from typing import List
 
 from app.brokers.base import Broker
+from app.core.models.market import Fractal
 from app.core.models.orders import Fill, OrderAck
 from app.core.models.signals import Side
 from app.tradingview.constants import BOS
@@ -82,6 +83,8 @@ class StrategyContext:
     semester_high: float | None = None
     semester_low: float | None = None
     
+    fractal: Fractal | None = None
+
     bos: List[StructureEvent] = field(default_factory=list)    
     choch: List[StructureEvent] = field(default_factory=list)
     order_blocks: List[OrderBlock] = field(default_factory=list)

@@ -1,18 +1,17 @@
+from __future__ import annotations
+
 from datetime import datetime
 from typing import List
 
 import pandas as pd
 import pandas_ta_classic as ta
 from app.brokers.base import Broker
-from app.core.models.market import Candle
+from app.core.models.market import Candle, Fractal
 from app.core.models.orders import OrderRequest
 from app.core.models.signals import Side
 from app.tradingview.smc_indicator import SMCIndicator
 from app.tradingview.types import OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
 from models import Entry, StrategyContext
-
-
-contador = 0
 
 
 def calc_quantity(price: float, capital: float, percent: float):
@@ -21,10 +20,10 @@ def calc_quantity(price: float, capital: float, percent: float):
     return round((capital * percent) / price, 2)
 
 
-def tick_broke_fractal(tick: Candle):
-    global contador
-    contador += 1
-    return contador == 5
+def tick_broke_fractal(tick: Candle, fractal: Fractal | None = None) -> bool:
+    if fractal is None:
+        return False
+    return tick.high > fractal.high or tick.low < fractal.low
 
 
 def get_swings(df: pd.DataFrame, window=2):
@@ -45,7 +44,7 @@ def get_swings(df: pd.DataFrame, window=2):
         # Pivot Low
         if lows[i] == min(window_lows):
             if list(window_lows).count(lows[i]) == 1:
-                pivots.append(Pivot(bar_index=i, swing_type=SwingType.HH))
+                pivots.append(Pivot(bar_index=i, swing_type=SwingType.LL))
 
     return pivots
 
@@ -89,7 +88,7 @@ def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: 
 
     # Tercera entrada del 30% del capital
     price -= (price * price_space_percent)
-    quantity = calc_quantity(price, capital, 0.4)
+    quantity = calc_quantity(price, capital, 0.3)
     entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
     entry_ack, fills = broker.place_order(entry)
     entry_last_30 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)    

@@ -1,6 +1,4 @@
 from datetime import datetime
-import time
-from binance import ThreadedWebsocketManager
 import pandas as pd
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.binance import WebSocketBinanceMarketDataProvider
@@ -22,50 +20,56 @@ stop_loss_percent = 0.10
 stop_limit_percent = 0.12
 start = datetime(2000, 1, 1)
 
-if settings.PIPELINE_BROKER == "binance":
-    broker_name = AvailableBrokers.BINANCE
-    api_key = settings.TEST_BINANCE_API_KEY if settings.PIPELINE_TESTNET else settings.BINANCE_API_KEY
-    api_secret = settings.TEST_BINANCE_API_SECRET if settings.PIPELINE_TESTNET else settings.BINANCE_API_SECRET
-    feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
-else:
-    broker_name = AvailableBrokers.BITUNIX
-    api_key = settings.TEST_BITUNIX_API_KEY if settings.PIPELINE_TESTNET else settings.BITUNIX_API_KEY
-    api_secret = settings.TEST_BITUNIX_API_SECRET if settings.PIPELINE_TESTNET else settings.BITUNIX_API_SECRET
-    feed = None
-
-broker = BrokerFactory.get_broker(broker_name=broker_name, testnet=settings.PIPELINE_TESTNET, test_order=True)
-context = StrategyContext(start=start)
-
-candle_df = get_historical_ohlcv(broker.market_data_provider, symbol, interval, limit=500)
-
+# Estos se setean en _setup() o desde el test
+broker = None
+context = None
+candle_df = None
 daily_candle_df = None
+feed = None
+
+
+def _setup():
+    global broker, context, candle_df, feed
+
+    if settings.PIPELINE_BROKER == "binance":
+        api_key = settings.TEST_BINANCE_API_KEY if settings.PIPELINE_TESTNET else settings.BINANCE_API_KEY
+        api_secret = settings.TEST_BINANCE_API_SECRET if settings.PIPELINE_TESTNET else settings.BINANCE_API_SECRET
+        feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
+
+    broker = BrokerFactory.get_broker(
+        broker_name=AvailableBrokers.BINANCE if settings.PIPELINE_BROKER == "binance" else AvailableBrokers.BITUNIX,
+        testnet=settings.PIPELINE_TESTNET, test_order=True,
+    )
+    context = StrategyContext(start=start)
+    candle_df = get_historical_ohlcv(broker.market_data_provider, symbol, interval, limit=500)
+
 
 def luis_strategy(fractal: Fractal):
     global daily_candle_df
 
     # 1. Marcar alto y bajo anual
     year = datetime.now().year
-    high, low = get_anual_high_and_low(symbol=symbol, year=year)
+    high, low = get_anual_high_and_low(symbol=symbol, year=year, provider=broker.market_data_provider)
     context.annual_high = high
     context.annual_low = low
 
     # 2. Marcar alto y bajo semestre en curso
-    high, low = get_semester_high_and_low(symbol=symbol, year=year)
+    high, low = get_semester_high_and_low(symbol=symbol, year=year, provider=broker.market_data_provider)
     context.semester_high = high
     context.semester_low = low
 
     # 3. Marcar tendencia
     context.trend = get_trend()
 
-    # 4. Marcar fractal  
-    fractal = fractal
+    # 4. Marcar fractal
+    context.fractal = fractal
 
     # 5. Inicializar estructura de mercado
     daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
     initialize_ipda_target_elements(daily_candle_df, context)
 
 def luis_strategy_4h_operative(msg):
-    global daily_candle_df
+    global daily_candle_df, candle_df
 
     # Convertir los datos de entrada en una vela
     tick = Candle.from_binance(msg)
@@ -78,8 +82,10 @@ def luis_strategy_4h_operative(msg):
     candle_df = pd.concat([candle_df, new_row], ignore_index=True)
 
     # 1. Chequear si la data no ha roto los límites del fractal
-    if tick_broke_fractal(tick):
-        feed.stop()
+    if tick_broke_fractal(tick, context.fractal):
+        if feed is not None:
+            feed.stop()
+        return
 
     if context.ammount_of_entries == 0:
         # Si no tengo ninguna entrada
@@ -163,11 +169,13 @@ def luis_strategy_detect_order_status_change(msg):
 
         
 def main(fractal: Fractal):
+    _setup()
     luis_strategy(fractal)
-    feed.on_kline = luis_strategy_4h_operative
-    feed.on_execution_report = luis_strategy_detect_order_status_change
-    feed.start()
-    feed.wait()
+    if feed is not None:
+        feed.on_kline = luis_strategy_4h_operative
+        feed.on_execution_report = luis_strategy_detect_order_status_change
+        feed.start()
+        feed.wait()
 
 
 if __name__ == "__main__":
