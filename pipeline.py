@@ -5,6 +5,7 @@ import pandas as pd
 from app.brokers.binance import BinanceBroker
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.binance import WebSocketBinanceMarketDataProvider
+from app.brokers.market_data.provider import DataFormat
 from app.core.models.market import Candle, Fractal
 from app.core.models.orders import OrderAck, OrderStatus
 from app.core.models.signals import Side
@@ -22,16 +23,19 @@ symbol = 'BTCUSDT'
 interval="1m"
 stop_loss_percent = 0.10
 stop_limit_percent = 0.12
+start = datetime(2000, 1, 1)
 
 broker: BinanceBroker = BrokerFactory.get_broker(broker_name=AvailableBrokers.BINANCE, testnet=True, test_order=True)
 feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
-context = StrategyContext(start=datetime(2010, 1, 1))
+context = StrategyContext(start=start)
 
 fractal = Fractal(high=60000, low=47000, trend=Trend.BULLISH, start_date=datetime(2026, 4, 1))
 candle_df = get_historical_ohlcv(broker.market_data_provider, symbol, interval, limit=500)
 
+daily_candle_df = None
 
 def luis_strategy():
+    global daily_candle_df
 
     # 1. Marcar alto y bajo anual
     year = datetime.now().year
@@ -49,9 +53,12 @@ def luis_strategy():
 
     # 4. Marcar fractal manual  
 
+    # 5. Inicializar estructura de mercado
+    daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+
 
 def luis_strategy_4h_operative(msg):
-    global candle_df
+    global daily_candle_df
 
     # Convertir los datos de entrada en una vela
     tick = Candle.from_binance(msg)
@@ -69,8 +76,9 @@ def luis_strategy_4h_operative(msg):
 
     if context.ammount_of_entries == 0:
         # Si no tengo ninguna entrada
-        # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA
-        initialize_ipda_target_elements(candle_df, context)
+
+        # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
+        initialize_ipda_target_elements(daily_candle_df, context)
         
         # 5. Obtener puntuación de indicadores
         score = calc_strategy_score(tick, candle_df, context)
@@ -82,9 +90,8 @@ def luis_strategy_4h_operative(msg):
             log_entries_placed(context, tick.open_time)
     else:
         # Si tengo al menos una entrada marcada actualizo el takeprofit para cada una porque es dinámico
-        if context.entry_first_30:
-            for entry in context.entries:
-                update_take_proffit(candle_df, entry)
+        for entry in context.entries:
+            update_take_proffit(candle_df, entry)
 
 
 def luis_strategy_detect_order_status_change(msg):
@@ -148,6 +155,7 @@ def luis_strategy_detect_order_status_change(msg):
 
         
 def main():
+    luis_strategy()
     feed.on_kline = luis_strategy_4h_operative
     feed.on_execution_report = luis_strategy_detect_order_status_change
     feed.start()
