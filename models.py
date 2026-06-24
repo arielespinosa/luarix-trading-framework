@@ -5,6 +5,7 @@ from enum import Enum, auto
 from typing import List
 
 from app.brokers.base import Broker
+from app.core.models.market import Fractal
 from app.core.models.orders import Fill, OrderAck
 from app.core.models.signals import Side
 from app.tradingview.constants import BOS
@@ -74,6 +75,7 @@ class Entry:
 @dataclass
 class StrategyContext:
     start: datetime
+    fractal: Fractal | None = None
     phase: StrategyPhase = StrategyPhase.WAIT_TREND
     trend: Trend | None = None
     
@@ -91,8 +93,8 @@ class StrategyContext:
     equal_lows: List[EqualLevel] = field(default_factory=list)
 
     trend_zones: List[TrendZone] = field(default_factory=list)
-    #primary_highs = 
-    #primary_lows =
+    primary_highs = field(default_factory=list)
+    primary_lows =field(default_factory=list)
 
     entry_first_30: Entry | None = None
     entry_40: Entry | None = None
@@ -128,21 +130,39 @@ class StrategyContext:
             entries.append(self.entry_last_30)
         return entries
 
-    
     def get_entry(self, client_order_id: str | None = None, exchange_order_id: str | None = None) -> Entry | None:
-        if self.entry_first_30.client_order_id == client_order_id or self.entry_first_30.exchange_order_id == exchange_order_id:
+        if self.entry_first_30 and (self.entry_first_30.client_order_id == client_order_id or self.entry_first_30.exchange_order_id == exchange_order_id):
             return self.entry_first_30
-        elif self.entry_40.client_order_id == client_order_id or self.entry_40.exchange_order_id == exchange_order_id:
+        elif self.entry_40 and (self.entry_40.client_order_id == client_order_id or self.entry_40.exchange_order_id == exchange_order_id):
             return self.entry_40
-        elif self.entry_last_30.client_order_id == client_order_id or self.entry_last_30.exchange_order_id == exchange_order_id:
+        elif self.entry_last_30 and (self.entry_last_30.client_order_id == client_order_id or self.entry_last_30.exchange_order_id == exchange_order_id):
             return self.entry_last_30
+        return None
         
     def cancel_entries(self, broker: Broker):
         for entry in self.entries:
             broker.cancel_order(entry.symbol, entry.exchange_order_id)
 
     def reset(self):
-        self = StrategyContext()
+        self.start = self.start 
+        self.fractal = self.fractal
+        self.phase = StrategyPhase.WAIT_TREND
+        self.trend = None 
+        self.annual_high = None
+        self.annual_low = None
+        self.semester_high = None
+        self.semester_low = None
+        self.bos.clear() 
+        self.choch.clear()
+        self.order_blocks.clear()
+        self.equal_highs.clear()
+        self.equal_lows.clear()
+        self.trend_zones.clear()
+        self.primary_highs.clear()
+        self.primary_lows.clear()
+        self.entry_first_30 = None
+        self.entry_40 = None
+        self.entry_last_30 = None
         
 
 

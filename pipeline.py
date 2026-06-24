@@ -71,7 +71,7 @@ def luis_strategy_4h_operative(msg):
     candle_df = pd.concat([candle_df, new_row], ignore_index=True)
 
     # 1. Chequear si la data no ha roto los límites del fractal
-    if tick_broke_fractal(tick):
+    if tick_broke_fractal(tick, fractal):
         feed.stop()
 
     if context.ammount_of_entries == 0:
@@ -156,6 +156,9 @@ def luis_strategy_detect_order_status_change(msg):
 
         
 def main(fractal: Fractal):
+    global context
+    context.fractal = fractal
+    
     luis_strategy(fractal)
     feed.on_kline = luis_strategy_4h_operative
     feed.on_execution_report = luis_strategy_detect_order_status_change
