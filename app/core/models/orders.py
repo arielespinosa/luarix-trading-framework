@@ -48,6 +48,8 @@ class OrderStatus(Enum):
     FILLED = "FILLED"
     CANCELED = "CANCELED"
     REJECTED = "REJECTED"
+    TAKE_PROFIT_ACTIVATED = "TAKE_PROFIT_ACTIVATED"
+    STOP_LOSE_ACTIVATED = "STOP_LOSE_ACTIVATED"
 
 
 @dataclass(frozen=False)

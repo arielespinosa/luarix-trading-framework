@@ -6,13 +6,14 @@ from app.brokers.binance import BinanceBroker
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.binance import WebSocketBinanceMarketDataProvider
 from app.core.models.market import Candle, Fractal
-from app.core.models.orders import OrderAck
+from app.core.models.orders import OrderAck, OrderStatus
 from app.core.models.signals import Side
 from app.tradingview.types import Trend
 from config import settings
 from market_data import get_anual_high_and_low, get_historical_ohlcv, get_semester_high_and_low
-from models import StrategyContext
+from models import EntryStatus, StrategyContext
 from strategy import calc_strategy_score, create_entries, update_take_proffit, get_trend, initialize_ipda_target_elements, tick_broke_fractal
+from pipeline_logger import get_entry_label, log_entries_placed, log_entry_filled, log_pipeline_event
 
 
 api_key = settings.TEST_BINANCE_API_KEY
@@ -78,44 +79,72 @@ def luis_strategy_4h_operative(msg):
             side = Side.SELL # Esto hay que cambiarlo
             quantity = 10000
             create_entries(broker=broker, context=context, symbol=symbol, side=side, price=tick.low, quantity=quantity)
+            log_entries_placed(context, tick.open_time)
     else:
         # Si tengo al menos una entrada marcada actualizo el takeprofit para cada una porque es dinámico
         if context.entry_first_30:
-            update_take_proffit
-        pass
+            for entry in context.entries:
+                update_take_proffit(candle_df, entry)
 
 
 def luis_strategy_detect_order_status_change(msg):
     order_status = msg.get("X")   # FILLED, PARTIALLY_FILLED, NEW, CANCELED...
-    
+
     if order_status == "FILLED":
-        # Si una de las entradas puestas se activa, seteo el SL y el TP
-        tp_ack: OrderAck
-        sl_ack: OrderAck
         client_order_id = msg.get("c")
         exchange_order_id = msg.get("i")
+        oco_list_id = msg.get("g")
 
         # Busco mi entry en el context
         entry = context.get_entry(client_order_id, exchange_order_id)
+        label = get_entry_label(context, entry)
 
-        # Calculo los SL
-        stop_price = entry.price - (entry.price * stop_loss_percent)
-        stop_limit_price = entry.price - (entry.price * stop_limit_percent) 
+        if oco_list_id == entry.oco_list_id:
+            # Si es la entrada TP o SL
+            if msg["i"] == entry.oco_tp_order_id:
+                # TP ejecutado
+                entry.tp_ack.status = OrderStatus.TAKE_PROFIT_ACTIVATED
+                entry.status = EntryStatus.TAKED
+                entry.end = datetime.now()
+                log_pipeline_event("TP_EXECUTED", entry, label, msg=msg)
 
-        # Calculo el TP inicial
-        take_proffit = update_take_proffit(broker, entry, context.start)
-        
-        tp_ack, sl_ack = broker.place_oco_order(
-            symbol=entry.symbol, 
-            side=entry.side, 
-            quantity=entry.quantity, 
-            take_profit_price=take_proffit,
-            stop_price=stop_price,
-            stop_limit_price=stop_limit_price
-        )
+            if msg["i"] == entry.oco_sl_order_id:
+                # SL ejecutado
+                entry.sl_ack.status = OrderStatus.STOP_LOSE_ACTIVATED
+                entry.status = EntryStatus.STOP_lOSS_BROKED
+                entry.end = datetime.now()
+                log_pipeline_event("SL_EXECUTED", entry, label, msg=msg)
 
-        entry.tp_ack = tp_ack
-        entry.sl_ack = sl_ack
+
+            # Compruebo que hayan 2 ordenes más activas o paro y reinicio el context
+            if context.active_entries == 1:
+                context.cancel_entries(broker)
+                context.reset()            
+                
+        else:
+            # Es la entrada original que el precio tocó y se realizó la compra
+            # Si una de las entradas puestas se activa, seteo el SL y el TP
+            tp_ack: OrderAck
+            sl_ack: OrderAck
+            stop_price = entry.price - (entry.price * stop_loss_percent)
+            stop_limit_price = entry.price - (entry.price * stop_limit_percent) 
+
+            # Calculo el TP inicial
+            take_proffit = update_take_proffit(broker, entry, context.start)
+            
+            tp_ack, sl_ack = broker.place_oco_order(
+                symbol=entry.symbol, 
+                side=entry.side, 
+                quantity=entry.quantity, 
+                take_profit_price=take_proffit,
+                stop_price=stop_price,
+                stop_limit_price=stop_limit_price
+            )
+
+            entry.tp_ack = tp_ack
+            entry.sl_ack = sl_ack
+            entry.status = EntryStatus.FILLED
+            log_entry_filled(entry, label, msg)
 
         
 def main():

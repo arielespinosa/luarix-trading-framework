@@ -82,7 +82,11 @@ class Broker(ABC):
             OrderAck: An acknowledgment of the canceled order.
         """
         pass
-
+    
+    @abstractmethod
+    def update_order(self, symbol: str, order_id: str) -> OrderAck:
+        pass
+    
     @abstractmethod
     def get_positions(self) -> dict:
         """

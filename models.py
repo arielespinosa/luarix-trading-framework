@@ -4,6 +4,7 @@ from datetime import datetime
 from enum import Enum, auto
 from typing import List
 
+from app.brokers.base import Broker
 from app.core.models.orders import Fill, OrderAck
 from app.core.models.signals import Side
 from app.tradingview.constants import BOS
@@ -22,11 +23,11 @@ class StrategyPhase(Enum):
 
 
 class EntryStatus(Enum):
-    WAITING = "waiting"
-    FILLED = "filled"
-    STARTED = "started"
-    STOP_lOSS_BROKED = "stop_loss_broked"
-    TAKED = "taked"
+    WAITING = "WAITING"
+    FILLED = "FILLED"
+    STARTED = "STARTED"
+    STOP_lOSS_BROKED = "STOP_lOSS_BROKED"
+    TAKED = "TAKED"
 
 
 @dataclass
@@ -108,11 +109,40 @@ class StrategyContext:
             total += 1
         return total
     
-    def get_entry(self, client_order_id: str, exchange_order_id: str) -> Entry | None:
-        if self.entry_first_30.client_order_id == client_order_id and  self.entry_first_30.exchange_order_id == exchange_order_id:
+    @property
+    def active_entries(self):
+        total = 0
+        for entry in self.entries:
+            if entry.status == EntryStatus.FILLED:
+                total += 1
+        return total
+    
+    @property
+    def entries(self) -> List[Entry] | List:
+        entries = []
+        if self.entry_first_30:
+            entries.append(self.entry_first_30)
+        if self.entry_40:
+            entries.append(self.entry_40)
+        if self.entry_last_30:
+            entries.append(self.entry_last_30)
+        return entries
+
+    
+    def get_entry(self, client_order_id: str | None = None, exchange_order_id: str | None = None) -> Entry | None:
+        if self.entry_first_30.client_order_id == client_order_id or self.entry_first_30.exchange_order_id == exchange_order_id:
             return self.entry_first_30
-        elif self.entry_40.client_order_id == client_order_id and  self.entry_40.exchange_order_id == exchange_order_id:
+        elif self.entry_40.client_order_id == client_order_id or self.entry_40.exchange_order_id == exchange_order_id:
             return self.entry_40
-        elif self.entry_last_30.client_order_id == client_order_id and  self.entry_last_30.exchange_order_id == exchange_order_id:
+        elif self.entry_last_30.client_order_id == client_order_id or self.entry_last_30.exchange_order_id == exchange_order_id:
             return self.entry_last_30
+        
+    def cancel_entries(self, broker: Broker):
+        for entry in self.entries:
+            broker.cancel_order(entry.symbol, entry.exchange_order_id)
+
+    def reset(self):
+        self = StrategyContext()
+        
+
 

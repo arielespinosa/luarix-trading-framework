@@ -1,4 +1,6 @@
 env/
 .env
 venv
+backtests_data/
+logs/
 __pycache__

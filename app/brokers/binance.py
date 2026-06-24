@@ -11,6 +11,7 @@ from app.core.models.signals import Side
 from app.brokers.account_data.binance import BinanceAccountDataProvider
 from app.brokers.base import Broker
 from app.brokers.market_data.binance import BinanceMarketDataProvider
+from models import Entry
 
 
 @dataclass
@@ -202,6 +203,54 @@ class BinanceBroker(Broker):
             raw=raw,
         )
 
+    def update_order(self, symbol: str, order_id: str) -> OrderAck:
+        # 1. Obtener la orden actual
+        current = self.client.get_order(symbol=symbol, orderId=order_id)
+
+        # 2. Cancelar la orden existente
+        self.client.cancel_order(symbol=symbol, orderId=order_id)
+
+        # 3. Crear la nueva orden según su tipo original
+        order_type = current["type"]
+
+        if order_type == "LIMIT":
+            new_order = self.client.create_order(
+                symbol=symbol,
+                side=current["side"],
+                type="LIMIT",
+                timeInForce=current["timeInForce"],
+                quantity=new_quantity or current["origQty"],
+                price=new_price or current["price"]
+            )
+
+        elif order_type == "STOP_LOSS_LIMIT":
+            new_order = self.client.create_order(
+                symbol=symbol,
+                side=current["side"],
+                type="STOP_LOSS_LIMIT",
+                timeInForce=current["timeInForce"],
+                quantity=new_quantity or current["origQty"],
+                price=new_stop_limit_price or current["price"],
+                stopPrice=new_stop_price or current["stopPrice"]
+            )
+
+        else:
+            raise ValueError(f"No se puede actualizar una orden de tipo {order_type}")
+
+        # 4. Devolver un OrderAck
+        return OrderAck(
+            client_order_id=new_order["clientOrderId"],
+            symbol=symbol,
+            side=current["side"],
+            status=OrderStatus.from_binance(new_order["status"]),
+            exchange_order_id=new_order["orderId"],
+            raw=new_order
+        )
+    
+    # ─────────────────────────────────────────────
+    # OCO execution
+    # ─────────────────────────────────────────────
+
     def place_oco_order(
         self,
         symbol: str,
@@ -327,6 +376,40 @@ class BinanceBroker(Broker):
             raw=sl_report,
         )
         return tp_ack, sl_ack
+
+    def cancel_oco(self, symbol: str, oco_list_id: int) -> OrderAck:
+        """
+        Cancela un OCO completo usando su orderListId.
+        """
+        return self.cancel_order(symbol=symbol, order_id=oco_list_id)
+
+    def update_oco(self, entry: Entry, new_tp: float, new_sl: float) -> Entry:
+        """
+        Actualiza el TP/SL de un OCO existente:
+        1. Cancela el OCO actual
+        2. Crea un nuevo OCO con los nuevos valores
+        3. Actualiza los IDs en el Entry
+        """
+
+        # 1. Cancelar el OCO actual
+        if entry.oco_list_id is not None:
+            self.cancel_oco(entry.symbol, entry.oco_list_id)
+
+        # 2. Crear un nuevo OCO
+        oco = self.create_oco_for_entry(
+            entry=entry,
+            tp=new_tp,
+            sl=new_sl
+        )
+
+        # 3. Actualizar el Entry
+        entry.tp_price = new_tp
+        entry.sl_price = new_sl
+        entry.oco_list_id = oco["orderListId"]
+        entry.oco_tp_order_id = oco["orders"][0]["orderId"]
+        entry.oco_sl_order_id = oco["orders"][1]["orderId"]
+
+        return entry
 
     # ─────────────────────────────────────────────
     # Symbol filters — one API call per symbol, cached

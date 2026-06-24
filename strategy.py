@@ -96,19 +96,21 @@ def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: 
     context.entry_last_30 = entry_last_30
 
 
-def update_take_proffit(broker: Broker, entry: Entry, start:datetime):
-    ohvl_df = broker.market_data_provider.get_historical_candles(
-        symbol=entry.symbol,
-        interval="4h",
-        start=start
-    )
+def update_take_proffit(candle_df: pd.DataFrame, entry: Entry):
+    swings = get_swings(candle_df)
+
     # Obtener ultimo alto
-    last_high = 14
+    for pivot in swings[-1:]:
+        if pivot.swing_type == SwingType.HH or pivot.swing_type == SwingType.HL:
+            last_high = candle_df.iloc[pivot.bar_index]["high"]
+            break
 
     # Obtener ultimo valor del BB50
     last_bb50 = 67
 
-    return last_high if last_high < last_bb50 else last_bb50
+    entry.tp_price = last_high if last_high < last_bb50 else last_bb50
+    
+
 
 def exist_equals(context: StrategyContext):
     return len(context.equal_highs) > 0 or len(context.equal_lows) > 0
