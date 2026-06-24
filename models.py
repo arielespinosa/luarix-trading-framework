@@ -93,8 +93,8 @@ class StrategyContext:
     equal_lows: List[EqualLevel] = field(default_factory=list)
 
     trend_zones: List[TrendZone] = field(default_factory=list)
-    primary_highs = field(default_factory=list)
-    primary_lows =field(default_factory=list)
+    primary_highs: list = field(default_factory=list)
+    primary_lows: list = field(default_factory=list)
 
     entry_first_30: Entry | None = None
     entry_40: Entry | None = None

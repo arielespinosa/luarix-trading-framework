@@ -99,13 +99,14 @@ def update_take_proffit(candle_df: pd.DataFrame, entry: Entry):
     swings = get_swings(candle_df)
 
     # Obtener ultimo alto
+    last_high = candle_df.iloc[-1]["high"] * 1.1  #10% por encima de fallback
     for pivot in swings[-1:]:
         if pivot.swing_type == SwingType.HH or pivot.swing_type == SwingType.HL:
             last_high = candle_df.iloc[pivot.bar_index]["high"]
             break
 
     # Obtener ultimo valor del BB50
-    last_bb50 = 67
+    last_bb50 = 67  # TODO: calcular BB50 real
 
     entry.tp_price = last_high if last_high < last_bb50 else last_bb50
     
