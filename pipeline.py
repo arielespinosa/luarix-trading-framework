@@ -29,12 +29,11 @@ broker: BinanceBroker = BrokerFactory.get_broker(broker_name=AvailableBrokers.BI
 feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval)
 context = StrategyContext(start=start)
 
-fractal = Fractal(high=60000, low=47000, trend=Trend.BULLISH, start_date=datetime(2026, 4, 1))
 candle_df = get_historical_ohlcv(broker.market_data_provider, symbol, interval, limit=500)
 
 daily_candle_df = None
 
-def luis_strategy():
+def luis_strategy(fractal: Fractal):
     global daily_candle_df
 
     # 1. Marcar alto y bajo anual
@@ -51,11 +50,12 @@ def luis_strategy():
     # 3. Marcar tendencia
     context.trend = get_trend()
 
-    # 4. Marcar fractal manual  
+    # 4. Marcar fractal  
+    fractal = fractal
 
     # 5. Inicializar estructura de mercado
     daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
-
+    initialize_ipda_target_elements(daily_candle_df, context)
 
 def luis_strategy_4h_operative(msg):
     global daily_candle_df
@@ -78,6 +78,7 @@ def luis_strategy_4h_operative(msg):
         # Si no tengo ninguna entrada
 
         # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
+        daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
         initialize_ipda_target_elements(daily_candle_df, context)
         
         # 5. Obtener puntuación de indicadores
@@ -154,8 +155,8 @@ def luis_strategy_detect_order_status_change(msg):
             log_entry_filled(entry, label, msg)
 
         
-def main():
-    luis_strategy()
+def main(fractal: Fractal):
+    luis_strategy(fractal)
     feed.on_kline = luis_strategy_4h_operative
     feed.on_execution_report = luis_strategy_detect_order_status_change
     feed.start()
@@ -163,4 +164,5 @@ def main():
 
 
 if __name__ == "__main__":
-   main()
+   fractal = Fractal(high=60000, low=47000, trend=Trend.BULLISH, start_date=datetime(2026, 4, 1))
+   main(fractal)
