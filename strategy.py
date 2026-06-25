@@ -9,8 +9,10 @@ from app.brokers.base import Broker
 from app.core.models.market import Candle, Fractal
 from app.core.models.orders import OrderRequest
 from app.core.models.signals import Side
+from app.tradingview.bbands import bb50
 from app.tradingview.smc_indicator import SMCIndicator
 from app.tradingview.types import OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
+from config.settings import ATR_FACTOR
 from models import Entry, StrategyContext
 
 
@@ -20,9 +22,7 @@ def calc_quantity(price: float, capital: float, percent: float):
     return round((capital * percent) / price, 2)
 
 
-def tick_broke_fractal(tick: Candle, fractal: Fractal | None = None) -> bool:
-    if fractal is None:
-        return False
+def tick_broke_fractal(tick: Candle, fractal: Fractal) -> bool:
     return tick.high > fractal.high or tick.low < fractal.low
 
 
@@ -49,7 +49,7 @@ def get_swings(df: pd.DataFrame, window=2):
     return pivots
 
 
-def get_trend():
+def get_trend(df: pd.DataFrame):
     return Trend.BULLISH 
 
 
@@ -59,6 +59,7 @@ def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
     config = SMCConfig(swing_length=50)
     result = SMCIndicator(config).run(ohlcv_df, precomputed_atr=atr_precomputed)
 
+    context.atr = atr_precomputed.iloc[-1]
     context.equal_highs = result.equal_highs
     context.equal_lows = result.equal_lows
     context.bos = [structure for structure in result.structure_events if structure.structure is StructureType.BOS]
@@ -105,12 +106,17 @@ def update_take_proffit(candle_df: pd.DataFrame, entry: Entry):
             last_high = candle_df.iloc[pivot.bar_index]["high"]
             break
 
-    # Obtener ultimo valor del BB50
-    last_bb50 = 67  # TODO: calcular BB50 real
+    # Obtener ultimo valor del bajo del BB50
+    _, _, bb50_lower = bb50(candle_df["close"])
+    last_bb50 = bb50_lower[-1]
 
     entry.tp_price = last_high if last_high < last_bb50 else last_bb50
-    
 
+def update_stop_loss(context: StrategyContext, entry: Entry):
+    # Fórmula conceptual: SL = estructura + (ATR × factor). Quien es estructura?
+    # Supongo que sea la liquidez más próxima
+    structure = 10
+    entry.sl_price = structure + (context.atr * ATR_FACTOR) 
 
 def exist_equals(context: StrategyContext):
     return len(context.equal_highs) > 0 or len(context.equal_lows) > 0

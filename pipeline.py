@@ -10,7 +10,7 @@ from app.tradingview.types import Trend
 from config import settings
 from market_data import get_anual_high_and_low, get_historical_ohlcv, get_semester_high_and_low
 from models import EntryStatus, StrategyContext
-from strategy import calc_strategy_score, create_entries, update_take_proffit, get_trend, initialize_ipda_target_elements, tick_broke_fractal
+from strategy import calc_strategy_score, create_entries, update_stop_loss, update_take_proffit, initialize_ipda_target_elements, tick_broke_fractal
 from pipeline_logger import get_entry_label, log_entries_placed, log_entry_filled, log_pipeline_event
 
 
@@ -58,15 +58,13 @@ def luis_strategy(fractal: Fractal):
     context.semester_high = high
     context.semester_low = low
 
-    # 3. Marcar tendencia
-    context.trend = get_trend()
-
-    # 4. Marcar fractal
+    # 3. Marcar fractal
     context.fractal = fractal
 
-    # 5. Inicializar estructura de mercado
+    # 4. Inicializar estructura de mercado
     daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
     initialize_ipda_target_elements(daily_candle_df, context)
+
 
 def luis_strategy_4h_operative(msg):
     global daily_candle_df, candle_df
@@ -87,25 +85,29 @@ def luis_strategy_4h_operative(msg):
             feed.stop()
         return
 
-    if context.ammount_of_entries == 0:
+    if context.amount_of_entries == 0:
         # Si no tengo ninguna entrada
 
         # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
         daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
         initialize_ipda_target_elements(daily_candle_df, context)
         
-        # 5. Obtener puntuación de indicadores
-        score = calc_strategy_score(tick, candle_df, context)
-        if score > 20:  # TODO: change to 50 (20 for test)
-            # 6. Hacer entrada
-            side = Side.SELL # Esto hay que cambiarlo
-            quantity = 10000
-            create_entries(broker=broker, context=context, symbol=symbol, side=side, price=tick.low, quantity=quantity)
-            log_entries_placed(context, tick.open_time)
+        if tick.is_closed == True:
+            # 5. Obtener puntuación de indicadores
+            score = calc_strategy_score(tick, candle_df, context)
+            if score > 20:  # TODO: change to 50 (20 for test)
+                # 6. Hacer entrada
+                side = Side.SELL # Esto hay que cambiarlo
+                quantity = 10000
+                create_entries(broker=broker, context=context, symbol=symbol, side=side, price=tick.low, quantity=quantity)
+                log_entries_placed(context, tick.open_time)
     else:
-        # Si tengo al menos una entrada marcada actualizo el takeprofit para cada una porque es dinámico
+        # Si tengo al menos una entrada marcada actualizo el takeprofit y el stoploss para cada una porque es dinámico
         for entry in context.entries:
             update_take_proffit(candle_df, entry)
+            update_stop_loss(context, entry)
+
+            # Actualizar OCO en el exchange
 
 
 def luis_strategy_detect_order_status_change(msg):
@@ -132,7 +134,7 @@ def luis_strategy_detect_order_status_change(msg):
             if msg["i"] == entry.oco_sl_order_id:
                 # SL ejecutado
                 entry.sl_ack.status = OrderStatus.STOP_LOSE_ACTIVATED
-                entry.status = EntryStatus.STOP_lOSS_BROKED
+                entry.status = EntryStatus.STOP_lOSS_BROKEN
                 entry.end = datetime.now()
                 log_pipeline_event("SL_EXECUTED", entry, label, msg=msg)
 
@@ -153,7 +155,7 @@ def luis_strategy_detect_order_status_change(msg):
             # Calculo el TP inicial
             take_proffit = update_take_proffit(broker, entry, context.start)
             
-            tp_ack, sl_ack = broker.place_oco_order(
+            oco_list_id, tp_ack, sl_ack = broker.place_oco_order(
                 symbol=entry.symbol, 
                 side=entry.side, 
                 quantity=entry.quantity, 
@@ -164,6 +166,9 @@ def luis_strategy_detect_order_status_change(msg):
 
             entry.tp_ack = tp_ack
             entry.sl_ack = sl_ack
+            entry.oco_list_id = oco_list_id
+            entry.oco_tp_order_id = tp_ack.exchange_order_id
+            entry.oco_sl_order_id = sl_ack.exchange_order_id
             entry.status = EntryStatus.FILLED
             log_entry_filled(entry, label, msg)
 

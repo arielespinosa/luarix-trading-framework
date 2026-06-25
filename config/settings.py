@@ -1,8 +1,11 @@
 import os
-
 from dotenv import load_dotenv
 
 load_dotenv()
+
+
+# Factor del ATR para el SL
+ATR_FACTOR = 1.2
 
 # Trading mode: paper | testnet | live
 TRADING_MODE: str = os.getenv("TRADING_MODE", "testnet")

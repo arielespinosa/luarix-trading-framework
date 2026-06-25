@@ -3,6 +3,8 @@ from abc import ABC, abstractmethod
 from app.brokers.account_data.base import AccountDataProvider
 from app.brokers.market_data.provider import MarketDataProvider
 from app.core.models.orders import Fill, OrderAck, OrderRequest
+from app.core.models.signals import Side
+from models import Entry
 
 class Broker(ABC):
     """
@@ -68,7 +70,7 @@ class Broker(ABC):
             tuple[OrderAck, list[Fill]]: A tuple containing the order acknowledgment and a list of fills.
         """
         pass
-
+    
     @abstractmethod
     def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
         """
@@ -87,6 +89,18 @@ class Broker(ABC):
     def update_order(self, symbol: str, order_id: str) -> OrderAck:
         pass
     
+    @abstractmethod
+    def place_oco_order(self, symbol: str, side: Side, quantity: float, take_profit_price: float, stop_price: float, stop_limit_price: float) -> tuple[OrderAck, OrderAck]:
+        pass    
+    
+    @abstractmethod
+    def cancel_oco(self, symbol: str, oco_list_id: int) -> OrderAck:
+        pass
+
+    @abstractmethod
+    def update_oco(self, entry: Entry, new_tp: float, new_sl: float) -> Entry:
+        pass
+
     @abstractmethod
     def get_positions(self) -> dict:
         """

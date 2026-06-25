@@ -133,6 +133,8 @@ class OrderAck:
     verificar que `status == OrderStatus.FILLED`.
 
     Atributos:
+        oco_list_id:       El ID del OCO al que pertenece si fuese el caso
+        exchange_order_id: El ID que le asigna la plataforma
         client_order_id:   El ID que nosotros asignamos (prefijo "tb-").
         symbol:            Par de trading.
         side:              BUY o SELL.
@@ -140,6 +142,8 @@ class OrderAck:
         exchange_order_id: El ID que Binance asigna internamente (None en test orders).
         raw:               Respuesta completa de la API de Binance (útil para depuración).
     """
+    oco_list_id: str | None = None
+    exchange_order_id: str
     client_order_id: str
     symbol: str
     side: Side

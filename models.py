@@ -9,7 +9,7 @@ from app.core.models.market import Fractal
 from app.core.models.orders import Fill, OrderAck
 from app.core.models.signals import Side
 from app.tradingview.constants import BOS
-from app.tradingview.types import EqualLevel, OrderBlock, StructureEvent, Trend, TrendZone
+from app.tradingview.types import Direction, EqualLevel, OrderBlock, StructureEvent, Trend, TrendZone
 
 
 class StrategyPhase(Enum):
@@ -27,7 +27,7 @@ class EntryStatus(Enum):
     WAITING = "WAITING"
     FILLED = "FILLED"
     STARTED = "STARTED"
-    STOP_lOSS_BROKED = "STOP_lOSS_BROKED"
+    STOP_lOSS_BROKEN = "STOP_lOSS_BROKEN"
     TAKED = "TAKED"
 
 
@@ -77,7 +77,7 @@ class StrategyContext:
     start: datetime
     fractal: Fractal | None = None
     phase: StrategyPhase = StrategyPhase.WAIT_TREND
-    trend: Trend | None = None
+    atr: float | None = None
     
     annual_high: float | None = None
     annual_low: float | None = None
@@ -101,7 +101,17 @@ class StrategyContext:
     entry_last_30: Entry | None = None
 
     @property
-    def ammount_of_entries(self):
+    def trend(self) -> Trend | None:
+        if self.trend_zones.__len__() == 0:
+            return None
+        last_trend_zone_direction = self.trend_zones[-1].direction
+        if last_trend_zone_direction == Direction.BULLISH:
+            return Trend.BULLISH
+        elif last_trend_zone_direction == Direction.BEARISH:
+            return Trend.BEARISH
+    
+    @property
+    def amount_of_entries(self):
         total = 0
         if self.entry_first_30:
             total += 1
