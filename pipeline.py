@@ -96,7 +96,7 @@ def luis_strategy_4h_operative(msg):
         
         # 5. Obtener puntuación de indicadores
         score = calc_strategy_score(tick, candle_df, context)
-        if score > 50:
+        if score > 20:  # TODO: change to 50 (20 for test)
             # 6. Hacer entrada
             side = Side.SELL # Esto hay que cambiarlo
             quantity = 10000
