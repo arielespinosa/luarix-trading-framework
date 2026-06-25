@@ -364,22 +364,20 @@ class BinanceBroker(Broker):
 
         tp_ack = OrderAck(
             oco_list_id=oco_list_id,
-            exchange_order_id=tp_report.get("orderId"),
+            exchange_order_id=str(tp_report.get("orderId", "")),
             client_order_id=tp_report.get("clientOrderId", payload["limitClientOrderId"]),
             symbol=symbol,
             side=side,
             status=self._map_status(tp_report.get("status", OrderStatus.NEW.value)),
-            exchange_order_id=str(tp_report["orderId"]) if tp_report.get("orderId") else None,
             raw=tp_report,
         )
         sl_ack = OrderAck(
             oco_list_id=oco_list_id,
-            exchange_order_id= tp_report.get("orderId"),
+            exchange_order_id=str(sl_report.get("orderId", "")),
             client_order_id=sl_report.get("clientOrderId", payload["stopClientOrderId"]),
             symbol=symbol,
             side=side,
             status=self._map_status(sl_report.get("status", OrderStatus.NEW.value)),
-            exchange_order_id=str(sl_report["orderId"]) if sl_report.get("orderId") else None,
             raw=sl_report,
         )
         return oco_list_id, tp_ack, sl_ack

@@ -157,7 +157,6 @@ class StrategyContext:
         self.start = self.start 
         self.fractal = self.fractal
         self.phase = StrategyPhase.WAIT_TREND
-        self.trend = None 
         self.annual_high = None
         self.annual_low = None
         self.semester_high = None

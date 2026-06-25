@@ -131,13 +131,14 @@ def luis_strategy_detect_order_status_change(msg):
                 entry.end = datetime.now()
                 log_pipeline_event("TP_EXECUTED", entry, label, msg=msg)
 
-            if msg["i"] == entry.oco_sl_order_id:
+            elif msg["i"] == entry.oco_sl_order_id:
                 # SL ejecutado
                 entry.sl_ack.status = OrderStatus.STOP_LOSE_ACTIVATED
                 entry.status = EntryStatus.STOP_lOSS_BROKEN
                 entry.end = datetime.now()
                 log_pipeline_event("SL_EXECUTED", entry, label, msg=msg)
-
+            else:
+                return  # ID desconocido dentro del OCO
 
             # Compruebo que hayan 2 ordenes más activas o paro y reinicio el context
             if context.active_entries == 1:
