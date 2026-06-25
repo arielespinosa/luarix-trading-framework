@@ -90,7 +90,7 @@ class Broker(ABC):
         pass
     
     @abstractmethod
-    def place_oco_order(self, symbol: str, side: Side, quantity: float, take_profit_price: float, stop_price: float, stop_limit_price: float) -> tuple[OrderAck, OrderAck]:
+    def place_oco_order(self, symbol: str, side: Side, quantity: float, take_profit_price: float, stop_price: float, stop_limit_price: float) -> tuple[str, OrderAck, OrderAck]:
         pass    
     
     @abstractmethod

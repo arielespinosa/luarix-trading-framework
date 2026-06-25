@@ -78,6 +78,7 @@ class StrategyContext:
     fractal: Fractal | None = None
     phase: StrategyPhase = StrategyPhase.WAIT_TREND
     atr: float | None = None
+    last_daily_candle_datetime: datetime | None = None
     
     annual_high: float | None = None
     annual_low: float | None = None

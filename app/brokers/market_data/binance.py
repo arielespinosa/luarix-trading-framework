@@ -9,9 +9,12 @@ class BinanceMarketDataProvider(MarketDataProvider):
     def __init__(self, client: Client):
         self.client = client
 
-    def get_last_candles(self, symbol: str, interval: str = "1m", limit: int = 100) -> list[Candle]:
+    def get_last_candles(self, symbol: str, interval: str = "1m", limit: int = 100, format: DataFormat = DataFormat.OHLCV) -> list[Candle] | pd.DataFrame:
         klines = self.client.get_klines(symbol=symbol, interval=interval, limit=limit)
-        return [self._kline_to_candle(symbol, interval, item) for item in klines]
+        if format == DataFormat.OHLCV:
+            return self._klines_to_ohvl_dataframe(klines)
+        elif format == DataFormat.CANDLE:
+            return [self._kline_to_candle(symbol, interval, item) for item in klines]
 
     def get_historical_candles(
             self, 
