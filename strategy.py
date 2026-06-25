@@ -97,6 +97,10 @@ def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: 
 
 
 def update_take_proffit(candle_df: pd.DataFrame, entry: Entry):
+    # Fallback fijo si no hay suficientes datos
+    entry.tp_price = (entry.price * 1.10 if entry.side == Side.BUY
+                      else entry.price * 0.90)  # Para caso de short
+
     swings = get_swings(candle_df)
 
     # Obtener ultimo alto
@@ -113,10 +117,10 @@ def update_take_proffit(candle_df: pd.DataFrame, entry: Entry):
     entry.tp_price = last_high if last_high < last_bb50 else last_bb50
 
 def update_stop_loss(context: StrategyContext, entry: Entry):
-    # Fórmula conceptual: SL = estructura + (ATR × factor). Quien es estructura?
-    # Supongo que sea la liquidez más próxima
-    structure = 10
-    entry.sl_price = structure + (context.atr * ATR_FACTOR) 
+    if entry.side == Side.BUY:
+        entry.sl_price = entry.price - (context.atr * ATR_FACTOR)
+    else:
+        entry.sl_price = entry.price + (context.atr * ATR_FACTOR) 
 
 def exist_equals(context: StrategyContext):
     return len(context.equal_highs) > 0 or len(context.equal_lows) > 0
