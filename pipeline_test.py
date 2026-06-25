@@ -21,7 +21,7 @@ from typing import List, Optional
 import pandas as pd
 
 from app.brokers.factory import AvailableBrokers, BrokerFactory
-from app.brokers.market_data.provider import DataFormat
+from app.brokers.market_data.provider import DataFormat, MarketDataProvider
 from app.core.models.market import Candle, Fractal
 from app.core.models.orders import OrderAck, OrderStatus
 from app.core.models.signals import Side
@@ -79,7 +79,9 @@ def log(event, candle_time, side="", price=0, qty=0, label="", tp=0, sl=0, detai
     exists = os.path.isfile(EVENTS_LOG)
     row = {"time":candle_time.isoformat(),"event":event,"side":side,
            "price":round(price,2),"qty":round(qty,6),"label":label,
-           "tp":round(tp,2),"sl":round(sl,2),"capital":round(sim.capital,2),"detail":detail}
+           "tp":round(tp,2) if tp is not None else 0,
+           "sl":round(sl,2) if sl is not None else 0,
+           "capital":round(sim.capital,2),"detail":detail}
     with open(EVENTS_LOG,"a",newline="",encoding="utf-8") as f:
         w = csv.DictWriter(f,fieldnames=HEADERS)
         if not exists: w.writeheader()
@@ -87,23 +89,42 @@ def log(event, candle_time, side="", price=0, qty=0, label="", tp=0, sl=0, detai
     t = candle_time.strftime("%m-%d %H:%M")
     print(f"[{t}] {event:25s} cap={sim.capital:>8.2f}" + (f" | {detail}" if detail else ""))
 
-# ── SimBroker ────────────────────────────────────────────
-class CachedProvider:
-    """Wrapper que añade caché al provider real (evita llamadas repetidas a Bitunix)."""
-    def __init__(self, inner):
-        self._inner = inner
-        self._cache = {}
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
-    def get_historical_candles(self, symbol, interval=None, **kw):
-        key = (symbol, interval)
-        if key not in self._cache:
-            self._cache[key] = self._inner.get_historical_candles(symbol, interval, **kw)
-        return self._cache[key]
+# ── MarketDataProvider desde CSV ────────────────────────
+class CsvProvider(MarketDataProvider):
+    """Devuelve los datos del CSV como si fuera un broker."""
+    def __init__(self, df: pd.DataFrame):
+        self._df = df
 
+    def get_historical_candles(self, symbol, interval, start=None, end=None,
+                                limit=None, format=DataFormat.OHLCV):
+        df = self._df
+        if start:
+            df = df[df["date"] >= start]
+        if end:
+            df = df[df["date"] <= end]
+        if format == DataFormat.OHLCV:
+            return df[["date", "open", "high", "low", "close", "volume"]].copy()
+        return [Candle(symbol=symbol, timeframe=interval, open_time=r["date"],
+                open=r["open"], high=r["high"], low=r["low"], close=r["close"],
+                volume=r["volume"], is_closed=True) for _, r in df.iterrows()]
+
+    def get_last_candles(self, symbol, interval, limit):
+        return self.get_historical_candles(symbol, interval, format=DataFormat.CANDLE)[:limit]
+
+    def get_last_price(self, symbol):
+        return float(self._df["close"].iloc[-1])
+
+    def get_order_book(self, symbol, limit=20):
+        return {"bids": [], "asks": []}
+
+    def async_get_candles(self, symbol, interval, limit):
+        pass
+
+
+# ── SimBroker ────────────────────────────────────────────
 class SimBroker:
-    def __init__(self, provider):
-        self.market_data_provider = CachedProvider(provider)
+    def __init__(self, df: pd.DataFrame):
+        self.market_data_provider = CsvProvider(df)
         self.orders = []
         self.ocos = []
     def get_historical_candles(self, *a, **kw):
@@ -147,11 +168,15 @@ def check_fills(c_open, c_high, c_low, c_time):
         log("FILL", c_time, s, fp, po.quantity*po.fill_price, po.label,
             detail=f"price={po.limit_price:.2f}")
 
-        # Asignar TP/SL
+        # Asignar TP/SL (fallback si update_take_proffit aun no se ejecutó)
         import pipeline as P
         ctx = P.context
-        tp = (ctx.entry_first_30.tp_price if ctx and ctx.entry_first_30 else fp*1.02)
-        sl = (ctx.entry_first_30.sl_price if ctx and ctx.entry_first_30 else fp*0.90)
+        if po.side == Side.BUY:
+            tp = (ctx.entry_first_30.tp_price if ctx and ctx.entry_first_30 and ctx.entry_first_30.tp_price else fp*1.02)
+            sl = (ctx.entry_first_30.sl_price if ctx and ctx.entry_first_30 and ctx.entry_first_30.sl_price else fp*0.90)
+        else:
+            tp = (ctx.entry_first_30.tp_price if ctx and ctx.entry_first_30 and ctx.entry_first_30.tp_price else fp*0.98)
+            sl = (ctx.entry_first_30.sl_price if ctx and ctx.entry_first_30 and ctx.entry_first_30.sl_price else fp*1.10)
         pos = Position(entry=po, tp_price=tp, sl_price=sl)
         sim.positions.append(pos)
         log("TP_SL_SET", c_time, s, fp, po.quantity*fp, po.label, tp, sl)
@@ -199,54 +224,44 @@ def kline_msg(date, o, h, l, c, v):
                   "v":str(v),"n":0,"x":True,"q":"0","V":"0","Q":"0","B":"0"}}
 
 # ── Obtener broker para market data ─────────────────────
-def get_data_provider():
-    brokers = [
-        (AvailableBrokers.BITUNIX, False, "Bitunix"),
-        (AvailableBrokers.BITUNIX, True, "Bitunix testnet"),
-        (AvailableBrokers.BINANCE, False, "Binance"),
-    ]
-    for name, testnet, label in brokers:
-        try:
-            b = BrokerFactory.get_broker(name, testnet=testnet, test_order=True)
-            p = b.market_data_provider
-            # probar conexión
-            _ = p.get_last_price(SYMBOL)
-            print(f"Conectado a {label}")
-            return p
-        except Exception as e:
-            print(f"  {label}: {e}")
-    print("ERROR: No se pudo conectar a ningún broker. Revisa tus API keys en .env")
-    sys.exit(1)
+CSV_PATH = "marketdata/BTCUSDT_1d.csv"
 
-# ── Main ─────────────────────────────────────────────────
+
+def load_csv_data() -> pd.DataFrame:
+    """Carga velas diarias desde CSV (descargado con download_data.py)."""
+    if not os.path.exists(CSV_PATH):
+        print(f"ERROR: No se encuentra {CSV_PATH}")
+        print("  Ejecuta primero: python download_data.py")
+        sys.exit(1)
+
+    df = pd.read_csv(CSV_PATH, parse_dates=["date"])
+    df = df.sort_values("date").reset_index(drop=True)
+
+    # Estandarizar columnas a minúsculas
+    df.columns = [c.lower() for c in df.columns]
+    print(f"Cargado {CSV_PATH}: {len(df)} velas "
+          f"({df['date'].iloc[0].date()} -> {df['date'].iloc[-1].date()})")
+    return df
+
+
 def main():
     print(f"\n{'='*60}")
     print(f"  Pipeline Backtest — {SYMBOL} {INTERVAL}")
     print(f"  Capital inicial: ${INITIAL_CAPITAL:.2f}")
     print(f"{'='*60}\n")
 
-    # 1. Conectar broker
-    provider = get_data_provider()
+    # 1. Cargar datos desde CSV
+    df = load_csv_data()
+    total = len(df)
 
-    # 2. Cargar datos 4h
-    print(f"\nCargando {INTERVAL} último año...")
-    df = provider.get_historical_candles(
-        SYMBOL, start=datetime(YEAR-1,1,1), end=datetime.now(),
-        interval=INTERVAL, format=DataFormat.OHLCV)
-    if "date" not in df.columns:
-        print(f"ERROR: columnas={list(df.columns)}")
-        sys.exit(1)
-    df = df.sort_values("date").reset_index(drop=True)
-    print(f"  {len(df)} velas ({df['date'].iloc[0].date()} -> {df['date'].iloc[-1].date()})")
-
-    # 3. Override pipeline
+    # 2. Override pipeline
     import pipeline as P
-    P.broker = SimBroker(provider)
+    P.broker = SimBroker(df)
     P.context = P.StrategyContext(start=df["date"].iloc[0])
     P.candle_df = pd.DataFrame()
     P.daily_candle_df = None
 
-    # 4. Iniciar estrategia
+    # 3. Iniciar estrategia
     fractal = Fractal(
         high=float(df["high"].max()*1.1),
         low=float(df["low"].min()*0.9),
