@@ -10,7 +10,7 @@ from app.tradingview.types import Trend
 from config import settings
 from market_data import get_anual_high_and_low, get_historical_ohlcv, get_semester_high_and_low
 from models import EntryStatus, StrategyContext
-from strategy import calc_strategy_score, create_entries, update_stop_loss, update_take_proffit, initialize_ipda_target_elements, tick_broke_fractal
+from strategy import calc_stop_loss, calc_strategy_score, calc_take_proffit, create_entries, initialize_ipda_target_elements, tick_broke_fractal
 from pipeline_logger import get_entry_label, log_entries_placed, log_entry_filled, log_pipeline_event
 
 
@@ -44,7 +44,7 @@ def _setup():
     candle_df = get_historical_ohlcv(broker.market_data_provider, symbol, interval, limit=500)
 
 
-def luis_strategy(fractal: Fractal):
+def strategy(fractal: Fractal):
     global daily_candle_df
 
     # 1. Marcar alto y bajo anual
@@ -66,7 +66,7 @@ def luis_strategy(fractal: Fractal):
     initialize_ipda_target_elements(daily_candle_df, context)
 
 
-def luis_strategy_4h_operative(msg):
+def on_4h_kline(msg):
     global daily_candle_df, candle_df
 
     # Convertir los datos de entrada en una vela
@@ -80,6 +80,8 @@ def luis_strategy_4h_operative(msg):
     candle_df = pd.concat([candle_df, new_row], ignore_index=True)
 
     # 1. Chequear si la data no ha roto los límites del fractal
+    # DUDA: Esta vela que se chequea debería ser la del mes pq es la temporalidad en la que se analiza el fractal
+    # DUDA: Debería comprobarse que rompe solo cuando cierra la vela o en cualquier momento?
     if tick_broke_fractal(tick, context.fractal):
         if feed is not None:
             feed.stop()
@@ -92,25 +94,49 @@ def luis_strategy_4h_operative(msg):
         daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
         initialize_ipda_target_elements(daily_candle_df, context)
         
-        if tick.is_closed == True:
-            # 5. Obtener puntuación de indicadores
-            score = calc_strategy_score(tick, candle_df, context)
-            if score > 20:  # TODO: change to 50 (20 for test)
-                # 6. Hacer entrada
-                side = Side.SELL # Esto hay que cambiarlo
-                quantity = 10000
-                create_entries(broker=broker, context=context, symbol=symbol, side=side, price=tick.low, quantity=quantity)
-                log_entries_placed(context, tick.open_time)
+        # Poner if tick.is_closed == True: si se opera solamente a vela cerrada
+        # 5. Obtener puntuación de indicadores
+        score = calc_strategy_score(tick, candle_df, context)
+        if score > 20:  # TODO: change to 50 (20 for test)
+            # 6. Hacer entrada
+            side = Side.SELL # Esto hay que cambiarlo
+            quantity = 10000
+            create_entries(broker=broker, context=context, symbol=symbol, side=side, price=tick.low, quantity=quantity)
+            log_entries_placed(context, tick.open_time)
     else:
         # Si tengo al menos una entrada marcada actualizo el takeprofit y el stoploss para cada una porque es dinámico
         for entry in context.entries:
-            update_take_proffit(candle_df, entry)
-            update_stop_loss(context, entry)
+            label = get_entry_label(context, entry)
+
+            # Calculo el TP.
+            take_proffit = calc_take_proffit(candle_df) # Esto implica que las entradas siempre tendrán el mismo TP
+            
+            # Calculo el SL. Esto debe ser dinámico (stop_loss = calc_stop_loss(context)), por ahora es un % por debajo del precio 
+            stop_price = entry.price - (entry.price * stop_loss_percent)
+            stop_limit_price = entry.price - (entry.price * stop_limit_percent)
 
             # Actualizar OCO en el exchange
+            # Creo los OCO nuevos en el broker
+            oco_list_id, tp_ack, sl_ack = broker.place_oco_order(
+                symbol=entry.symbol, 
+                side=entry.side, 
+                quantity=entry.quantity, 
+                take_profit_price=take_proffit,
+                stop_price=stop_price,
+                stop_limit_price=stop_limit_price
+            )
+
+            # Actualizo la entrada en mi contexto
+            entry.tp_ack = tp_ack
+            entry.sl_ack = sl_ack
+            entry.oco_list_id = oco_list_id
+            entry.oco_tp_order_id = tp_ack.exchange_order_id
+            entry.oco_sl_order_id = sl_ack.exchange_order_id
+            entry.status = EntryStatus.FILLED
+            log_entry_filled(entry, label, msg)
 
 
-def luis_strategy_detect_order_status_change(msg):
+def on_order_status_change(msg):
     order_status = msg.get("X")   # FILLED, PARTIALLY_FILLED, NEW, CANCELED...
 
     if order_status == "FILLED":
@@ -150,12 +176,15 @@ def luis_strategy_detect_order_status_change(msg):
             # Si una de las entradas puestas se activa, seteo el SL y el TP
             tp_ack: OrderAck
             sl_ack: OrderAck
+
+            # Calculo el SL. Esto debe ser dinámico (stop_loss = calc_stop_loss(context)), por ahora es un % por debajo del precio 
             stop_price = entry.price - (entry.price * stop_loss_percent)
             stop_limit_price = entry.price - (entry.price * stop_limit_percent) 
 
-            # Calculo el TP inicial
-            take_proffit = update_take_proffit(broker, entry, context.start)
+            # Calculo el TP 
+            take_proffit = calc_take_proffit(broker, entry, context.start)
             
+            # Creo los OCO en el broker
             oco_list_id, tp_ack, sl_ack = broker.place_oco_order(
                 symbol=entry.symbol, 
                 side=entry.side, 
@@ -165,6 +194,7 @@ def luis_strategy_detect_order_status_change(msg):
                 stop_limit_price=stop_limit_price
             )
 
+            # Actualizo la entrada en mi contexto
             entry.tp_ack = tp_ack
             entry.sl_ack = sl_ack
             entry.oco_list_id = oco_list_id
@@ -176,10 +206,10 @@ def luis_strategy_detect_order_status_change(msg):
         
 def main(fractal: Fractal):
     _setup()
-    luis_strategy(fractal)
+    strategy(fractal)
     if feed is not None:
-        feed.on_kline = luis_strategy_4h_operative
-        feed.on_execution_report = luis_strategy_detect_order_status_change
+        feed.on_kline = on_4h_kline
+        feed.on_execution_report = on_order_status_change
         feed.start()
         feed.wait()
 
