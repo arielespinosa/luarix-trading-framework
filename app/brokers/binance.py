@@ -259,7 +259,7 @@ class BinanceBroker(Broker):
         take_profit_price: float,
         stop_price: float,
         stop_limit_price: float,
-    ) -> tuple[OrderAck, OrderAck]:
+    ) -> tuple[str, OrderAck, OrderAck]:
         """Coloca un OCO (One-Cancels-Other) para cerrar una posición con TP y SL.
 
         Un OCO coloca dos órdenes simultáneamente en Binance:
@@ -292,7 +292,8 @@ class BinanceBroker(Broker):
             stop_limit_price:   Precio límite de la orden stop (ligeramente peor que stop_price).
 
         Returns:
-            Tuple (tp_ack, sl_ack):
+            Tuple (oco_list_id, tp_ack, sl_ack):
+                - oco_list_id: id del oco. Este coincide con el de la entrada al que pertenece el oco
                 - tp_ack: confirmación de la orden LIMIT de take profit.
                 - sl_ack: confirmación de la orden STOP-LIMIT de stop loss.
                 Ambas tendrán status NEW si Binance las aceptó (quedan pendientes de ejecutarse).
@@ -304,7 +305,7 @@ class BinanceBroker(Broker):
 
             # Una vez ejecutada la entrada, colocar el OCO de cierre:
             if ack.status == OrderStatus.FILLED:
-                tp_ack, sl_ack = broker.place_oco_order(
+                oco_list_id, tp_ack, sl_ack = broker.place_oco_order(
                     symbol="BTCUSDT",
                     side=Side.SELL,          # opuesto a BUY
                     quantity=0.01,
@@ -326,6 +327,7 @@ class BinanceBroker(Broker):
 
         if self.test_order:
             # Binance no tiene endpoint de test para OCO — simulamos las confirmaciones
+            oco_list_id = "1"
             tp_ack = OrderAck(
                 client_order_id=payload["limitClientOrderId"],
                 symbol=symbol,
@@ -340,7 +342,7 @@ class BinanceBroker(Broker):
                 status=OrderStatus.NEW,
                 raw={"test_order": True, "type": "STOP_LOSS_LIMIT"},
             )
-            return tp_ack, sl_ack
+            return oco_list_id, tp_ack, sl_ack
 
         try:
             raw = self._client().create_oco_order(**payload)
@@ -354,12 +356,15 @@ class BinanceBroker(Broker):
             )
             return rejected, rejected
 
+        oco_list_id = str(raw["orderListId"])
         # La respuesta incluye "orderReports" con las dos órdenes del OCO
         reports = raw.get("orderReports", [])
         tp_report = next((r for r in reports if r.get("type") == "LIMIT_MAKER"), {})
         sl_report = next((r for r in reports if r.get("type") == "STOP_LOSS_LIMIT"), {})
 
         tp_ack = OrderAck(
+            oco_list_id=oco_list_id,
+            exchange_order_id=tp_report.get("orderId"),
             client_order_id=tp_report.get("clientOrderId", payload["limitClientOrderId"]),
             symbol=symbol,
             side=side,
@@ -368,6 +373,8 @@ class BinanceBroker(Broker):
             raw=tp_report,
         )
         sl_ack = OrderAck(
+            oco_list_id=oco_list_id,
+            exchange_order_id= tp_report.get("orderId"),
             client_order_id=sl_report.get("clientOrderId", payload["stopClientOrderId"]),
             symbol=symbol,
             side=side,
@@ -375,7 +382,7 @@ class BinanceBroker(Broker):
             exchange_order_id=str(sl_report["orderId"]) if sl_report.get("orderId") else None,
             raw=sl_report,
         )
-        return tp_ack, sl_ack
+        return oco_list_id, tp_ack, sl_ack
 
     def cancel_oco(self, symbol: str, oco_list_id: int) -> OrderAck:
         """

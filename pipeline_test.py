@@ -290,8 +290,8 @@ def main():
         msg = kline_msg(c_time, r["open"], r["high"], r["low"], r["close"], r["volume"])
         P.luis_strategy_4h_operative(msg)
 
-        # Score info (ammount_of_entries > 0 significa que se superó el umbral)
-        sc = P.context.ammount_of_entries
+        # Score info (amount_of_entries > 0 significa que se superó el umbral)
+        sc = P.context.amount_of_entries
         scores.append(sc)
 
         if (idx+1) % 50 == 0 or (idx+1) == total:
