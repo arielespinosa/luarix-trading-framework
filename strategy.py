@@ -60,7 +60,7 @@ def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
     result = SMCIndicator(config).run(ohlcv_df, precomputed_atr=atr_precomputed)
 
     context.atr = atr_precomputed.iloc[-1]
-    context.last_daily_candle_datetime = df.iloc[.1]["date"]
+    context.last_daily_candle_datetime = df.iloc[-1]["date"]
     context.equal_highs = result.equal_highs
     context.equal_lows = result.equal_lows
     context.bos = [structure for structure in result.structure_events if structure.structure is StructureType.BOS]
@@ -108,7 +108,7 @@ def calc_take_proffit(candle_df: pd.DataFrame) -> float:
 
     # Obtener ultimo valor del bajo del BB50
     _, _, bb50_lower = bb50(candle_df["close"])
-    last_bb50 = bb50_lower[-1]
+    last_bb50 = bb50_lower.iloc[-1]
     return last_high if last_high < last_bb50 else last_bb50
 
 

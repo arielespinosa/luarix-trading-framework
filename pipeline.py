@@ -146,6 +146,16 @@ def on_order_status_change(msg):
 
         # Busco mi entry en el context
         entry = context.get_entry(client_order_id, exchange_order_id)
+        
+        # Si no se encontró por IDs directos, buscar por OCO list ID (para TP/SL)
+        if entry is None and oco_list_id:
+            for e in context.entries:
+                if e.oco_list_id == oco_list_id:
+                    entry = e
+                    break
+        if entry is None:
+            return
+        
         label = get_entry_label(context, entry)
 
         if oco_list_id == entry.oco_list_id:
@@ -182,8 +192,12 @@ def on_order_status_change(msg):
             stop_limit_price = entry.price - (entry.price * stop_limit_percent) 
 
             # Calculo el TP 
-            take_proffit = calc_take_proffit(broker, entry, context.start)
+            take_proffit = calc_take_proffit(candle_df)
             
+            # Guardar en el entry para que el test pueda leerlo
+            entry.tp_price = take_proffit
+            entry.sl_price = stop_price
+
             # Creo los OCO en el broker
             oco_list_id, tp_ack, sl_ack = broker.place_oco_order(
                 symbol=entry.symbol, 

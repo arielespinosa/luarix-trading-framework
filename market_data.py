@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 import pandas as pd
-from app.brokers.factory import BrokerFactory, AvailableBrokers
+from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.provider import DataFormat
 
 if TYPE_CHECKING:

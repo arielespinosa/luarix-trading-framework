@@ -133,22 +133,20 @@ class OrderAck:
     verificar que `status == OrderStatus.FILLED`.
 
     Atributos:
-        oco_list_id:       El ID del OCO al que pertenece si fuese el caso
-        exchange_order_id: El ID que le asigna la plataforma
+        exchange_order_id: El ID que Binance asigna internamente (None en test orders).
         client_order_id:   El ID que nosotros asignamos (prefijo "tb-").
         symbol:            Par de trading.
         side:              BUY o SELL.
         status:            Estado actual de la orden en Binance.
-        exchange_order_id: El ID que Binance asigna internamente (None en test orders).
+        oco_list_id:       El ID del OCO al que pertenece si fuese el caso
         raw:               Respuesta completa de la API de Binance (útil para depuración).
     """
-    oco_list_id: str | None = None
-    exchange_order_id: str
-    client_order_id: str
-    symbol: str
-    side: Side
-    status: OrderStatus
     exchange_order_id: str | None = None
+    client_order_id: str | None = None
+    symbol: str | None = None
+    side: Side | None = None
+    status: OrderStatus | None = None
+    oco_list_id: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
 
