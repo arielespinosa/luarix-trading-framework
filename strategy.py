@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List
+from typing import TYPE_CHECKING, List
 
 import pandas as pd
 import pandas_ta_classic as ta
-from app.brokers.base import Broker
 from app.core.models.market import Candle, Fractal
+
+if TYPE_CHECKING:
+    from app.brokers.base import Broker
 from app.core.models.orders import OrderRequest
 from app.core.models.signals import Side
 from app.tradingview.bbands import bb50
 from app.tradingview.smc_indicator import SMCIndicator
+from app.tradingview.stochastic_oscillator import stochastic_oscillator
 from app.tradingview.types import OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
 from config.settings import ATR_FACTOR
 from models import Entry, StrategyContext
@@ -108,7 +111,7 @@ def calc_take_proffit(candle_df: pd.DataFrame) -> float:
 
     # Obtener ultimo valor del bajo del BB50
     _, _, bb50_lower = bb50(candle_df["close"])
-    last_bb50 = bb50_lower.iloc[-1]
+    last_bb50 = bb50_lower.iloc[-1] if bb50_lower is not None else last_high
     return last_high if last_high < last_bb50 else last_bb50
 
 
@@ -125,26 +128,62 @@ def exist_equals(context: StrategyContext):
 def exist_orderblock(context: StrategyContext):
     return len(context.order_blocks) > 0
 
-def is_stochastic_oscillator_in_over_sell():
-    return True
+def is_stochastic_oscillator_in_over_sell(df: pd.DataFrame) -> bool:
+    if len(df) < 20:
+        return False
+    stoch = stochastic_oscillator(df)
+    last_k = stoch["slow_k"].dropna()
+    return len(last_k) > 0 and last_k.iloc[-1] < 20
 
-def is_stochastic_oscillator_in_over_buy():
-    return True
+def is_stochastic_oscillator_in_over_buy(df: pd.DataFrame) -> bool:
+    if len(df) < 20:
+        return False
+    stoch = stochastic_oscillator(df)
+    last_k = stoch["slow_k"].dropna()
+    return len(last_k) > 0 and last_k.iloc[-1] > 80
 
-def stochastic_oscillator_have_divergence():
-    return True
+def stochastic_oscillator_have_divergence(df: pd.DataFrame) -> bool:
+    if len(df) < 20:
+        return False
+    stoch = stochastic_oscillator(df)
+    k = stoch["slow_k"].dropna()
+    close = df["close"].iloc[-len(k):]
+
+    if len(k) < 20:
+        return False
+
+    mid = len(k) // 2
+
+    close_low_first = close.iloc[:mid].min()
+    close_low_second = close.iloc[mid:].min()
+    k_low_first = k.iloc[:mid].min()
+    k_low_second = k.iloc[mid:].min()
+
+    close_high_first = close.iloc[:mid].max()
+    close_high_second = close.iloc[mid:].max()
+    k_high_first = k.iloc[:mid].max()
+    k_high_second = k.iloc[mid:].max()
+
+    if close_low_second < close_low_first and k_low_second > k_low_first:
+        return True
+
+    if close_high_second > close_high_first and k_high_second < k_high_first:
+        return True
+
+    return False
 
 def bb50_entry_exist(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> bool:
-    # bb = ta.bbands(df["close"], length=50, std=2)
-    # last = bb.iloc[-1]
-    # close = tick.close
-
-    # if context.trend == Trend.BULLISH:
-    #     return close <= last["BBL_50_2.0"]
-    # elif context.trend == Trend.BEARISH:
-    #     return close >= last["BBU_50_2.0"]
-    # return False
-    return True
+    if len(df) < 50:
+        return False
+    bb_u, _, bb_l = bb50(df["close"])
+    if bb_l is None or bb_l.empty:
+        return False
+    close = tick.close
+    if context.trend == Trend.BULLISH:
+        return close <= bb_l.iloc[-1]
+    elif context.trend == Trend.BEARISH:
+        return close >= bb_u.iloc[-1]
+    return False
 
 
 def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> int:
@@ -155,10 +194,10 @@ def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext
     if exist_orderblock(context):
         score += 20
 
-    if stochastic_oscillator_have_divergence():
+    if stochastic_oscillator_have_divergence(df):
         score += 15
 
-    if is_stochastic_oscillator_in_over_buy():
+    if is_stochastic_oscillator_in_over_buy(df):
         score += 5
 
     if bb50_entry_exist(tick, df, context):

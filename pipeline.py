@@ -162,14 +162,16 @@ def on_order_status_change(msg):
             # Si es la entrada TP o SL
             if msg["i"] == entry.oco_tp_order_id:
                 # TP ejecutado
-                entry.tp_ack.status = OrderStatus.TAKE_PROFIT_ACTIVATED
+                # TODO: Chequear el cambio este de estado, me da error
+                # entry.tp_ack.status = OrderStatus.TAKE_PROFIT_ACTIVATED
                 entry.status = EntryStatus.TAKED
                 entry.end = datetime.now()
                 log_pipeline_event("TP_EXECUTED", entry, label, msg=msg)
 
             elif msg["i"] == entry.oco_sl_order_id:
                 # SL ejecutado
-                entry.sl_ack.status = OrderStatus.STOP_LOSE_ACTIVATED
+                # TODO: Chequear el cambio este de estado, me da error
+                # entry.sl_ack.status = OrderStatus.STOP_LOSE_ACTIVATED
                 entry.status = EntryStatus.STOP_lOSS_BROKEN
                 entry.end = datetime.now()
                 log_pipeline_event("SL_EXECUTED", entry, label, msg=msg)

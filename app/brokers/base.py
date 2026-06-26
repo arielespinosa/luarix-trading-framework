@@ -1,10 +1,14 @@
+from __future__ import annotations
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from app.brokers.account_data.base import AccountDataProvider
 from app.brokers.market_data.provider import MarketDataProvider
 from app.core.models.orders import Fill, OrderAck, OrderRequest
 from app.core.models.signals import Side
-from models import Entry
+
+if TYPE_CHECKING:
+    from models import Entry
 
 class Broker(ABC):
     """

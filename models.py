@@ -1,10 +1,13 @@
+from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, auto
-from typing import List
+from typing import TYPE_CHECKING, List
 
-from app.brokers.base import Broker
+if TYPE_CHECKING:
+    from app.brokers.base import Broker
+
 from app.core.models.market import Fractal
 from app.core.models.orders import Fill, OrderAck
 from app.core.models.signals import Side
