@@ -14,7 +14,7 @@ from app.core.models.signals import Side
 from app.tradingview.bbands import bb50
 from app.tradingview.smc_indicator import SMCIndicator
 from app.tradingview.stochastic_oscillator import stochastic_oscillator
-from app.tradingview.types import OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
+from app.tradingview.types import EqualLevel, OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
 from config.settings import ATR_FACTOR
 from models import Entry, StrategyContext
 
@@ -111,7 +111,9 @@ def calc_take_proffit(candle_df: pd.DataFrame) -> float:
 
     # Obtener ultimo valor del bajo del BB50
     _, _, bb50_lower = bb50(candle_df["close"])
-    last_bb50 = bb50_lower.iloc[-1] if bb50_lower is not None else last_high
+    last_bb50 = bb50_lower.iloc[-1] if bb50_lower is not None else -1
+    if last_bb50 < 0:
+        return last_high
     return last_high if last_high < last_bb50 else last_bb50
 
 
@@ -122,11 +124,32 @@ def calc_stop_loss(context: StrategyContext) -> float:
     return structure + (context.atr * ATR_FACTOR) 
 
 
-def exist_equals(context: StrategyContext):
-    return len(context.equal_highs) > 0 or len(context.equal_lows) > 0
+def exist_equals(tick: Candle, context: StrategyContext) -> EqualLevel | None:
+    if context.trend == Trend.BEARISH:
+        for eql in context.equal_lows:
+            if eql.price > tick.low:
+                return eql
+        return None
+    if context.trend == Trend.BULLISH:
+        for eqh in context.equal_highs:
+            if eqh.price < tick.high:
+                return eqh
+        return None
 
-def exist_orderblock(context: StrategyContext):
-    return len(context.order_blocks) > 0
+
+def exist_orderblock(tick: Candle, context: StrategyContext) -> OrderBlock | None:
+    equal = exist_equals(tick, context)
+    if not equal:
+        return None
+    for ob in context.order_blocks:
+        if ob.mitigated:
+            continue
+        if context.trend == Trend.BEARISH and equal.price > ob.top:
+            return ob
+        if context.trend == Trend.BULLISH and equal.price < ob.bottom:
+            return ob
+    return None
+
 
 def is_stochastic_oscillator_in_over_sell(df: pd.DataFrame) -> bool:
     if len(df) < 20:
@@ -135,12 +158,14 @@ def is_stochastic_oscillator_in_over_sell(df: pd.DataFrame) -> bool:
     last_k = stoch["slow_k"].dropna()
     return len(last_k) > 0 and last_k.iloc[-1] < 20
 
+
 def is_stochastic_oscillator_in_over_buy(df: pd.DataFrame) -> bool:
     if len(df) < 20:
         return False
     stoch = stochastic_oscillator(df)
     last_k = stoch["slow_k"].dropna()
     return len(last_k) > 0 and last_k.iloc[-1] > 80
+
 
 def stochastic_oscillator_have_divergence(df: pd.DataFrame) -> bool:
     if len(df) < 20:
@@ -172,6 +197,7 @@ def stochastic_oscillator_have_divergence(df: pd.DataFrame) -> bool:
 
     return False
 
+
 def bb50_entry_exist(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> bool:
     if len(df) < 50:
         return False
@@ -188,10 +214,13 @@ def bb50_entry_exist(tick: Candle, df: pd.DataFrame, context: StrategyContext) -
 
 def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> int:
     score = 0
-    if exist_equals(context):
+    equal = exist_equals(tick, context)
+    order_block = exist_orderblock(tick, context)
+    
+    if equal:
         score += 30
 
-    if exist_orderblock(context):
+    if order_block:
         score += 20
 
     if stochastic_oscillator_have_divergence(df):

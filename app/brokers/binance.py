@@ -388,7 +388,7 @@ class BinanceBroker(Broker):
         """
         return self.cancel_order(symbol=symbol, order_id=oco_list_id)
 
-    def update_oco(self, entry: Entry, new_tp: float, new_sl: float) -> Entry:
+    def update_oco(self, entry: Entry, new_tp: float, new_sl: float, new_sl_limit: float) -> Entry:
         """
         Actualiza el TP/SL de un OCO existente:
         1. Cancela el OCO actual
@@ -401,18 +401,21 @@ class BinanceBroker(Broker):
             self.cancel_oco(entry.symbol, entry.oco_list_id)
 
         # 2. Crear un nuevo OCO
-        oco = self.create_oco_for_entry(
-            entry=entry,
-            tp=new_tp,
-            sl=new_sl
-        )
+        oco_list_id, tp_ack, sl_ack = self.place_oco_order(
+                symbol=entry.symbol, 
+                side=entry.side, 
+                quantity=entry.quantity, 
+                take_profit_price=new_tp,
+                stop_price=new_sl,
+                stop_limit_price=new_sl_limit
+            )
 
         # 3. Actualizar el Entry
         entry.tp_price = new_tp
         entry.sl_price = new_sl
-        entry.oco_list_id = oco["orderListId"]
-        entry.oco_tp_order_id = oco["orders"][0]["orderId"]
-        entry.oco_sl_order_id = oco["orders"][1]["orderId"]
+        entry.oco_list_id = oco_list_id
+        entry.oco_tp_order_id = tp_ack.exchange_order_id
+        entry.oco_sl_order_id = sl_ack.exchange_order_id
 
         return entry
 

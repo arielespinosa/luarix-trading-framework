@@ -16,6 +16,7 @@ from pipeline_logger import get_entry_label, log_entries_placed, log_entry_fille
 
 symbol = settings.PIPELINE_SYMBOL
 interval = settings.PIPELINE_INTERVAL
+quantity = 10000
 stop_loss_percent = 0.10
 stop_limit_percent = 0.12
 start = datetime(2000, 1, 1)
@@ -91,21 +92,23 @@ def on_4h_kline(msg):
         # Si no tengo ninguna entrada
 
         # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
-        daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
-        initialize_ipda_target_elements(daily_candle_df, context)
+        if tick.open_time > context.last_daily_candle_datetime:
+            daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+            initialize_ipda_target_elements(daily_candle_df, context)
         
         # Poner if tick.is_closed == True: si se opera solamente a vela cerrada
         # 5. Obtener puntuación de indicadores
         score = calc_strategy_score(tick, candle_df, context)
         if score > 20:  # TODO: change to 50 (20 for test)
             # 6. Hacer entrada
-            side = Side.SELL # Esto hay que cambiarlo
-            quantity = 10000
+            side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
             create_entries(broker=broker, context=context, symbol=symbol, side=side, price=tick.low, quantity=quantity)
             log_entries_placed(context, tick.open_time)
     else:
         # Si tengo al menos una entrada marcada actualizo el takeprofit y el stoploss para cada una porque es dinámico
         for entry in context.entries:
+            if entry.status != EntryStatus.FILLED:
+                continue
             label = get_entry_label(context, entry)
 
             # Calculo el TP.
@@ -117,13 +120,11 @@ def on_4h_kline(msg):
 
             # Actualizar OCO en el exchange
             # Creo los OCO nuevos en el broker
-            oco_list_id, tp_ack, sl_ack = broker.place_oco_order(
-                symbol=entry.symbol, 
-                side=entry.side, 
-                quantity=entry.quantity, 
-                take_profit_price=take_proffit,
-                stop_price=stop_price,
-                stop_limit_price=stop_limit_price
+            oco_list_id, tp_ack, sl_ack = broker.update_oco(
+                entry=entry, 
+                new_tp=take_proffit, 
+                new_sl=stop_price,
+                new_sl_limit=stop_limit_price
             )
 
             # Actualizo la entrada en mi contexto
@@ -153,6 +154,7 @@ def on_order_status_change(msg):
                 if e.oco_list_id == oco_list_id:
                     entry = e
                     break
+
         if entry is None:
             return
         

@@ -95,16 +95,21 @@ class Pivot:
 @dataclass
 class OrderBlock:
     top: float
-
     bottom: float
-
     timestamp: int
-
     bar_index: int
-
     direction: int  # BULLISH(1) or BEARISH(-1)
-
     mitigated: bool = False
+
+    @property
+    def trend(self):
+        match self.direction:
+            case 1:
+                return Trend.BULLISH
+            case -1:
+                return Trend.BEARISH
+            case _:
+                raise ValueError("No valid direction value")
 
 
 # ==========================================================

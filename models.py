@@ -15,17 +15,6 @@ from app.tradingview.constants import BOS
 from app.tradingview.types import Direction, EqualLevel, OrderBlock, StructureEvent, Trend, TrendZone
 
 
-class StrategyPhase(Enum):
-    WAIT_TREND = auto()
-    WAIT_BOS = auto()
-    WAIT_PULLBACK = auto()
-    WAIT_OB = auto()
-    WAIT_CONFIRMATION = auto()
-    READY_TO_ENTER = auto()
-    IN_POSITION = auto()
-    COMPLETED = auto()
-
-
 class EntryStatus(Enum):
     WAITING = "WAITING"
     FILLED = "FILLED"
@@ -79,7 +68,6 @@ class Entry:
 class StrategyContext:
     start: datetime
     fractal: Fractal | None = None
-    phase: StrategyPhase = StrategyPhase.WAIT_TREND
     atr: float | None = None
     last_daily_candle_datetime: datetime | None = None
     
@@ -160,7 +148,6 @@ class StrategyContext:
     def reset(self):
         self.start = self.start 
         self.fractal = self.fractal
-        self.phase = StrategyPhase.WAIT_TREND
         self.annual_high = None
         self.annual_low = None
         self.semester_high = None
