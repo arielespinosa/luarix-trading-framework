@@ -1,5 +1,4 @@
 from datetime import datetime
-import pandas as pd
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.binance import WebSocketBinanceMarketDataProvider
 from app.brokers.market_data.provider import DataFormat
@@ -25,7 +24,6 @@ start = settings.START
 broker = None
 context = None
 candle_df = None
-daily_candle_df = None
 feed = None
 
 
@@ -46,8 +44,6 @@ def _setup():
 
 
 def strategy(fractal: Fractal):
-    global daily_candle_df
-
     # 1. Marcar alto y bajo anual
     year = datetime.now().year
     high, low = get_anual_high_and_low(symbol=symbol, year=year, provider=broker.market_data_provider)
@@ -63,13 +59,11 @@ def strategy(fractal: Fractal):
     context.fractal = fractal
 
     # 4. Inicializar estructura de mercado
-    daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
-    initialize_ipda_target_elements(daily_candle_df, context)
+    context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+    initialize_ipda_target_elements(context)
 
 
 def on_4h_kline(msg):
-    global daily_candle_df, candle_df
-
     # Convertir los datos de entrada en una vela
     tick = Candle.from_binance(msg)
 
@@ -78,23 +72,14 @@ def on_4h_kline(msg):
         if feed is not None:
             feed.stop()
         return
-    
-    # Acumular la nueva vela al DataFrame histórico
-    # OSSUAN: Para qué? revisar esto -------------------------------------------
-    new_row = pd.DataFrame([{
-        'open': tick.open, 'high': tick.high, 'low': tick.low,
-        'close': tick.close, 'volume': tick.volume
-    }])
-    candle_df = pd.concat([candle_df, new_row], ignore_index=True)
-    # --------------------------------------------------------------------------
 
     if context.amount_of_entries == 0:
         # Si no tengo ninguna entrada
 
         # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
         if context.last_daily_candle_datetime is None or tick.open_time > context.last_daily_candle_datetime:
-            daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
-            initialize_ipda_target_elements(daily_candle_df, context)
+            context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+            initialize_ipda_target_elements(context)
         
         # Solo operamos LONG por ahora
         if context.trend != Trend.BULLISH:
@@ -113,18 +98,16 @@ def on_4h_kline(msg):
                 print(e)
     else:
         # Si tengo al menos una entrada marcada actualizo el takeprofit y el stoploss para cada una porque es dinámico
-        daily_candle_df = None
+        context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+
         for entry in context.entries:
             if entry.status != EntryStatus.FILLED:
                 continue
             
-            if not daily_candle_df:
-                daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
-            
             label = get_entry_label(context, entry)
 
             # Calculo el TP.
-            take_proffit = calc_take_proffit(entry, daily_candle_df)
+            take_proffit = calc_take_proffit(entry, context.daily_candle_df)
 
             # Calculo el SL.
             stop_price, stop_limit_price = calc_stop_loss(context, entry)
@@ -206,7 +189,9 @@ def on_order_status_change(msg: dict):
             stop_price, stop_limit_price = calc_stop_loss(context, entry)
 
             # Calculo el TP
-            take_proffit = calc_take_proffit(entry, daily_candle_df)
+            if context.daily_candle_df is None:
+                context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+            take_proffit = calc_take_proffit(entry, context.daily_candle_df)
             
             # Guardar en el entry para que el test pueda leerlo
             entry.tp_price = take_proffit

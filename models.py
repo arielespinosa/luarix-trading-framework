@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, auto
 from typing import TYPE_CHECKING, List
+import pandas as pd
 
 if TYPE_CHECKING:
     from app.brokers.base import Broker
@@ -71,6 +72,7 @@ class StrategyContext:
     side: Side = Side.BUY
     atr: float | None = None
     last_daily_candle_datetime: datetime | None = None
+    daily_candle_df: pd.DataFrame | None = None
     
     annual_high: float | None = None
     annual_low: float | None = None

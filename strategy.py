@@ -58,7 +58,8 @@ def get_trend(df: pd.DataFrame):
     return Trend.BULLISH 
 
 
-def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
+def initialize_ipda_target_elements(context: StrategyContext):
+    df = context.daily_candle_df
     atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
     ohlcv_df = df.reset_index(drop=True)
     config = SMCConfig(swing_length=50, detect_fvg=True)
@@ -249,19 +250,19 @@ def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext
     }
     
     if equal:
-        score += 30
+        score += 35
 
     if order_block:
-        score += 20
+        score += 25
 
     if divergence:
-        score += 15
+        score += 20
 
     # LUIS Sobre venta. LOGN -> Sobre venta y SHORT Sobre compra
     if stochastic_in_over_sell:
-        score += 5
+        score += 10
 
     if bb50_entry:
-        score += 10
+        score += 15
 
     return score, structure
