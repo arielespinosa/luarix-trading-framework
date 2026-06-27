@@ -16,10 +16,10 @@ from pipeline_logger import get_entry_label, log_entries_placed, log_entry_fille
 
 symbol = settings.PIPELINE_SYMBOL
 interval = settings.PIPELINE_INTERVAL
-quantity = 10000
-stop_loss_percent = 0.10
-stop_limit_percent = 0.12
-start = datetime(2000, 1, 1)
+capital = settings.CAPITAL
+stop_loss_percent = settings.STOP_LOSS_PERCENT
+stop_limit_percent = settings.STOP_LIMIT_PERCENT
+start = settings.START
 
 # Estos se setean en _setup() o desde el test
 broker = None
@@ -73,56 +73,66 @@ def on_4h_kline(msg):
     # Convertir los datos de entrada en una vela
     tick = Candle.from_binance(msg)
 
+    # 1. Chequear si la data no ha roto los límites del fractal
+    if tick_broke_fractal(tick, context.fractal):
+        if feed is not None:
+            feed.stop()
+        return
+    
     # Acumular la nueva vela al DataFrame histórico
+    # OSSUAN: Para qué? revisar esto -------------------------------------------
     new_row = pd.DataFrame([{
         'open': tick.open, 'high': tick.high, 'low': tick.low,
         'close': tick.close, 'volume': tick.volume
     }])
     candle_df = pd.concat([candle_df, new_row], ignore_index=True)
-
-    # 1. Chequear si la data no ha roto los límites del fractal
-    # DUDA: Esta vela que se chequea debería ser la del mes pq es la temporalidad en la que se analiza el fractal
-    # DUDA: Debería comprobarse que rompe solo cuando cierra la vela o en cualquier momento?
-    if tick_broke_fractal(tick, context.fractal):
-        if feed is not None:
-            feed.stop()
-        return
+    # --------------------------------------------------------------------------
 
     if context.amount_of_entries == 0:
         # Si no tengo ninguna entrada
 
         # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
-        if tick.open_time > context.last_daily_candle_datetime:
+        if context.last_daily_candle_datetime is None or tick.open_time > context.last_daily_candle_datetime:
             daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
             initialize_ipda_target_elements(daily_candle_df, context)
         
+        # Solo operamos LONG por ahora
+        if context.trend != Trend.BULLISH:
+            return
+
         # Poner if tick.is_closed == True: si se opera solamente a vela cerrada
         # 5. Obtener puntuación de indicadores
-        score = calc_strategy_score(tick, candle_df, context)
-        if score > 20:  # TODO: change to 50 (20 for test)
-            # 6. Hacer entrada
-            side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
-            create_entries(broker=broker, context=context, symbol=symbol, side=side, price=tick.low, quantity=quantity)
-            log_entries_placed(context, tick.open_time)
+        context.side = Side.BUY
+        score, structure = calc_strategy_score(tick, candle_df, context)
+        if score > 50:  # TODO: change to 20 for test
+            # 6. Hacer entrada — solo LONG
+            try:
+                create_entries(broker=broker, context=context, symbol=symbol, side=Side.BUY, order_block=structure["order_block"], capital=capital)
+                log_entries_placed(context, tick.open_time)
+            except Exception as e:
+                print(e)
     else:
         # Si tengo al menos una entrada marcada actualizo el takeprofit y el stoploss para cada una porque es dinámico
+        daily_candle_df = None
         for entry in context.entries:
             if entry.status != EntryStatus.FILLED:
                 continue
+            
+            if not daily_candle_df:
+                daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+            
             label = get_entry_label(context, entry)
 
             # Calculo el TP.
-            take_proffit = calc_take_proffit(candle_df) # Esto implica que las entradas siempre tendrán el mismo TP
-            
-            # Calculo el SL. Esto debe ser dinámico (stop_loss = calc_stop_loss(context)), por ahora es un % por debajo del precio 
-            stop_price = entry.price - (entry.price * stop_loss_percent)
-            stop_limit_price = entry.price - (entry.price * stop_limit_percent)
+            take_proffit = calc_take_proffit(entry, daily_candle_df)
+
+            # Calculo el SL.
+            stop_price, stop_limit_price = calc_stop_loss(context, entry)
 
             # Actualizar OCO en el exchange
-            # Creo los OCO nuevos en el broker
             oco_list_id, tp_ack, sl_ack = broker.update_oco(
-                entry=entry, 
-                new_tp=take_proffit, 
+                entry=entry,
+                new_tp=take_proffit,
                 new_sl=stop_price,
                 new_sl_limit=stop_limit_price
             )
@@ -134,22 +144,20 @@ def on_4h_kline(msg):
             entry.oco_tp_order_id = tp_ack.exchange_order_id
             entry.oco_sl_order_id = sl_ack.exchange_order_id
             entry.status = EntryStatus.FILLED
-            log_entry_filled(entry, label, msg)
+            log_pipeline_event("OCO_UPDATED", entry, label, msg=msg)
 
 
-def on_order_status_change(msg):
+def on_order_status_change(msg: dict):
     order_status = msg.get("X")   # FILLED, PARTIALLY_FILLED, NEW, CANCELED...
 
     if order_status == "FILLED":
-        client_order_id = msg.get("c")
         exchange_order_id = msg.get("i")
         oco_list_id = msg.get("g")
 
-        # Busco mi entry en el context
-        entry = context.get_entry(client_order_id, exchange_order_id)
-        
-        # Si no se encontró por IDs directos, buscar por OCO list ID (para TP/SL)
-        if entry is None and oco_list_id:
+        # Busco mi entry: primero por order ID (entrada original), luego por OCO ID (TP/SL)
+        entry = context.get_entry(exchange_order_id)
+
+        if entry is None and oco_list_id and oco_list_id != -1:
             for e in context.entries:
                 if e.oco_list_id == oco_list_id:
                     entry = e
@@ -180,33 +188,36 @@ def on_order_status_change(msg):
             else:
                 return  # ID desconocido dentro del OCO
 
-            # Compruebo que hayan 2 ordenes más activas o paro y reinicio el context
-            if context.active_entries == 1:
-                context.cancel_entries(broker)
-                context.reset()            
+            # Reset cuando TP ejecutado, o cuando todas las entradas están cerradas (SL)
+            all_closed = all(
+                e.status in (EntryStatus.TAKED, EntryStatus.STOP_lOSS_BROKEN)
+                for e in context.entries
+            )
+            if context.amount_taked_entries == 1 or all_closed:
+                context.cancel_pending_entries(broker)
+                context.reset()
                 
         else:
-            # Es la entrada original que el precio tocó y se realizó la compra
-            # Si una de las entradas puestas se activa, seteo el SL y el TP
+            # Es la entrada original que el precio tocó y se realizó la compra. Seteo el SL y el TP
             tp_ack: OrderAck
             sl_ack: OrderAck
 
-            # Calculo el SL. Esto debe ser dinámico (stop_loss = calc_stop_loss(context)), por ahora es un % por debajo del precio 
-            stop_price = entry.price - (entry.price * stop_loss_percent)
-            stop_limit_price = entry.price - (entry.price * stop_limit_percent) 
+            # Calculo el SL.
+            stop_price, stop_limit_price = calc_stop_loss(context, entry)
 
-            # Calculo el TP 
-            take_proffit = calc_take_proffit(candle_df)
+            # Calculo el TP
+            take_proffit = calc_take_proffit(entry, daily_candle_df)
             
             # Guardar en el entry para que el test pueda leerlo
             entry.tp_price = take_proffit
             entry.sl_price = stop_price
 
-            # Creo los OCO en el broker
+            # Creo los OCO en el broker — lado opuesto para cerrar la posición
+            closing_side = Side.SELL if entry.side == Side.BUY else Side.BUY
             oco_list_id, tp_ack, sl_ack = broker.place_oco_order(
-                symbol=entry.symbol, 
-                side=entry.side, 
-                quantity=entry.quantity, 
+                symbol=entry.symbol,
+                side=closing_side,
+                quantity=entry.quantity,
                 take_profit_price=take_proffit,
                 stop_price=stop_price,
                 stop_limit_price=stop_limit_price
@@ -233,5 +244,6 @@ def main(fractal: Fractal):
 
 
 if __name__ == "__main__":
-   fractal = Fractal(high=60000, low=47000, trend=Trend.BULLISH, start_date=datetime(2026, 4, 1))
+   # Marcar el fractal
+   fractal = Fractal(high=60000, low=47000, trend=Trend.BULLISH, start_date=datetime(2026, 1, 1))
    main(fractal)

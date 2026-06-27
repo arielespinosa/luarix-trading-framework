@@ -1,11 +1,9 @@
+from datetime import datetime
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
 
-
-# Factor del ATR para el SL
-ATR_FACTOR = 1.2
 
 # Trading mode: paper | testnet | live
 TRADING_MODE: str = os.getenv("TRADING_MODE", "testnet")
@@ -30,3 +28,11 @@ PIPELINE_BROKER: str = os.getenv("PIPELINE_BROKER", "binance").lower()
 PIPELINE_SYMBOL: str = os.getenv("PIPELINE_SYMBOL", "BTCUSDT")
 PIPELINE_INTERVAL: str = os.getenv("PIPELINE_INTERVAL", "1m")
 PIPELINE_TESTNET: bool = os.getenv("PIPELINE_TESTNET", "true").lower() == "true"
+
+
+START = datetime(2009, 1, 1)
+ATR_FACTOR = 1.2
+CAPITAL = 1000
+TAKE_PROFFIT_PERCENT = 0.06
+STOP_LOSS_PERCENT = 0.02
+STOP_LIMIT_PERCENT = 0.022

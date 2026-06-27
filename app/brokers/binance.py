@@ -386,9 +386,16 @@ class BinanceBroker(Broker):
         """
         Cancela un OCO completo usando su orderListId.
         """
-        return self.cancel_order(symbol=symbol, order_id=oco_list_id)
+        raw = self._client().cancel_order_list(symbol=symbol, orderListId=oco_list_id)
+        return OrderAck(
+            client_order_id=str(oco_list_id),
+            symbol=symbol,
+            side=Side.BUY,
+            status=OrderStatus.CANCELED,
+            raw=raw,
+        )
 
-    def update_oco(self, entry: Entry, new_tp: float, new_sl: float, new_sl_limit: float) -> Entry:
+    def update_oco(self, entry: Entry, new_tp: float, new_sl: float, new_sl_limit: float) -> tuple[str, OrderAck, OrderAck]:
         """
         Actualiza el TP/SL de un OCO existente:
         1. Cancela el OCO actual
@@ -400,24 +407,18 @@ class BinanceBroker(Broker):
         if entry.oco_list_id is not None:
             self.cancel_oco(entry.symbol, entry.oco_list_id)
 
-        # 2. Crear un nuevo OCO
+        # 2. Crear un nuevo OCO — lado opuesto a la entrada para cerrar la posición
+        closing_side = Side.SELL if entry.side == Side.BUY else Side.BUY
         oco_list_id, tp_ack, sl_ack = self.place_oco_order(
-                symbol=entry.symbol, 
-                side=entry.side, 
-                quantity=entry.quantity, 
+                symbol=entry.symbol,
+                side=closing_side,
+                quantity=entry.quantity,
                 take_profit_price=new_tp,
                 stop_price=new_sl,
                 stop_limit_price=new_sl_limit
             )
 
-        # 3. Actualizar el Entry
-        entry.tp_price = new_tp
-        entry.sl_price = new_sl
-        entry.oco_list_id = oco_list_id
-        entry.oco_tp_order_id = tp_ack.exchange_order_id
-        entry.oco_sl_order_id = sl_ack.exchange_order_id
-
-        return entry
+        return oco_list_id, tp_ack, sl_ack
 
     # ─────────────────────────────────────────────
     # Symbol filters — one API call per symbol, cached

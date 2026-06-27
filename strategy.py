@@ -1,11 +1,10 @@
-from __future__ import annotations
-
 from datetime import datetime
 from typing import TYPE_CHECKING, List
 
 import pandas as pd
 import pandas_ta_classic as ta
 from app.core.models.market import Candle, Fractal
+from config import settings
 
 if TYPE_CHECKING:
     from app.brokers.base import Broker
@@ -17,6 +16,9 @@ from app.tradingview.stochastic_oscillator import stochastic_oscillator
 from app.tradingview.types import EqualLevel, OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
 from config.settings import ATR_FACTOR
 from models import Entry, StrategyContext
+
+stop_loss_percent = settings.STOP_LOSS_PERCENT
+stop_limit_percent = settings.STOP_LIMIT_PERCENT
 
 
 def calc_quantity(price: float, capital: float, percent: float):
@@ -59,7 +61,7 @@ def get_trend(df: pd.DataFrame):
 def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
     atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
     ohlcv_df = df.reset_index(drop=True)
-    config = SMCConfig(swing_length=50)
+    config = SMCConfig(swing_length=50, detect_fvg=True)
     result = SMCIndicator(config).run(ohlcv_df, precomputed_atr=atr_precomputed)
 
     context.atr = atr_precomputed.iloc[-1]
@@ -70,20 +72,22 @@ def initialize_ipda_target_elements(df: pd.DataFrame, context: StrategyContext):
     context.choch = [structure for structure in result.structure_events if structure.structure is StructureType.CHOCH]
     context.order_blocks = result.internal_order_blocks + result.swing_order_blocks
     context.trend_zones = result.trends
+    context.fair_value_gaps = result.fair_value_gaps
 
 
-def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, price:float, quantity:float, capital=1000, price_space_percent=0.1):
+def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000):
     start = datetime.now()
 
     # Primera entrada del 30% del capital
+    price = order_block.top
     quantity = calc_quantity(price, capital, 0.3)
     entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
     entry_ack, fills = broker.place_order(entry)
     entry_first_30 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)
     context.entry_first_30 = entry_first_30
 
-    # Segunda entrada del 40% del capital
-    price -= (price * price_space_percent)
+    # Segunda entrada del 40% del capital — midpoint del Order Block
+    price = (order_block.top + order_block.bottom) / 2
     quantity = calc_quantity(price, capital, 0.4)
     entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
     entry_ack, fills = broker.place_order(entry)
@@ -91,7 +95,7 @@ def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: 
     context.entry_40 = entry_40
 
     # Tercera entrada del 30% del capital
-    price -= (price * price_space_percent)
+    price = order_block.bottom
     quantity = calc_quantity(price, capital, 0.3)
     entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
     entry_ack, fills = broker.place_order(entry)
@@ -99,40 +103,49 @@ def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: 
     context.entry_last_30 = entry_last_30
 
 
-def calc_take_proffit(candle_df: pd.DataFrame) -> float:
-    swings = get_swings(candle_df)
+def calc_take_proffit(entry:Entry, candle_df: pd.DataFrame) -> float:
+    """ swings = get_swings(candle_df)
 
     # Obtener ultimo alto
     last_high = candle_df.iloc[-1]["high"] * 1.1  #10% por encima de fallback
     for pivot in swings[-1:]:
         if pivot.swing_type == SwingType.HH or pivot.swing_type == SwingType.HL:
             last_high = candle_df.iloc[pivot.bar_index]["high"]
-            break
-
-    # Obtener ultimo valor del bajo del BB50
-    _, _, bb50_lower = bb50(candle_df["close"])
-    last_bb50 = bb50_lower.iloc[-1] if bb50_lower is not None else -1
+            break 
+    """
+    tp_in_percent = entry.price * (1 + settings.TAKE_PROFFIT_PERCENT)
+    # Obtener ultimo valor del bajo del BB50 Medio
+    _, bb50_middle, _ = bb50(candle_df["close"])
+    last_bb50 = bb50_middle.iloc[-1] if bb50_middle is not None else -1
     if last_bb50 < 0:
-        return last_high
-    return last_high if last_high < last_bb50 else last_bb50
+        return tp_in_percent
+    return tp_in_percent if tp_in_percent < last_bb50 else last_bb50
 
 
-def calc_stop_loss(context: StrategyContext) -> float:
-    # Fórmula conceptual: SL = estructura + (ATR × factor). Quien es estructura?
-    # Supongo que sea la liquidez más próxima
-    structure = 10
-    return structure + (context.atr * ATR_FACTOR) 
+def calc_stop_loss(context: StrategyContext, entry: Entry) -> tuple[float, float]:
+    if entry:
+        # SL es un % por debajo del precio
+        stop_price = entry.price - (entry.price * stop_loss_percent)
+        stop_limit_price = entry.price - (entry.price * stop_limit_percent) 
+    else:
+        # Fórmula conceptual: SL = estructura + (ATR × factor). Quien es estructura?
+        structure = 10 # Hadrcode por ahora, esto es lo que realmente se propone en la estrategia
+        stop_price = structure + (context.atr * ATR_FACTOR) 
+        stop_limit_price = stop_price * 1.01
+    return stop_price, stop_limit_price
 
 
 def exist_equals(tick: Candle, context: StrategyContext) -> EqualLevel | None:
-    if context.trend == Trend.BEARISH:
+    if context.trend == Trend.BULLISH:
+        # LONG: bajos iguales (equal lows) como zona de liquidez debajo del precio
         for eql in context.equal_lows:
-            if eql.price > tick.low:
+            if eql.price > tick.low:   # el precio barrió por debajo del bajo igual
                 return eql
         return None
-    if context.trend == Trend.BULLISH:
+    if context.trend == Trend.BEARISH:
+        # SHORT: altos iguales (equal highs) como zona de liquidez encima del precio
         for eqh in context.equal_highs:
-            if eqh.price < tick.high:
+            if eqh.price < tick.high:  # el precio barrió por encima del alto igual
                 return eqh
         return None
 
@@ -144,9 +157,7 @@ def exist_orderblock(tick: Candle, context: StrategyContext) -> OrderBlock | Non
     for ob in context.order_blocks:
         if ob.mitigated:
             continue
-        if context.trend == Trend.BEARISH and equal.price > ob.top:
-            return ob
-        if context.trend == Trend.BULLISH and equal.price < ob.bottom:
+        if ob.top < equal.price:    # OB debajo del bajo igual. Por ahora solo entradas LONG
             return ob
     return None
 
@@ -167,15 +178,16 @@ def is_stochastic_oscillator_in_over_buy(df: pd.DataFrame) -> bool:
     return len(last_k) > 0 and last_k.iloc[-1] > 80
 
 
-def stochastic_oscillator_have_divergence(df: pd.DataFrame) -> bool:
+def stochastic_oscillator_have_divergence(df: pd.DataFrame) -> Trend | None:
     if len(df) < 20:
-        return False
+        return None
+    
     stoch = stochastic_oscillator(df)
     k = stoch["slow_k"].dropna()
     close = df["close"].iloc[-len(k):]
 
     if len(k) < 20:
-        return False
+        return None
 
     mid = len(k) // 2
 
@@ -190,11 +202,18 @@ def stochastic_oscillator_have_divergence(df: pd.DataFrame) -> bool:
     k_high_second = k.iloc[mid:].max()
 
     if close_low_second < close_low_first and k_low_second > k_low_first:
-        return True
+        return Trend.BULLISH
 
     if close_high_second > close_high_first and k_high_second < k_high_first:
-        return True
+        return Trend.BEARISH
 
+    return None
+
+
+def exist_bullish_fvg(tick: Candle, context: StrategyContext) -> bool:
+    for fvg in context.fair_value_gaps:
+        if fvg.direction == 1 and fvg.bottom <= tick.close <= fvg.top:
+            return True
     return False
 
 
@@ -205,17 +224,29 @@ def bb50_entry_exist(tick: Candle, df: pd.DataFrame, context: StrategyContext) -
     if bb_l is None or bb_l.empty:
         return False
     close = tick.close
-    if context.trend == Trend.BULLISH:
+    if context.side == Side.BUY:
         return close <= bb_l.iloc[-1]
-    elif context.trend == Trend.BEARISH:
-        return close >= bb_u.iloc[-1]
+    elif context.side == Side.SELL:
+        # Por ahora no analizaremos entradas SHORTS
+        pass
     return False
 
 
-def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> int:
+def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> tuple[int, dict]:
     score = 0
     equal = exist_equals(tick, context)
     order_block = exist_orderblock(tick, context)
+    divergence = stochastic_oscillator_have_divergence(df)
+    stochastic_in_over_sell = is_stochastic_oscillator_in_over_sell(df)
+    bb50_entry = bb50_entry_exist(tick, df, context)
+
+    structure = {
+        "equal": equal,
+        "order_block": order_block,
+        "divergence": divergence,
+        "stochastic_in_over_sell": stochastic_in_over_sell,
+        "bb50_entry": bb50_entry
+    }
     
     if equal:
         score += 30
@@ -223,13 +254,14 @@ def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext
     if order_block:
         score += 20
 
-    if stochastic_oscillator_have_divergence(df):
+    if divergence:
         score += 15
 
-    if is_stochastic_oscillator_in_over_buy(df):
+    # LUIS Sobre venta. LOGN -> Sobre venta y SHORT Sobre compra
+    if stochastic_in_over_sell:
         score += 5
 
-    if bb50_entry_exist(tick, df, context):
+    if bb50_entry:
         score += 10
 
-    return score
+    return score, structure

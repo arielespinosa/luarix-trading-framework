@@ -1,7 +1,7 @@
 import csv
 import os
 from datetime import datetime, timezone
-from models import Entry
+from models import Entry, StrategyContext
 
 
 HEADERS = [
@@ -67,7 +67,7 @@ def log_pipeline_event(
         writer.writerow(row)
 
 
-def get_entry_label(context, entry) -> str:
+def get_entry_label(context: StrategyContext, entry: Entry) -> str:
     if entry is context.entry_first_30:
         return "first_30"
     if entry is context.entry_40:
@@ -77,7 +77,7 @@ def get_entry_label(context, entry) -> str:
     return "unknown"
 
 
-def log_entries_placed(context, candle_4h_open_time: datetime) -> None:
+def log_entries_placed(context: StrategyContext, candle_4h_open_time: datetime) -> None:
     for label, entry in [
         ("first_30", context.entry_first_30),
         ("entry_40", context.entry_40),

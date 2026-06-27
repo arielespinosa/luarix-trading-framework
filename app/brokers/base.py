@@ -102,7 +102,7 @@ class Broker(ABC):
         pass
 
     @abstractmethod
-    def update_oco(self, entry: Entry, new_tp: float, new_sl: float) -> Entry:
+    def update_oco(self, entry: Entry, new_tp: float, new_sl: float, new_sl_limit:float) -> tuple[str, OrderAck, OrderAck]:
         pass
 
     @abstractmethod

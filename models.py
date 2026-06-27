@@ -12,7 +12,7 @@ from app.core.models.market import Fractal
 from app.core.models.orders import Fill, OrderAck
 from app.core.models.signals import Side
 from app.tradingview.constants import BOS
-from app.tradingview.types import Direction, EqualLevel, OrderBlock, StructureEvent, Trend, TrendZone
+from app.tradingview.types import Direction, EqualLevel, FairValueGap, OrderBlock, StructureEvent, Trend, TrendZone
 
 
 class EntryStatus(Enum):
@@ -68,6 +68,7 @@ class Entry:
 class StrategyContext:
     start: datetime
     fractal: Fractal | None = None
+    side: Side = Side.BUY
     atr: float | None = None
     last_daily_candle_datetime: datetime | None = None
     
@@ -80,7 +81,7 @@ class StrategyContext:
     choch: List[StructureEvent] = field(default_factory=list)
     order_blocks: List[OrderBlock] = field(default_factory=list)
 
-    #fair_value_gaps: List[FairValueGap] = field(default_factory=list)
+    fair_value_gaps: List[FairValueGap] = field(default_factory=list)
     equal_highs: List[EqualLevel] = field(default_factory=list)
     equal_lows: List[EqualLevel] = field(default_factory=list)
 
@@ -114,10 +115,26 @@ class StrategyContext:
         return total
     
     @property
-    def active_entries(self):
+    def amount_waiting_entries(self):
+        total = 0
+        for entry in self.entries:
+            if entry.status == EntryStatus.WAITING:
+                total += 1
+        return total
+    
+    @property
+    def amount_filled_entries(self):
         total = 0
         for entry in self.entries:
             if entry.status == EntryStatus.FILLED:
+                total += 1
+        return total
+    
+    @property
+    def amount_taked_entries(self):
+        total = 0
+        for entry in self.entries:
+            if entry.status in [EntryStatus.TAKED]:
                 total += 1
         return total
     
@@ -132,29 +149,27 @@ class StrategyContext:
             entries.append(self.entry_last_30)
         return entries
 
-    def get_entry(self, client_order_id: str | None = None, exchange_order_id: str | None = None) -> Entry | None:
-        if self.entry_first_30 and (self.entry_first_30.client_order_id == client_order_id or self.entry_first_30.exchange_order_id == exchange_order_id):
-            return self.entry_first_30
-        elif self.entry_40 and (self.entry_40.client_order_id == client_order_id or self.entry_40.exchange_order_id == exchange_order_id):
-            return self.entry_40
-        elif self.entry_last_30 and (self.entry_last_30.client_order_id == client_order_id or self.entry_last_30.exchange_order_id == exchange_order_id):
-            return self.entry_last_30
-        return None
-        
-    def cancel_entries(self, broker: Broker):
+    def get_entry(self, exchange_order_id: str) -> Entry | None:
         for entry in self.entries:
-            broker.cancel_order(entry.symbol, entry.exchange_order_id)
+            if entry.exchange_order_id == exchange_order_id:
+                return entry
+        return None
+
+    def cancel_pending_entries(self, broker: Broker):
+        for entry in self.entries:
+            if entry.status == EntryStatus.WAITING:
+                broker.cancel_order(entry.symbol, entry.exchange_order_id)
 
     def reset(self):
-        self.start = self.start 
-        self.fractal = self.fractal
-        self.annual_high = None
-        self.annual_low = None
-        self.semester_high = None
-        self.semester_low = None
-        self.bos.clear() 
+        # El contexto macro (annual/semester) se preserva — sigue siendo válido
+        # Se limpia la estructura IPDA y las entradas para el próximo ciclo
+        # last_daily_candle_datetime = None fuerza un refresco IPDA en el próximo tick 4H
+        self.last_daily_candle_datetime = None
+        self.atr = None
+        self.bos.clear()
         self.choch.clear()
         self.order_blocks.clear()
+        self.fair_value_gaps.clear()
         self.equal_highs.clear()
         self.equal_lows.clear()
         self.trend_zones.clear()
