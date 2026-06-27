@@ -185,6 +185,15 @@ def on_order_status_change(msg: dict):
             tp_ack: OrderAck
             sl_ack: OrderAck
 
+            # Usar precio de llenado real (no el límite de la orden) para TP/SL
+            if msg.get("Z") and msg.get("z"):
+                try:
+                    fill_qty = float(msg["z"])
+                    if fill_qty > 0:
+                        entry.price = float(msg["Z"]) / fill_qty
+                except (ValueError, ZeroDivisionError):
+                    pass
+
             # Calculo el SL.
             stop_price, stop_limit_price = calc_stop_loss(context, entry)
 

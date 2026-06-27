@@ -24,7 +24,12 @@ stop_limit_percent = settings.STOP_LIMIT_PERCENT
 def calc_quantity(price: float, capital: float, percent: float):
     if not 0 < percent < 1:
         raise ValueError("Percent must be between (0, 1)")
-    return round((capital * percent) / price, 2)
+    raw = (capital * percent) / price
+    if price >= 10000:
+        return round(raw, 4)
+    elif price >= 1000:
+        return round(raw, 3)
+    return round(raw, 2)
 
 
 def tick_broke_fractal(tick: Candle, fractal: Fractal) -> bool:

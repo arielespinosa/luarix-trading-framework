@@ -7,6 +7,7 @@ y contabiliza resultados. NO interactúa con la exchange.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import List
 
 import pandas as pd
@@ -21,7 +22,8 @@ from config import settings
 SYMBOL = settings.PIPELINE_SYMBOL
 INITIAL_CAPITAL = 1000.0
 CSV_PATH = "marketdata/BTCUSDT_1d.csv"
-SEED_CANDLES = 200  # velas iniciales para indicadores (stochastic, bb50)
+BACKTEST_START = "2025-01-01"  # fecha inicio de la simulacion (medicion)
+# Las velas anteriores a esta fecha se usan como contexto para IPDA
 
 
 # ── Estado del backtest ──
@@ -57,6 +59,8 @@ class BState:
     n_fills: int = 0
     n_tp: int = 0
     n_sl: int = 0
+    last_entry_idx: int = -1  # indice de la ultima vez que se crearon entradas
+    stale_limit: int = 30     # velas sin novedad antes de cancelar pendientes
 
 
 sim = BState()
@@ -66,11 +70,21 @@ sim = BState()
 
 class CsvProvider(MarketDataProvider):
     def __init__(self, df: pd.DataFrame):
-        self._df = df
+        self._full_df = df
+        self._last_visible_idx = None  # None = todo el df
+
+    def _visible_df(self):
+        if self._last_visible_idx is None:
+            return self._full_df
+        return self._full_df.iloc[: self._last_visible_idx + 1]
+
+    def set_visible_up_to(self, idx):
+        """Solo expone datos hasta el indice idx (inclusive)."""
+        self._last_visible_idx = idx
 
     def get_historical_candles(self, symbol, interval, start=None, end=None,
                                limit=None, format=DataFormat.OHLCV):
-        df = self._df
+        df = self._visible_df()
         if start:
             df = df[df["date"] >= start]
         if end:
@@ -90,7 +104,7 @@ class CsvProvider(MarketDataProvider):
         return self.get_historical_candles(s, i, limit=l, format=DataFormat.CANDLE)
 
     def get_last_price(self, s):
-        return float(self._df["close"].iloc[-1])
+        return float(self._visible_df()["close"].iloc[-1])
 
     def get_order_book(self, s, l=20):
         return {"bids": [], "asks": []}
@@ -193,16 +207,24 @@ def find_entry(ctx, po):
 def main():
     df = load_csv()
     total = len(df)
+
+    # Indice desde donde empezar la simulacion
+    start_idx = df[df["date"] >= BACKTEST_START].index[0]
+    n_history = int(start_idx)  # velas previas como contexto IPDA
+    n_run = total - int(start_idx)
     print(f"\n{'=' * 60}")
     print(f"  Pipeline Backtest -- {SYMBOL} 1d")
+    print(f"  Contexto IPDA: {n_history} velas ({df['date'].iloc[0].date()} -> {df['date'].iloc[start_idx-1].date()})")
+    print(f"  Simulacion:    {n_run} velas ({df['date'].iloc[start_idx].date()} -> {df['date'].iloc[-1].date()})")
     print(f"  Capital inicial: ${INITIAL_CAPITAL:.2f}")
     print(f"{'=' * 60}\n")
 
     import pipeline as P
+    from strategy import initialize_ipda_target_elements, calc_stop_loss, calc_take_proffit
 
     P.broker = SimBroker(df)
     P.context = P.StrategyContext(start=df["date"].iloc[0])
-    P.candle_df = df.iloc[:SEED_CANDLES].copy()
+    P.candle_df = df.iloc[:start_idx].copy()
     P.feed = None
 
     fractal = Fractal(
@@ -211,25 +233,29 @@ def main():
         trend=Trend.BULLISH,
         start_date=df["date"].iloc[0],
     )
+    P.context.fractal = fractal
 
-    # ⚠️ NOTA: strategy() inicializa IPDA con todo el CSV (look-ahead bias).
-    # Aceptable para v0.1 — la versión real solo ve datos pasados.
-    P.strategy(fractal)
+    # IPDA con todo el contexto histórico disponible (hasta start_idx)
+    P.context.daily_candle_df = df.iloc[:start_idx].copy()
+    initialize_ipda_target_elements(P.context)
 
-    # Forzar tendencia BULLISH (el input del usuario es "solo tendencia alcista",
-    # aunque el SMCIndicator del mercado real diga BEARISH).
-    # if P.context.trend_zones:
-    #     last = P.context.trend_zones[-1]
-    #     P.context.trend_zones[-1] = TrendZone(start_index=last.start_index,
-    #                                           end_index=last.end_index,
-    #                                           direction=Direction.BULLISH)
+    # Forzar tendencia BULLISH
+    if P.context.trend_zones:
+        last = P.context.trend_zones[-1]
+        P.context.trend_zones[-1] = TrendZone(
+            start_index=last.start_index, end_index=last.end_index,
+            direction=Direction.BULLISH
+        )
 
-    for idx in range(SEED_CANDLES, total):
+    for idx in range(int(start_idx), total):
         row = df.iloc[idx]
         o, h, l, c, v = [float(row[k]) for k in ["open", "high", "low", "close", "volume"]]
         ct = row["date"]
 
-        # Crecer candle_df (indicadores ven solo velas pasadas)
+        # CsvProvider solo ve datos hasta la vela anterior (sin look-ahead)
+        P.broker.market_data_provider.set_visible_up_to(idx - 1)
+
+        # Crecer candle_df para indicadores (stochastic, bb50)
         P.candle_df = pd.concat([P.candle_df, pd.DataFrame([row])], ignore_index=True)
 
         # ─── 1. Simular fills de órdenes limit pendientes ───
@@ -248,12 +274,12 @@ def main():
             sim.n_fills += 1
             entry = find_entry(P.context, po)
             if entry:
-                P.on_order_status_change({
-                    "X": "FILLED",
-                    "c": entry.client_order_id or "",
-                    "i": entry.exchange_order_id or 0,
-                    "g": -1,
-                })
+                stop_price, _ = calc_stop_loss(P.context, entry)
+                take_proffit = calc_take_proffit(entry, P.context.daily_candle_df)
+                entry.tp_price = take_proffit
+                entry.sl_price = stop_price
+                entry.status = P.EntryStatus.FILLED
+
                 sim.capital -= po.quantity * po.fill_price
                 sim.positions.append(Position(
                     po=po,
@@ -290,12 +316,8 @@ def main():
 
             entry = find_entry(P.context, pos.po)
             if entry:
-                oco_id = entry.oco_list_id or 0
-                P.on_order_status_change({
-                    "X": "FILLED",
-                    "i": entry.oco_tp_order_id if tp_hit else entry.oco_sl_order_id,
-                    "g": oco_id,
-                })
+                entry.status = P.EntryStatus.TAKED if tp_hit else P.EntryStatus.STOP_lOSS_BROKEN
+                entry.end = datetime.now()
 
             sim.capital += pos.po.quantity * pos.po.fill_price + pos.pnl
             sim.positions.remove(pos)
@@ -307,12 +329,32 @@ def main():
                 sim.n_sl += 1
                 print(f"  [{ct.date()}] SL HIT {pos.po.label} @{pos.close_price:.2f}  PnL=${pos.pnl:+.2f}")
 
+            # Reset del ciclo si corresponde
+            all_closed = all(
+                e.status in (P.EntryStatus.TAKED, P.EntryStatus.STOP_lOSS_BROKEN)
+                for e in P.context.entries
+            )
+            if P.context.amount_taked_entries == 1 or all_closed:
+                P.context.cancel_pending_entries(P.broker)
+                P.context.reset()
+
             eq = sim.capital + sum(p.po.quantity * p.po.fill_price for p in sim.positions)
             if eq > sim.peak:
                 sim.peak = eq
 
-        # ─── 3. Ejecutar lógica del pipeline ───
+        # ─── 3. Pipeline: score, entries, IPDA refresh (via on_4h_kline line 80-82) ───
         P.on_4h_kline(kline_msg(ct, o, h, l, c, v))
+
+        # ─── 4. Cleanup de órdenes pendientes estancadas ───
+        if P.context.amount_of_entries > 0 and P.context.amount_filled_entries == 0:
+            if sim.last_entry_idx == -1:
+                sim.last_entry_idx = idx
+            if idx - sim.last_entry_idx > sim.stale_limit:
+                P.context.cancel_pending_entries(P.broker)
+                P.context.reset()
+                sim.last_entry_idx = -1
+        else:
+            sim.last_entry_idx = -1
 
         # Progreso
         if (idx + 1) % 500 == 0 or (idx + 1) == total:
@@ -328,7 +370,8 @@ def main():
     print(f"\n{'=' * 60}")
     print(f"  COMPLETADO -- {SYMBOL} 1d")
     print(f"{'=' * 60}")
-    print(f"  Velas procesadas: {total - SEED_CANDLES}")
+    print(f"  Periodo simulacion: {df['date'].iloc[start_idx].date()} -> {df['date'].iloc[-1].date()}")
+    print(f"  Velas procesadas: {n_run}")
     print(f"  Entradas (ordenes limit): {sim.n_entries}")
     print(f"  Fills: {sim.n_fills}")
     print(f"  TP: {sim.n_tp}W / SL: {sim.n_sl}L  (Win Rate: {wr:.1f}%)")
