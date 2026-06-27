@@ -67,6 +67,8 @@ def initialize_ipda_target_elements(context: StrategyContext):
 
     context.atr = atr_precomputed.iloc[-1]
     context.last_daily_candle_datetime = df.iloc[-1]["date"]
+    if context.last_daily_candle_datetime.tzinfo is None:
+        context.last_daily_candle_datetime = context.last_daily_candle_datetime.tz_localize("UTC")
     context.equal_highs = result.equal_highs
     context.equal_lows = result.equal_lows
     context.bos = [structure for structure in result.structure_events if structure.structure is StructureType.BOS]
@@ -76,7 +78,7 @@ def initialize_ipda_target_elements(context: StrategyContext):
     context.fair_value_gaps = result.fair_value_gaps
 
 
-def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000):
+def create_entries(broker: "Broker", context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000):
     start = datetime.now()
 
     # Primera entrada del 30% del capital
