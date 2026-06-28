@@ -144,16 +144,29 @@ def calc_stop_loss(context: StrategyContext, entry: Entry) -> tuple[float, float
 
 
 def exist_equals(tick: Candle, context: StrategyContext) -> EqualLevel | None:
+    """
+    Verifica si el tick actual ha barrido la liquidez de los Equal Lows
+    sin romper la estructura a la baja (Evitar Falsos Quiebres).
+    """
     if context.trend == Trend.BULLISH:
         # LONG: bajos iguales (equal lows) como zona de liquidez debajo del precio
         for eql in context.equal_lows:
-            if eql.price > tick.low:   # el precio barrió por debajo del bajo igual
-                return eql
+            if tick.low < eql.price:   # el precio barrió por debajo del bajo igual
+                # FILTRO CRÍTICO: ¿Es un Quiebre Estructural o una Barrida?
+                # Si el precio de CIERRE está por debajo del nivel, NO es barrida, es continuación bajista.
+                if tick.close <= eql.price:
+                    # El cuerpo de la vela cerró abajo -> Falso Quiebre / BOS inminente
+                    return None 
+                
+                # Condición 2: Si el mínimo perforó pero el cierre recuperó el nivel,
+                # significa que dejó una mecha por debajo. ¡Esto es un SWEEP válido!
+                if tick.close > eql.price:
+                    return eql
         return None
     if context.trend == Trend.BEARISH:
         # SHORT: altos iguales (equal highs) como zona de liquidez encima del precio
         for eqh in context.equal_highs:
-            if eqh.price < tick.high:  # el precio barrió por encima del alto igual
+            if tick.high > eqh.price:  # el precio barrió por encima del alto igual
                 return eqh
         return None
 
@@ -241,8 +254,21 @@ def bb50_entry_exist(tick: Candle, df: pd.DataFrame, context: StrategyContext) -
 
 
 def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext) -> tuple[int, dict]:
-    score = 0
+    # 1. Extraemos la confluencia de barrida de liquidez primero (Mínimos Iguales / Equal Lows)
     equal = exist_equals(tick, context)
+    
+    # ---- REGLA CRÍTICA IPDA (Sección 5 y 7 del PDF) ----
+    # Si la tendencia calculada dinámicamente en tu contexto es BEARISH,
+    # se prohíbe compras estándar. SOLO permitir compras si el precio barrió liquidez.
+    if context.trend == Trend.BEARISH and not equal:
+        # Devolvemos score 0 de inmediato. Evitamos evaluar indicadores secundarios en cascada.
+        structure = {
+            "equal": None, "order_block": None, "divergence": False, 
+            "stochastic_in_over_sell": False, "bb50_entry": False
+        }
+        return 0, structure
+    
+    score = 0
     order_block = exist_orderblock(tick, context)
     divergence = stochastic_oscillator_have_divergence(df)
     stochastic_in_over_sell = is_stochastic_oscillator_in_over_sell(df)
@@ -271,5 +297,11 @@ def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext
 
     if bb50_entry:
         score += 15
+
+    # ---- BONUS O PENALIZACIÓN POR TENDENCIA ----
+    # Si el contexto acompaña a la dirección de la operación (LONG en tendencia alcista),
+    # añadimos un incentivo de confluencia institucional.
+    if context.trend == Trend.BULLISH:
+        score += 10
 
     return score, structure

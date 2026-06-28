@@ -44,14 +44,16 @@ def _setup():
 
 
 def strategy(fractal: Fractal):
+    current_datetime = datetime.now()
+
     # 1. Marcar alto y bajo anual
-    year = datetime.now().year
-    high, low = get_anual_high_and_low(symbol=symbol, year=year, provider=broker.market_data_provider)
+    high, low = get_anual_high_and_low(symbol=symbol, year=current_datetime.year, provider=broker.market_data_provider)
     context.annual_high = high
     context.annual_low = low
 
-    # 2. Marcar alto y bajo semestre en curso
-    high, low = get_semester_high_and_low(symbol=symbol, year=year, provider=broker.market_data_provider)
+    # 2. Marcar alto y bajo semestral. Si el mes es el segundo semestre, se toma el alto y bajo anual
+    if current_datetime.month < 6:
+        high, low = get_semester_high_and_low(symbol=symbol, year=current_datetime.year, provider=broker.market_data_provider)
     context.semester_high = high
     context.semester_low = low
 
