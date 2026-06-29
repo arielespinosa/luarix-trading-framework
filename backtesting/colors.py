@@ -1,7 +1,7 @@
 class Colors:
     # Equal High / Low
-    EQL_LOW = "#089981"
-    EQL_HIGH = "#F23645"
+    EQL_LOW  = "#F23645"  # Rojo  — lows bajistas
+    EQL_HIGH = "#089981"  # Teal  — highs alcistas
 
     # Order Blocks
     OB_BULL = "#3179f5"

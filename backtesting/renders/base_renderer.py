@@ -229,13 +229,18 @@ class BaseRenderer:
         color,
         text="",
     ):
-        return self.draw_horizontal(
-            price=level,
+        # Segmento histórico: de primer pivot a segundo pivot
+        self.draw_segment(start_time, level, end_time, level, color=color, width=1, style="dotted")
+        # Extensión activa con label: ray desde segundo pivot hacia la derecha
+        obj = self.chart.ray_line(
+            end_time,
+            level,
             color=color,
-            text=text,
             width=1,
             style="dotted",
+            text=text,
         )
+        self.register(obj)
 
     # ------------------------------------------------------------------
     # Order Blocks / FVG
