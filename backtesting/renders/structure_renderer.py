@@ -1,28 +1,25 @@
 from __future__ import annotations
-
-from dataclasses import dataclass
 from typing import Any
 
+import pandas as pd
+
 from backtesting.colors import Colors
+from .base_renderer import BaseRenderer
+
+from app.tradingview.types import Direction
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from lightweight_charts import Chart
 
 
-# ── Adaptador mínimo de timestamp ──────────────────────────────────────────────
 
-class _Point:
-    """Envuelve un pd.Timestamp para exponerlo como .time."""
-    __slots__ = ("time",)
-
-    def __init__(self, t):
-        self.time = t
-
-
-# ── Clases base de rendering ────────────────────────────────────────────────────
 
 @dataclass
 class RenderObject:
-    _created: bool
-
-    def ___init__(self):
+    
+    def __init__(self):
         self._created = False
 
     def render(self, chart: Any):
@@ -32,6 +29,7 @@ class RenderObject:
         raise NotImplementedError
 
     def sync(self, chart: Any):
+        # patrón recomendado
         if not self._created:
             self.render(chart)
             self._created = True
@@ -39,73 +37,82 @@ class RenderObject:
             self.update(chart)
 
     def update(self, chart: Any):
+        # opcional override
         pass
-
-
-# ── Elementos visuales ──────────────────────────────────────────────────────────
 
 @dataclass
 class EqualLevel(RenderObject):
-    """
-    Línea horizontal entre dos pivots iguales.
-
-    Dibuja:
-        - TrendLine de c1 → c2  (span histórico)
-        - RayLine    de c2 → ∞  (nivel activo, con text label en el chart)
-    """
-    c1: Any        # objeto con .time  (pivot más antiguo)
-    c2: Any        # objeto con .time  (pivot más reciente)
+    c1: Any
+    c2: Any
     price: float
-    text: str      # "EQL" | "EQH"
+    text: str
     color: str
-    width: int = 1
-    style: str = "dotted"
+    width = 2
+    style = "solid"
+    _line = None
+    _marker = None
+    _created = False
+    
+    def render(self, chart: Chart):
 
-    _line = None   # TrendLine
-    _ray  = None   # RayLine
+        # Línea horizontal
+        if self._line is None:
+            self._line = chart.trend_line(
+                start_time=self.c1.time,
+                start_value=self.c1.high,
+                end_time=self.c2.time,
+                end_value=self.c2.high,
+                line_color=self.color,
+                width=self.width,
+                style=self.style
+            )
+        else:
+            self._line.update(
+                start_time=self.c1.time,
+                start_value=self.c1.high,
+                end_time=self.c2.time,
+                end_value=self.c2.high,
+            )
 
-    def render(self, chart: Any):
-        self._line = chart.trend_line(
-            start_time=self.c1.time,
-            start_value=self.price,
-            end_time=self.c2.time,
-            end_value=self.price,
-            line_color=self.color,
-            width=self.width,
-            style=self.style,
-        )
-        self._ray = chart.ray_line(
-            self.c2.time,
-            self.price,
-            color=self.color,
-            width=self.width,
-            style=self.style,
-            text=self.text,
-        )
+        # Texto
+        if self._marker is None:
+            self._marker = chart.marker(
+                time=self.c1.time,
+                position="above" if self.text == "EQH" else "below",
+                shape="circle",
+                color=self.color,
+                text=self.text
+            )
+        else:
+            self._marker.update(
+                time=self.c1.time,
+                text=self.text,
+                color=self.color,
+                position="above" if self.text == "EQH" else "below"
+            )
 
-    def delete(self, chart: Any):
+    def delete(self, chart: Chart):
         if self._line:
             self._line.delete()
-            self._line = None
-        if self._ray:
-            self._ray.delete()
-            self._ray = None
+        if self._marker:
+            chart.remove_marker(self._marker)
 
 
 @dataclass
 class StructureEvent(RenderObject):
-    """BOS o CHoCH: línea de pivot a ruptura + marker con el tipo."""
-    c1: Any        # pivot (inicio)
-    c2: Any        # ruptura (fin)
+    c1: Any
+    c2: Any
     level: float
-    event_type: str   # "BOS" | "CHOCH"
-    direction: str    # "bullish" | "bearish"
+    event_type: str  # "BOS" | "CHOCH"
+    direction: str   # "bullish" | "bearish"
+
     color: str
     width: int = 2
     style: str = "dashed"
 
     _line: Any = None
     _label: Any = None
+    _created = False
 
     def render(self, chart: Any):
         self._line = chart.trend_line(
@@ -115,235 +122,541 @@ class StructureEvent(RenderObject):
             end_value=self.level,
             line_color=self.color,
             width=self.width,
-            style=self.style,
+            style=self.style
         )
+
         self._label = chart.marker(
             time=self.c2.time,
             position="above" if self.direction == "bearish" else "below",
             shape="square",
             color=self.color,
-            text=self.event_type,
+            text=self.event_type
         )
 
     def update(self, chart: Any):
-        if self._line:
-            self._line.update(
-                start_time=self.c1.time,
-                end_time=self.c2.time,
-                start_value=self.level,
-                end_value=self.level,
-            )
+        self._line.update(
+            start_time=self.c1.time,
+            end_time=self.c2.time,
+            start_value=self.level,
+            end_value=self.level
+        )
+
+        self._label.update(
+            time=self.c2.time,
+            text=self.event_type,
+            color=self.color
+        )
 
     def delete(self, chart: Any):
         if self._line:
             self._line.delete()
-            self._line = None
         if self._label:
             chart.remove_marker(self._label)
-            self._label = None
 
 
 @dataclass
 class OrderBlock(RenderObject):
-    """Rectángulo de Order Block."""
-    start: Any     # objeto con .time
-    end: Any       # objeto con .time  (chart_future si está activo)
+    start: Any
+    end: Any
     high: float
     low: float
-    direction: str  # "bullish" | "bearish"
+
+    direction: str  # bullish / bearish
     color: str
-    fill_color: str
 
     _box: Any = None
+    _created = False
 
     def render(self, chart: Any):
-        self._box = chart.box(
+        self._box = chart.rectangle(
             start_time=self.start.time,
-            start_value=self.low,
             end_time=self.end.time,
-            end_value=self.high,
+            top=self.high,
+            bottom=self.low,
             color=self.color,
-            fill_color=self.fill_color,
-            width=1,
+            fill_opacity=0.2
         )
 
     def update(self, chart: Any):
-        if self._box:
-            self._box.update(
-                start_time=self.start.time,
-                end_time=self.end.time,
-                start_value=self.low,
-                end_value=self.high,
-            )
+        self._box.update(
+            start_time=self.start.time,
+            end_time=self.end.time,
+            top=self.high,
+            bottom=self.low
+        )
 
     def delete(self, chart: Any):
         if self._box:
             self._box.delete()
-            self._box = None
-
-
-@dataclass
-class FVG(RenderObject):
-    """Fair Value Gap: rectángulo entre dos velas."""
-    c1: Any
-    c2: Any
-    high: float
-    low: float
-    direction: str  # "bullish" | "bearish"
-    color: str
-    fill_color: str
-
-    _box: Any = None
-
-    def render(self, chart: Any):
-        self._box = chart.box(
-            start_time=self.c1.time,
-            start_value=self.low,
-            end_time=self.c2.time,
-            end_value=self.high,
-            color=self.color,
-            fill_color=self.fill_color,
-            width=1,
-        )
-
-    def update(self, chart: Any):
-        if self._box:
-            self._box.update(
-                start_time=self.c1.time,
-                end_time=self.c2.time,
-                start_value=self.low,
-                end_value=self.high,
-            )
-
-    def delete(self, chart: Any):
-        if self._box:
-            self._box.delete()
-            self._box = None
 
 
 @dataclass
 class Swing(RenderObject):
-    """Pivot swing: HH / HL / LH / LL marcado en el chart."""
     c1: Any
-    swing_type: str  # "HH" | "HL" | "LH" | "LL"
+    c2: Any
+    swing_type: str  # HH, HL, LH, LL
     price: float
-    color: str
 
+    color: str
     _marker: Any = None
+    _created = False
 
     def render(self, chart: Any):
         self._marker = chart.marker(
-            time=self.c1.time,
-            position="above" if self.swing_type in ("HH", "LH") else "below",
+            time=self.c2.time,
+            position="above" if self.swing_type in ["HH", "LH"] else "below",
             shape="triangle",
             color=self.color,
-            text=self.swing_type,
+            text=self.swing_type
         )
 
     def update(self, chart: Any):
-        pass
+        self._marker.update(
+            time=self.c2.time,
+            text=self.swing_type
+        )
 
     def delete(self, chart: Any):
         if self._marker:
             chart.remove_marker(self._marker)
-            self._marker = None
 
 
-# ── StructureRenderer ───────────────────────────────────────────────────────────
+@dataclass
+class FVG(RenderObject):
+    c1: Any
+    c2: Any
+    high: float
+    low: float
 
-class StructureRenderer:
+    direction: str  # bullish / bearish
+    color: str
+
+    _box: Any = None
+    _created = False
+    
+    def render(self, chart: Any):
+        self._box = chart.rectangle(
+            start_time=self.c1.time,
+            end_time=self.c2.time,
+            top=self.high,
+            bottom=self.low,
+            color=self.color,
+            fill_opacity=0.15
+        )
+
+    def update(self, chart: Any):
+        self._box.update(
+            start_time=self.c1.time,
+            end_time=self.c2.time,
+            top=self.high,
+            bottom=self.low
+        )
+
+    def delete(self, chart: Any):
+        if self._box:
+            self._box.delete()
+
+
+class StructureRenderer(BaseRenderer):
     """
-    Renderiza la estructura dinámica del mercado usando el patrón RenderObject.
+    Renderiza toda la estructura dinámica del mercado.
 
-    Cada elemento visual es autocontenido (render / delete / update).
-    No depende de BaseRenderer.
+    Se encarga de:
+
+        • Equal Highs
+        • Equal Lows
+        • BOS
+        • CHoCH
+        • Order Blocks
+        • Fair Value Gaps
+        • Trend Zones
+
+    No renderiza:
+
+        • Entradas
+        • Stops
+        • Take Profits
+        • Annual/Semester levels
+
     """
 
     def __init__(self, manager, chart, is_daily: bool):
-        self.manager  = manager
-        self.chart    = chart
+
+        super().__init__(manager, chart)
+
         self.is_daily = is_daily
-        self._objects: list[RenderObject] = []
 
-    # ------------------------------------------------------------------
-    # API pública
-    # ------------------------------------------------------------------
+    @staticmethod
+    def _is_bull(direction) -> bool:
+        """OB/FVG.direction es int (1/-1); BOS/CHoCH.direction es Direction enum."""
+        return direction == 1 or direction == Direction.BULLISH
 
-    def clear(self):
-        for obj in self._objects:
-            obj.delete(self.chart)
-        self._objects.clear()
+    def _ts(self, obj, ts_attr: str, idx_attr: str):
+        """
+        Devuelve el timestamp para dibujar, prefiriendo el campo de fecha real
+        (ts_attr) sobre la conversión bar_index → _bar_dt (idx_attr).
+        """
+        ts = getattr(obj, ts_attr, None)
+        if ts is not None:
+            return ts
+        idx = getattr(obj, idx_attr, None)
+        return self.bar_time(idx)
+
+    # ================================================================
+    # PUBLIC
+    # ================================================================
 
     def draw(self, context):
+
         self.clear()
-        flags = self.manager.render_flags
 
-        if flags.get("EQL", True):
-            self._draw_eql(context)
+        self.draw_equal_lows(context)
 
-        if flags.get("EQH", True):
-            self._draw_eqh(context)
+        self.draw_equal_highs(context)
 
-        # Pendientes de prueba:
-        # if flags.get("BOS",    True): self._draw_bos(context)
-        # if flags.get("CHoCH",  True): self._draw_choch(context)
-        # if flags.get("OB",     True): self._draw_ob(context)
-        # if flags.get("FVG",    True): self._draw_fvg(context)
-        # if flags.get("TZ",     True): self._draw_tz(context)
+        # self.draw_order_blocks(context)
 
-    # ------------------------------------------------------------------
-    # Equal Lows / Highs
-    # ------------------------------------------------------------------
+        # self.draw_fair_value_gaps(context)
 
-    def _draw_eql(self, context):
-        for data in context.equal_lows:
-            if not data.first_time or not data.second_time:
+        # self.draw_bos(context)
+
+        # self.draw_choch(context)
+
+        # self.draw_trend_zones(context)
+
+    # ================================================================
+    # Equal Lows
+    # ================================================================
+
+    def draw_equal_lows(self, context):
+
+        if not self.manager.render_flags.get("EQL", True):
+            return
+
+        for eql in context.equal_lows:
+
+            price = getattr(eql, "price", None)
+
+            if price is None:
                 continue
-            obj = EqualLevel(
-                c1=_Point(data.first_time),
-                c2=_Point(data.second_time),
-                price=data.price,
-                text="EQL",
+
+            first = self._ts(eql, "first_time", "first_index")
+            second = self._ts(eql, "second_time", "second_index")
+
+            if first is None or second is None:
+                continue
+
+            self.draw_equal_level(
+                start_time=first,
+                end_time=second,
+                level=price,
                 color=Colors.EQL_LOW,
+                text="EQL",
             )
-            obj.render(self.chart)
-            self._objects.append(obj)
 
-    def _draw_eqh(self, context):
-        for data in context.equal_highs:
-            if not data.first_time or not data.second_time:
+    # ================================================================
+    # Equal Highs
+    # ================================================================
+
+    def draw_equal_highs(self, context):
+
+        if not self.manager.render_flags.get("EQH", True):
+            return
+
+        for eqh in context.equal_highs:
+
+            price = getattr(eqh, "price", None)
+
+            if price is None:
                 continue
-            obj = EqualLevel(
-                c1=_Point(data.first_time),
-                c2=_Point(data.second_time),
-                price=data.price,
-                text="EQH",
+
+            first = self._ts(eqh, "first_time", "first_index")
+            second = self._ts(eqh, "second_time", "second_index")
+
+            if first is None or second is None:
+                continue
+
+            self.draw_equal_level(
+                start_time=first,
+                end_time=second,
+                level=price,
                 color=Colors.EQL_HIGH,
+                text="EQH",
             )
-            obj.render(self.chart)
-            self._objects.append(obj)
 
-    # ------------------------------------------------------------------
-    # BOS / CHoCH  (pendiente de prueba)
-    # ------------------------------------------------------------------
+    # ================================================================
+    # Order Blocks
+    # ================================================================
 
-    # def _draw_bos(self, context): ...
-    # def _draw_choch(self, context): ...
+    def draw_order_blocks(self, context):
 
-    # ------------------------------------------------------------------
-    # Order Blocks  (pendiente de prueba)
-    # ------------------------------------------------------------------
+        if not self.manager.render_flags.get("OB", True):
+            return
 
-    # def _draw_ob(self, context): ...
+        for ob in context.order_blocks:
 
-    # ------------------------------------------------------------------
-    # Fair Value Gaps  (pendiente de prueba)
-    # ------------------------------------------------------------------
+            top = getattr(ob, "top", None)
+            bottom = getattr(ob, "bottom", None)
 
-    # def _draw_fvg(self, context): ...
+            if top is None or bottom is None:
+                continue
 
-    # ------------------------------------------------------------------
-    # Trend Zones  (pendiente de prueba)
-    # ------------------------------------------------------------------
+            if getattr(ob, "mitigated", False):
+                continue
 
-    # def _draw_tz(self, context): ...
+            start = self._ts(ob, "timestamp", "bar_index")
+
+            direction = getattr(ob, "direction", 1)
+
+            if self._is_bull(direction):
+
+                border = Colors.OB_BULL
+                fill = Colors.OB_BULL_FILL
+
+            else:
+
+                border = Colors.OB_BEAR
+                fill = Colors.OB_BEAR_FILL
+
+            self.draw_zone(
+                start_time=start,
+                top=top,
+                bottom=bottom,
+                border=border,
+                fill=fill,
+            )
+
+    # ================================================================
+    # Fair Value Gaps
+    # ================================================================
+
+    def draw_fair_value_gaps(self, context):
+
+        if not self.manager.render_flags.get("FVG", True):
+            return
+
+        for fvg in context.fair_value_gaps:
+
+            top = getattr(fvg, "top", None)
+            bottom = getattr(fvg, "bottom", None)
+
+            if top is None or bottom is None:
+                continue
+
+            if getattr(fvg, "filled", False):
+                continue
+
+            start = self._ts(fvg, "left_time", "left_index")
+
+            direction = getattr(fvg, "direction", 1)
+
+            if self._is_bull(direction):
+
+                border = Colors.FVG_BULL
+                fill = Colors.FVG_BULL_FILL
+
+            else:
+
+                border = Colors.FVG_BEAR
+                fill = Colors.FVG_BEAR_FILL
+
+            self.draw_zone(
+                start_time=start,
+                top=top,
+                bottom=bottom,
+                border=border,
+                fill=fill,
+            )
+
+    # ================================================================
+    # BOS
+    # ================================================================
+
+    def draw_bos(self, context):
+
+        if not self.manager.render_flags.get("BOS", True):
+            return
+
+        for bos in context.bos:
+
+            pivot = getattr(bos, "pivot", None)
+
+            if pivot is None:
+                continue
+
+            level = getattr(pivot, "level", None)
+
+            if level is None:
+                continue
+
+            start = self._ts(pivot, "timestamp", "bar_index")
+            end   = self._ts(bos,   "broken_time", "broken_index")
+
+            if start is None:
+                continue
+
+            direction = getattr(
+                bos,
+                "direction",
+                Direction.BULLISH,
+            )
+
+            color = (
+                Colors.BOS_BULL
+                if direction == Direction.BULLISH
+                else Colors.BOS_BEAR
+            )
+
+            if end is not None:
+
+                self.draw_structure_line(
+                    start_time=start,
+                    end_time=end,
+                    level=level,
+                    color=color,
+                    dashed=False,
+                )
+
+            else:
+
+                self.draw_ray(
+                    start_time=start,
+                    price=level,
+                    color=color,
+                    width=2,
+                )
+
+    # ================================================================
+    # CHoCH
+    # ================================================================
+
+    def draw_choch(self, context):
+
+        if not self.manager.render_flags.get("CHoCH", True):
+            return
+
+        for choch in context.choch:
+
+            pivot = getattr(choch, "pivot", None)
+
+            if pivot is None:
+                continue
+
+            level = getattr(pivot, "level", None)
+
+            if level is None:
+                continue
+
+            start = self._ts(pivot, "timestamp", "bar_index")
+            end   = self._ts(choch, "broken_time", "broken_index")
+
+            if start is None:
+                continue
+
+            direction = getattr(
+                choch,
+                "direction",
+                Direction.BULLISH,
+            )
+
+            color = (
+                Colors.CHOCH_BULL
+                if direction == Direction.BULLISH
+                else Colors.CHOCH_BEAR
+            )
+
+            if end is not None:
+
+                self.draw_structure_line(
+                    start_time=start,
+                    end_time=end,
+                    level=level,
+                    color=color,
+                    dashed=True,
+                )
+
+            else:
+
+                self.draw_ray(
+                    start_time=start,
+                    price=level,
+                    color=color,
+                    width=2,
+                    style="dashed",
+                )
+
+
+    # ================================================================
+    # Trend Zones
+    # ================================================================
+
+    def draw_trend_zones(self, context):
+
+        if not self.manager.render_flags.get("TZ", True):
+            return
+
+        df_daily = self.manager._df_1d
+        df_ref = df_daily if self.is_daily else self.manager._df_4h
+
+        if df_daily is None or df_ref is None:
+            return
+
+        future = self.chart_future
+
+        for zone in context.trend_zones:
+
+            direction = getattr(zone, "direction", None)
+
+            if direction is None:
+                continue
+
+            # Prefer stored timestamps; fall back to bar_index lookup
+            start_time = getattr(zone, "start_time", None)
+            if start_time is None:
+                start_index = getattr(zone, "start_index", None)
+                if start_index is None:
+                    continue
+                try:
+                    start_time = df_daily.iloc[int(start_index)]["date"]
+                except Exception:
+                    continue
+
+            end_time = getattr(zone, "end_time", None)
+            if end_time is None:
+                end_index = getattr(zone, "end_index", None)
+                if end_index is not None:
+                    try:
+                        if int(end_index) < len(df_daily):
+                            end_time = df_daily.iloc[int(end_index)]["date"]
+                    except Exception:
+                        pass
+                if end_time is None:
+                    end_time = future
+
+            try:
+
+                mask = (
+                    (df_ref["date"] >= start_time)
+                    & (df_ref["date"] <= end_time)
+                )
+
+                span_times = pd.DatetimeIndex(
+                    df_ref.loc[mask, "date"]
+                )
+
+                if len(span_times) == 0:
+                    continue
+
+                color = (
+                    Colors.TREND_B
+                    if direction == Direction.BULLISH
+                    else Colors.TREND_R
+                )
+
+                self.draw_vertical_span(
+                    span_times,
+                    color,
+                )
+
+            except Exception:
+                continue

@@ -8,6 +8,7 @@ import pandas as pd
 from lightweight_charts import Chart
 
 from backtesting.colors import Colors
+from backtesting.renders.level_renderer import LevelRenderer
 from backtesting.renders.structure_renderer import StructureRenderer
 from backtesting.utils import candle_to_bar, prep_df
 
@@ -37,6 +38,8 @@ class ChartManager:
         self._chart_start = None
         self._chart_future = None
 
+        self._level_1d: LevelRenderer | None = None
+        self._level_4h: LevelRenderer | None = None
         self._struct_1d: StructureRenderer | None = None
         self._struct_4h: StructureRenderer | None = None
 
@@ -53,6 +56,17 @@ class ChartManager:
         }
         self._last_context = None
         self._play_event = threading.Event()  # starts cleared → paused by default
+
+    # ── Interfaz requerida por BaseRenderer ──────────────────────────────────
+
+    def _bar_dt(self, idx):
+        """Convierte un bar_index (daily df, 0-based) a pd.Timestamp."""
+        if self._df_1d is None or idx is None:
+            return None
+        idx = int(idx)
+        if idx < 0 or idx >= len(self._df_1d):
+            return None
+        return self._df_1d.iloc[idx]["date"]
 
     # ── Inicialización ────────────────────────────────────────────────────────
 
@@ -161,9 +175,13 @@ class ChartManager:
             self._chart_4h.set(hist_4h)
 
         # ── Renderers ────────────────────────────────────────────────────────
+        self._level_1d  = LevelRenderer(self, self._chart_1d)
+        self._level_4h  = LevelRenderer(self, self._chart_4h)
         self._struct_1d = StructureRenderer(self, self._chart_1d, is_daily=True)
         self._struct_4h = StructureRenderer(self, self._chart_4h, is_daily=False)
 
+        # self._level_1d.draw(context)
+        # self._level_4h.draw(context)
         self.redraw_structure(context)
 
     def start_display(self):
@@ -210,6 +228,8 @@ class ChartManager:
     def _redraw_all(self):
         if self._last_context is None:
             return
+        self._level_1d.draw(self._last_context)
+        self._level_4h.draw(self._last_context)
         self._struct_1d.draw(self._last_context)
         self._struct_4h.draw(self._last_context)
 
