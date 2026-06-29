@@ -20,7 +20,10 @@ class _Point:
 
 @dataclass
 class RenderObject:
-    _created: bool = False
+    _created: bool
+
+    def ___init__(self):
+        self._created = False
 
     def render(self, chart: Any):
         raise NotImplementedError
