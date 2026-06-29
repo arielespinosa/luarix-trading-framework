@@ -74,6 +74,7 @@ def initialize_ipda_target_elements(context: StrategyContext):
     context.last_daily_candle_datetime = df.iloc[-1]["date"]
     if context.last_daily_candle_datetime.tzinfo is None:
         context.last_daily_candle_datetime = context.last_daily_candle_datetime.tz_localize("UTC")
+    
     context.equal_highs = result.equal_highs
     context.equal_lows = result.equal_lows
     context.bos = [structure for structure in result.structure_events if structure.structure is StructureType.BOS]
@@ -93,14 +94,10 @@ def initialize_ipda_target_elements(context: StrategyContext):
         context.annual_high_index = int(annual["high"].idxmax())
         context.annual_low_index  = int(annual["low"].idxmin())
 
-    sem_month = 7 if current_dt.month >= 7 else 1
-    sem_start = pd.Timestamp(current_dt.year, sem_month, 1, tz="UTC")
-    semester = ohlcv_df[ohlcv_df["date"] >= sem_start]
-    if not semester.empty:
-        context.semester_high       = float(semester["high"].max())
-        context.semester_low        = float(semester["low"].min())
-        context.semester_high_index = int(semester["high"].idxmax())
-        context.semester_low_index  = int(semester["low"].idxmin())
+        context.semester_high       = context.annual_high
+        context.semester_low        = context.annual_low
+        context.semester_high_index = context.annual_high_index
+        context.semester_low_index  = context.annual_low_index
 
 
 def create_entries(broker: "Broker", context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000):

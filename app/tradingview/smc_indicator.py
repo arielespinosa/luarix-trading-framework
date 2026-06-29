@@ -79,6 +79,12 @@ class SMCIndicator:
         df = df.copy()
         df.columns = [c.lower() for c in df.columns]
 
+        # Store real timestamps for rendering (Pine: times array)
+        if "date" in df.columns:
+            self._dates = df["date"].tolist()
+        else:
+            self._dates = []
+
         opens  = df["open"].to_numpy(dtype=float)
         highs  = df["high"].to_numpy(dtype=float)
         lows   = df["low"].to_numpy(dtype=float)
@@ -185,6 +191,8 @@ class SMCIndicator:
                         start_index=self._trend_zone_start,
                         end_index=i - 1,
                         direction=Direction.BULLISH if prev_int_trend == BULLISH else Direction.BEARISH,
+                        start_time=self._date_at(self._trend_zone_start),
+                        end_time=self._date_at(i - 1),
                     ))
                 self._trend_zone_start = i
                 self._trend_zone_dir   = self._internal_trend
@@ -219,6 +227,8 @@ class SMCIndicator:
                 start_index=self._trend_zone_start,
                 end_index=n - 1,
                 direction=Direction.BULLISH if self._trend_zone_dir == BULLISH else Direction.BEARISH,
+                start_time=self._date_at(self._trend_zone_start),
+                end_time=self._date_at(n - 1),
             ))
 
         # Build signals DataFrame
@@ -285,6 +295,9 @@ class SMCIndicator:
         self._lows:         List[float] = []
         self._timestamps:   List[int]   = []
 
+        # Real pd.Timestamp per bar (from df["date"] when available)
+        self._dates: list = []
+
         # Persistent leg state per size (Pine: var leg = 0 inside leg())
         self._leg_state: dict[int, int] = {}
 
@@ -300,6 +313,12 @@ class SMCIndicator:
         self._trend_zones:      List[TrendZone] = []
         self._trend_zone_start: int = 0   # bar index where current zone started
         self._trend_zone_dir:   int = 0   # 0=unset, BULLISH=1, BEARISH=-1
+
+    def _date_at(self, idx: int):
+        """Returns the pd.Timestamp at bar idx, or None if unavailable."""
+        if self._dates and 0 <= idx < len(self._dates):
+            return self._dates[idx]
+        return None
 
     # ------------------------------------------------------------------
     # _compute_leg — Pine: leg(int size)
@@ -381,7 +400,7 @@ class SMCIndicator:
             )
 
             pivot_price = lows[i - size]
-            pivot_ts    = self._timestamps[i - size] if (i - size) < len(self._timestamps) else i - size
+            pivot_ts    = self._date_at(i - size)
             pivot_idx   = i - size
 
             # Equal lows detection
@@ -393,6 +412,8 @@ class SMCIndicator:
                             second_index=pivot_idx,
                             price=pivot_price,
                             bullish=True,
+                            first_time=p_ivot.timestamp,
+                            second_time=pivot_ts,
                         )
                     )
                     detected_pl = pivot_price
@@ -427,7 +448,7 @@ class SMCIndicator:
             )
 
             pivot_price = highs[i - size]
-            pivot_ts    = self._timestamps[i - size] if (i - size) < len(self._timestamps) else i - size
+            pivot_ts    = self._date_at(i - size)
             pivot_idx   = i - size
 
             # Equal highs detection
@@ -439,6 +460,8 @@ class SMCIndicator:
                             second_index=pivot_idx,
                             price=pivot_price,
                             bullish=False,
+                            first_time=p_ivot.timestamp,
+                            second_time=pivot_ts,
                         )
                     )
                     detected_ph = pivot_price
@@ -536,6 +559,7 @@ class SMCIndicator:
                     broken_index=i,
                     broken_price=c,
                     internal=internal,
+                    broken_time=self._date_at(i),
                 )
                 self._structure_events.append(event)
 
@@ -585,6 +609,7 @@ class SMCIndicator:
                     broken_index=i,
                     broken_price=c,
                     internal=internal,
+                    broken_time=self._date_at(i),
                 )
                 self._structure_events.append(event)
 
@@ -643,7 +668,7 @@ class SMCIndicator:
         ob = OrderBlock(
             top=self._parsed_highs[parsed_idx],
             bottom=self._parsed_lows[parsed_idx],
-            timestamp=self._timestamps[parsed_idx],
+            timestamp=self._date_at(parsed_idx),
             bar_index=parsed_idx,
             direction=bias,
         )
@@ -737,6 +762,7 @@ class SMCIndicator:
                     direction=BULLISH,
                     left_index=i - 1,
                     right_index=i,
+                    left_time=self._date_at(i - 1),
                 ),
             )
 
@@ -749,6 +775,7 @@ class SMCIndicator:
                     direction=BEARISH,
                     left_index=i - 1,
                     right_index=i,
+                    left_time=self._date_at(i - 1),
                 ),
             )
 

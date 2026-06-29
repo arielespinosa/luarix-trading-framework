@@ -3,7 +3,7 @@
 // Réplica fiel de pipeline.py + strategy.py para backtesting en TradingView
 // Aplicar en chart 4H. Datos diarios via request.security().
 // =============================================================================
-//@version=5
+//@version=6
 strategy(
      title             = "Nexora SMC LONG",
      overlay           = true,

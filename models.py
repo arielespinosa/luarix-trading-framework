@@ -76,8 +76,12 @@ class StrategyContext:
     
     annual_high: float | None = None
     annual_low: float | None = None
+    annual_high_index: int | None = None
+    annual_low_index: int | None = None
     semester_high: float | None = None
     semester_low: float | None = None
+    semester_high_index: int | None = None
+    semester_low_index: int | None = None
 
     bos: List[StructureEvent] = field(default_factory=list)    
     choch: List[StructureEvent] = field(default_factory=list)

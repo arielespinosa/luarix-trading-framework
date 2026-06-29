@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional, List
+from typing import Any, Optional, List
 import math
 
 import pandas as pd
@@ -96,7 +96,7 @@ class Pivot:
 class OrderBlock:
     top: float
     bottom: float
-    timestamp: int
+    timestamp: Any          # pd.Timestamp of the OB bar (or int fallback)
     bar_index: int
     direction: int  # BULLISH(1) or BEARISH(-1)
     mitigated: bool = False
@@ -135,6 +135,8 @@ class FairValueGap:
 
     filled: bool = False
 
+    left_time: Optional[Any] = None   # pd.Timestamp of the left (middle) bar
+
 
 # ==========================================================
 # EQUAL HIGHS / LOWS
@@ -150,6 +152,10 @@ class EqualLevel:
     price: float
 
     bullish: bool  # True = EQL, False = EQH
+
+    first_time: Optional[Any] = None   # pd.Timestamp of first pivot bar
+
+    second_time: Optional[Any] = None  # pd.Timestamp of second pivot bar
 
 
 # ==========================================================
@@ -203,6 +209,10 @@ class TrendZone:
 
     direction: Direction
 
+    start_time: Optional[Any] = None  # pd.Timestamp of start bar
+
+    end_time: Optional[Any] = None    # pd.Timestamp of end bar
+
 
 # ==========================================================
 # STRUCTURE EVENT
@@ -222,6 +232,8 @@ class StructureEvent:
     broken_price: float
 
     internal: bool = False
+
+    broken_time: Optional[Any] = None  # pd.Timestamp of the break bar
 
 
 # ==========================================================

@@ -64,6 +64,8 @@ class Fractal:
     low:        float     # bajo del fractal
     trend:      Trend     # tendencia
     start_date: datetime  # inicio del mes donde comienza el fractal
+    high_index: int | None = None  # bar_index en el daily df donde nació el high
+    low_index:  int | None = None  # bar_index en el daily df donde nació el low
 
 
 @dataclass(frozen=True)
