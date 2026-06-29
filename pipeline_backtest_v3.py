@@ -31,7 +31,8 @@ from app.tradingview.types import Direction, Trend
 from backtesting.chart_manager import ChartManager
 from config import settings
 from models import EntryStatus, StrategyContext
-
+from strategy import initialize_ipda_target_elements
+import pipeline as P
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  CONFIGURACIÓN — EDITAR AQUÍ
@@ -830,8 +831,6 @@ def run_backtest_v3(config: BacktestConfig = CONFIG):
     print(f"  Velas 4h:   {len(df_4h) - start_idx_4h}\n")
 
     # ── IPDA inicial ──────────────────────────────────────────────────────
-    from strategy import initialize_ipda_target_elements
-    import pipeline as P
 
     provider.set_current_time(df_4h["date"].iloc[start_idx_4h - 1])
     ctx_init = StrategyContext(start=df_4h["date"].iloc[0])
