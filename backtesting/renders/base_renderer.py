@@ -229,18 +229,18 @@ class BaseRenderer:
         color,
         text="",
     ):
-        # Segmento histórico: de primer pivot a segundo pivot
-        self.draw_segment(start_time, level, end_time, level, color=color, width=1, style="dotted")
-        # Extensión activa con label: ray desde segundo pivot hacia la derecha
-        obj = self.chart.ray_line(
-            end_time,
-            level,
+        # Segmento entre los dos pivots detectados (solo ahi, no al infinito)
+        self.draw_segment(start_time, level, end_time, level, color=color, width=2, style="solid")
+        # Marker triangular grande con texto en el punto de detección
+        pos = "below" if text == "EQL" else "above"
+        marker = self.chart.marker(
+            time=end_time,
+            position=pos,
+            shape="arrow_up" if text == "EQL" else "arrow_down",
             color=color,
-            width=1,
-            style="dotted",
-            text=text,
+            text=f" {text}",
         )
-        self.register(obj)
+        self.register(marker)
 
     # ------------------------------------------------------------------
     # Order Blocks / FVG

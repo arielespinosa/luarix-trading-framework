@@ -267,7 +267,7 @@ _CSV_COLUMNS = [
     "capital_at_signal","alloc_pct","quantity",
     "invested_usdt","exit_value_usdt","pnl_usdt","pnl_pct","running_capital",
     "score","score_equal","score_ob","score_divergence",
-    "score_stoch","score_bb50","score_trend",
+    "score_stoch","score_stoch_ob","score_bb50","score_trend",
     "trend_at_signal","equal_level","ob_top","ob_bottom","atr_at_signal",
     "signal_json_key",
 ]
@@ -312,10 +312,13 @@ class BacktestTracker:
         sc_equal = 35 if structure.get("equal") else 0
         sc_ob    = 25 if structure.get("order_block") else 0
         sc_div   = 20 if structure.get("divergence") else 0
-        sc_stoch = 10 if structure.get("stochastic_in_over_sell") else 0
+        sc_stoch = 15 if structure.get("stochastic_in_over_sell") else 0
+        sc_stoch_ob = 15 if structure.get("stochastic_in_over_buy") else 0
         sc_bb50  = 15 if structure.get("bb50_entry") else 0
         trend    = context.trend
-        sc_trend = 10 if trend == Trend.BULLISH else 0
+        is_buy   = context.side == Side.BUY
+        sc_trend = 10 if ((is_buy and trend == Trend.BULLISH) or
+                          (not is_buy and trend == Trend.BEARISH)) else 0
         equal = structure.get("equal")
         ob    = structure.get("order_block")
 
@@ -341,7 +344,8 @@ class BacktestTracker:
                 "score": score,
                 "score_equal": sc_equal, "score_ob": sc_ob,
                 "score_divergence": sc_div, "score_stoch": sc_stoch,
-                "score_bb50": sc_bb50, "score_trend": sc_trend,
+                "score_stoch_ob": sc_stoch_ob, "score_bb50": sc_bb50,
+                "score_trend": sc_trend,
                 "trend_at_signal": trend.value if trend else None,
                 "equal_level": float(equal.price) if equal else None,
                 "ob_top": float(ob.top) if ob else None,
@@ -353,12 +357,17 @@ class BacktestTracker:
         self._save()
 
     def on_fill(self, entry_id, order, fill_dt, tp_price, sl_price):
-        invested = round(order.quantity * order.fill_price, 4)
-        self.capital -= invested
+        fill_value = round(order.quantity * order.fill_price, 4)
+        # LONG:  pagamos fill_value  (capital -=)
+        # SHORT: recibimos fill_value (capital +=)
+        if order.side == Side.SELL:
+            self.capital += fill_value
+        else:
+            self.capital -= fill_value
         self._upd(entry_id,
             status=EntryStatus.FILLED.value,
             fill_dt=_dt_str(fill_dt), fill_price=order.fill_price,
-            tp_price=tp_price, sl_price=sl_price, invested_usdt=invested)
+            tp_price=tp_price, sl_price=sl_price, invested_usdt=fill_value)
         sig_idx = self._sig_idx.get(order.signal_id)
         if sig_idx is not None:
             for e in self._json["signals"][sig_idx].get("entries", []):
@@ -369,10 +378,13 @@ class BacktestTracker:
         self._save()
 
     def on_exit(self, entry_id, signal_id, order, exit_dt, exit_price, pnl, event):
-        invested    = order.quantity * order.fill_price
         exit_value  = order.quantity * exit_price
-        pnl_pct     = round(pnl / invested * 100, 4) if invested > 0 else 0.0
-        self.capital += exit_value
+        # LONG:  exit_value es lo que recibimos al vender (capital +=)
+        # SHORT: exit_value es lo que pagamos al recomprar (capital -=)
+        if order.side == Side.SELL:
+            self.capital -= exit_value
+        else:
+            self.capital += exit_value
         status = EntryStatus.TAKED.value if event == "tp" else EntryStatus.STOP_lOSS_BROKEN.value
         if event == "tp":
             self.n_tp += 1
@@ -476,11 +488,14 @@ def _build_signal_snapshot(signal_id, signal_dt, score, structure, context,
     equal = structure.get("equal")
     ob    = structure.get("order_block")
     div   = structure.get("divergence")
-    stoch = structure.get("stochastic_in_over_sell", False)
+    stoch_os = structure.get("stochastic_in_over_sell", False)
+    stoch_ob = structure.get("stochastic_in_over_buy", False)
     bb50  = structure.get("bb50_entry", False)
     trend = context.trend
+    is_buy = context.side == Side.BUY
     return {
         "signal_id": signal_id, "signal_dt": _dt_str(signal_dt),
+        "side": context.side.value if hasattr(context.side, "value") else str(context.side),
         "candle": {"open": float(candle_row["open"]), "high": float(candle_row["high"]),
                    "low": float(candle_row["low"]),   "close": float(candle_row["close"])},
         "trend": trend.value if trend else None, "score": score,
@@ -491,10 +506,13 @@ def _build_signal_snapshot(signal_id, signal_dt, score, structure, context,
                                "top": float(ob.top) if ob else None,
                                "bottom": float(ob.bottom) if ob else None},
             "stoch_divergence": {"active": div is not None, "points": 20 if div else 0},
-            "stoch_oversold": {"active": bool(stoch), "points": 10 if stoch else 0},
+            "stoch_oversold": {"active": bool(stoch_os), "points": 15 if stoch_os else 0},
+            "stoch_overbought": {"active": bool(stoch_ob), "points": 15 if stoch_ob else 0},
             "bb50_band":      {"active": bool(bb50),  "points": 15 if bb50 else 0},
-            "trend_bonus":    {"active": trend == Trend.BULLISH,
-                               "points": 10 if trend == Trend.BULLISH else 0},
+            "trend_bonus":    {"active": ((is_buy and trend == Trend.BULLISH) or
+                                          (not is_buy and trend == Trend.BEARISH)),
+                               "points": 10 if ((is_buy and trend == Trend.BULLISH) or
+                                                 (not is_buy and trend == Trend.BEARISH)) else 0},
         },
         "market_structure": {
             "fractal":    _to_serializable(context.fractal),
@@ -641,10 +659,12 @@ def _simulation_thread(config: BacktestConfig, chart_mgr: ChartManager,
                               tp_price, sl_price, ct)
             chart_mgr.update_capital(tracker.capital)
 
+            dir_str = "LONG" if order.side == Side.BUY else "SHRT"
             _print_event(
-                f"{str(ct)[:16]}  FILL",
+                f"{str(ct)[:16]}  FILL {dir_str}",
                 f"{order.entry_id}  fill={order.fill_price:.4f}",
-                f"TP={tp_price:.4f}   SL={sl_price:.4f}   inv=${order.fill_price * order.quantity:.2f}",
+                f"TP={tp_price:.4f}   SL={sl_price:.4f}   "
+                f"inv=${order.fill_price * order.quantity:.2f}",
             )
 
         sim_broker.pending_orders = [o for o in sim_broker.pending_orders if not o.filled]
@@ -680,8 +700,9 @@ def _simulation_thread(config: BacktestConfig, chart_mgr: ChartManager,
                 tag = "❌ SL HIT"
             chart_mgr.update_capital(tracker.capital)
 
+            dir_str = "LONG" if pos.order.side == Side.BUY else "SHRT"
             _print_event(
-                f"{str(ct)[:16]}  {tag}",
+                f"{str(ct)[:16]}  {tag} {dir_str}",
                 f"{pos.order.entry_id}  exit={exit_price:.4f}",
                 f"PnL=${pnl:+.2f}  capital=${tracker.capital:.2f}",
             )
@@ -692,20 +713,10 @@ def _simulation_thread(config: BacktestConfig, chart_mgr: ChartManager,
         # ── D. Pipeline (score → señal → entradas) ────────────────────────
         prev_n = P.context.amount_of_entries
 
-        pre_score_data = None
-        if prev_n == 0:
-            try:
-                tick = Candle(config.SYMBOL, "4h",
-                              open_time=ct, open=o, high=h, low=l, close=c,
-                              volume=v, is_closed=True)
-                s, struct = calc_strategy_score(tick, P.candle_df, P.context)
-                pre_score_data = (s, struct, tick)
-            except Exception:
-                pass
-
         # Guardar daily_dt ANTES de on_4h_kline para detectar refresh de IPDA
         pre_daily_dt = P.context.last_daily_candle_datetime
 
+        P.capital = tracker.capital
         P.on_4h_kline(_kline_msg(ct, o, h, l, c, v, config.SYMBOL, "4h"))
 
         # ── E. Detectar refresh de IPDA → redibujar estructura ────────────
@@ -714,10 +725,17 @@ def _simulation_thread(config: BacktestConfig, chart_mgr: ChartManager,
             # Redibujar estructura en ambas gráficas (update_1d ya ocurre en A2)
             chart_mgr.redraw_structure(P.context)
 
-        # Detectar entradas creadas por on_4h_kline
-        if P.context.amount_of_entries > prev_n and pre_score_data:
-            score, structure, tick = pre_score_data
-            if score > config.SCORE_THRESHOLD:
+        # Detectar entradas creadas por on_4h_kline.
+        # NOTA: on_4h_kline refresca IPDA (context.trend se actualiza) y luego
+        # calcula calc_strategy_score + create_entries si score >= 50.
+        # Acá calculamos el score DESPUÉS del refresh IPDA para logging.
+        if P.context.amount_of_entries > prev_n:
+            tick = Candle(config.SYMBOL, "4h",
+                          open_time=ct, open=o, high=h, low=l, close=c,
+                          volume=v, is_closed=True)
+            score, structure = calc_strategy_score(tick, P.candle_df, P.context)
+
+            if score >= config.SCORE_THRESHOLD:
                 signal_counter += 1
                 signal_id       = f"{config.SYMBOL}_{signal_counter:04d}"
                 last_signal_idx = idx
@@ -740,10 +758,13 @@ def _simulation_thread(config: BacktestConfig, chart_mgr: ChartManager,
                 ob_str  = f"OB [{ob.bottom:.2f}–{ob.top:.2f}]" if ob  else "—"
                 eql_str = f"{eql.price:.2f}" if eql else "—"
 
-                chart_mgr.on_signal(signal_id, ct, ob, eql_str, score, entry_slots)
+                side_str = structure.get("side", P.context.side)
+                direction = "LONG" if side_str == Side.BUY else "SHORT"
+
+                chart_mgr.on_signal(signal_id, ct, ob, eql_str, score, entry_slots, direction=direction)
 
                 _print_event(
-                    f"{str(ct)[:16]}  SEÑAL  {signal_id}",
+                    f"{str(ct)[:16]}  SEÑAL {direction:5s} {signal_id}",
                     f"score={score}  EQL={eql_str}  {ob_str}",
                     *(f"  → {slot} @ {e.price:.4f}"
                       for slot, e in entry_slots.items() if e),

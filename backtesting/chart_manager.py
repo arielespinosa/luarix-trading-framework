@@ -203,9 +203,10 @@ class ChartManager:
     # ── Estructura IPDA ───────────────────────────────────────────────────────
 
     def redraw_structure(self, context):
+        """Añade SOLO elementos nuevos de estructura — no limpia lo existente."""
         self._last_context = context
-        self._struct_1d.draw(context)
-        self._struct_4h.draw(context)
+        self._struct_1d.draw_new(context)
+        self._struct_4h.draw_new(context)
 
     # ── Toggle callbacks ──────────────────────────────────────────────────────
 
@@ -236,10 +237,12 @@ class ChartManager:
     # ── Eventos de trading ────────────────────────────────────────────────────
 
     def on_signal(self, signal_id: str, signal_dt, ob, eql, score: int,
-                  entry_slots: dict):
+                  entry_slots: dict, direction: str = "LONG"):
+        pos = "above" if direction == "SHORT" else "below"
+        arr = "arrow_down" if direction == "SHORT" else "arrow_up"
         m_id = self._chart_4h.marker(
-            time=signal_dt, position="below", shape="arrow_up",
-            color=Colors.SIGNAL, text=f"SIG s={score}",
+            time=signal_dt, position=pos, shape=arr,
+            color=Colors.SIGNAL, text=f"{direction} s={score}",
         )
         labels = {"first_30": "E1 30%", "mid_40": "E2 40%", "last_30": "E3 30%"}
         for slot, entry in entry_slots.items():

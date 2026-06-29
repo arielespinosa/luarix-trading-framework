@@ -83,18 +83,16 @@ def on_4h_kline(msg):
             context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
             initialize_ipda_target_elements(context)
         
-        # Solo operamos LONG por ahora
-        if context.trend != Trend.BULLISH:
+        # Operamos en la dirección de la tendencia
+        if context.trend is None:
             return
 
-        # Poner if tick.is_closed == True: si se opera solamente a vela cerrada
-        # 5. Obtener puntuación de indicadores
-        context.side = Side.BUY
+        context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
         score, structure = calc_strategy_score(tick, candle_df, context)
-        if score > 50:  # TODO: change to 20 for test
-            # 6. Hacer entrada — solo LONG
+        if score >= 50 and structure.get("order_block") is not None:
+            # 6. Hacer entrada
             try:
-                create_entries(broker=broker, context=context, symbol=symbol, side=Side.BUY, order_block=structure["order_block"], capital=capital)
+                create_entries(broker=broker, context=context, symbol=symbol, side=context.side, order_block=structure["order_block"], capital=capital)
                 log_entries_placed(context, tick.open_time)
             except Exception as e:
                 print(e)

@@ -278,6 +278,8 @@ class StructureRenderer(BaseRenderer):
         • Take Profits
         • Annual/Semester levels
 
+    El renderizado es ACUMULATIVO: draw() dibuja desde cero, draw_new()
+    solo añade elementos no dibujados antes.
     """
 
     def __init__(self, manager, chart, is_daily: bool):
@@ -285,6 +287,7 @@ class StructureRenderer(BaseRenderer):
         super().__init__(manager, chart)
 
         self.is_daily = is_daily
+        self._drawn_ids: set = set()
 
     @staticmethod
     def _is_bull(direction) -> bool:
@@ -303,25 +306,56 @@ class StructureRenderer(BaseRenderer):
         return self.bar_time(idx)
 
     # ================================================================
+    # ID único para cada elemento
+    # ================================================================
+
+    def _eql_id(self, eql):
+        p = getattr(eql, "price", 0)
+        s = getattr(eql, "first_time", None) or getattr(eql, "first_index", 0)
+        e = getattr(eql, "second_time", None) or getattr(eql, "second_index", 0)
+        return f"eql_{s}_{e}_{p}"
+
+    def _eqh_id(self, eqh):
+        p = getattr(eqh, "price", 0)
+        s = getattr(eqh, "first_time", None) or getattr(eqh, "first_index", 0)
+        e = getattr(eqh, "second_time", None) or getattr(eqh, "second_index", 0)
+        return f"eqh_{s}_{e}_{p}"
+
+    def _ob_id(self, ob):
+        return f"ob_{getattr(ob, 'top', 0)}_{getattr(ob, 'bottom', 0)}_{getattr(ob, 'timestamp', 0) or getattr(ob, 'bar_index', 0)}"
+
+    def _fvg_id(self, fvg):
+        return f"fvg_{getattr(fvg, 'top', 0)}_{getattr(fvg, 'bottom', 0)}_{getattr(fvg, 'left_time', 0) or getattr(fvg, 'left_index', 0)}"
+
+    def _bos_id(self, bos):
+        p = getattr(getattr(bos, "pivot", None), "level", 0)
+        return f"bos_{p}_{getattr(bos, 'broken_time', 0) or getattr(bos, 'broken_index', 0)}"
+
+    def _choch_id(self, choch):
+        p = getattr(getattr(choch, "pivot", None), "level", 0)
+        return f"choch_{p}_{getattr(choch, 'broken_time', 0) or getattr(choch, 'broken_index', 0)}"
+
+    # ================================================================
     # PUBLIC
     # ================================================================
 
     def draw(self, context):
-
+        """Limpia todo y redibuja desde cero (para inicialización)."""
         self.clear()
+        self._drawn_ids.clear()
+        self._draw_all(context)
 
+    def draw_new(self, context):
+        """Solo añade elementos no dibujados antes."""
+        self._draw_all(context)
+
+    def _draw_all(self, context):
         self.draw_equal_lows(context)
-
         self.draw_equal_highs(context)
-
-        # self.draw_order_blocks(context)
-
+        self.draw_order_blocks(context)
         # self.draw_fair_value_gaps(context)
-
         # self.draw_bos(context)
-
         # self.draw_choch(context)
-
         # self.draw_trend_zones(context)
 
     # ================================================================
@@ -334,6 +368,10 @@ class StructureRenderer(BaseRenderer):
             return
 
         for eql in context.equal_lows:
+
+            eid = self._eql_id(eql)
+            if eid in self._drawn_ids:
+                continue
 
             price = getattr(eql, "price", None)
 
@@ -353,6 +391,7 @@ class StructureRenderer(BaseRenderer):
                 color=Colors.EQL_LOW,
                 text="EQL",
             )
+            self._drawn_ids.add(eid)
 
     # ================================================================
     # Equal Highs
@@ -364,6 +403,10 @@ class StructureRenderer(BaseRenderer):
             return
 
         for eqh in context.equal_highs:
+
+            eid = self._eqh_id(eqh)
+            if eid in self._drawn_ids:
+                continue
 
             price = getattr(eqh, "price", None)
 
@@ -383,6 +426,7 @@ class StructureRenderer(BaseRenderer):
                 color=Colors.EQL_HIGH,
                 text="EQH",
             )
+            self._drawn_ids.add(eid)
 
     # ================================================================
     # Order Blocks
@@ -394,6 +438,10 @@ class StructureRenderer(BaseRenderer):
             return
 
         for ob in context.order_blocks:
+
+            oid = self._ob_id(ob)
+            if oid in self._drawn_ids:
+                continue
 
             top = getattr(ob, "top", None)
             bottom = getattr(ob, "bottom", None)
@@ -425,6 +473,7 @@ class StructureRenderer(BaseRenderer):
                 border=border,
                 fill=fill,
             )
+            self._drawn_ids.add(oid)
 
     # ================================================================
     # Fair Value Gaps
