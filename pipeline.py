@@ -18,7 +18,7 @@ interval = settings.PIPELINE_INTERVAL
 capital = settings.CAPITAL
 stop_loss_percent = settings.STOP_LOSS_PERCENT
 stop_limit_percent = settings.STOP_LIMIT_PERCENT
-start = settings.START
+START = settings.START
 
 # Estos se setean en _setup() o desde el test
 broker = None
@@ -39,7 +39,7 @@ def _setup():
         broker_name=AvailableBrokers.BINANCE if settings.PIPELINE_BROKER == "binance" else AvailableBrokers.BITUNIX,
         testnet=settings.PIPELINE_TESTNET, test_order=True,
     )
-    context = StrategyContext(start=start)
+    context = StrategyContext(start=START)
     candle_df = get_historical_ohlcv(broker.market_data_provider, symbol, interval, limit=500)
 
 
@@ -61,7 +61,7 @@ def strategy(fractal: Fractal):
     context.fractal = fractal
 
     # 4. Inicializar estructura de mercado
-    context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+    context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=START, interval="1d", format=DataFormat.OHLCV)
     initialize_ipda_target_elements(context)
 
 
@@ -78,17 +78,13 @@ def on_4h_kline(msg):
     if context.amount_of_entries == 0:
         # Si no tengo ninguna entrada
 
-        # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
+        # 4. Marcar zonas/elementos prioritarios de liquidez del IPDA actualizados solo si la vela es del nuevo día
         if context.last_daily_candle_datetime is None or tick.open_time > context.last_daily_candle_datetime:
-            context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval="1d", format=DataFormat.OHLCV)
+            context.daily_candle_df = broker.market_data_provider.get_historical_candles(symbol, start=START, interval="1d", format=DataFormat.OHLCV)
             initialize_ipda_target_elements(context)
         
-        # Operamos en la dirección de la tendencia
-        if context.trend is None:
-            return
-
-        context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
-        score, structure = calc_strategy_score(tick, candle_df, context)
+        score, structure = calc_strategy_score(tick, candle_df, context)       
+        
         if score >= 50 and structure.get("order_block") is not None:
             # 6. Hacer entrada
             try:

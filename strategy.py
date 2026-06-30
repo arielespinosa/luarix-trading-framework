@@ -13,7 +13,7 @@ from app.core.models.signals import Side
 from app.tradingview.bbands import bb50
 from app.tradingview.smc_indicator import SMCIndicator
 from app.tradingview.stochastic_oscillator import stochastic_oscillator
-from app.tradingview.types import EqualLevel, OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
+from app.tradingview.types import Direction, EqualLevel, OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
 from config.settings import ATR_FACTOR
 from models import Entry, StrategyContext
 
@@ -81,7 +81,9 @@ def initialize_ipda_target_elements(context: StrategyContext):
     context.choch = [structure for structure in result.structure_events if structure.structure is StructureType.CHOCH]
     context.order_blocks = result.internal_order_blocks + result.swing_order_blocks
     context.trend_zones = result.trends
+    context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
     context.fair_value_gaps = result.fair_value_gaps
+
 
     # Niveles anuales y semestrales calculados por fecha de calendario
     current_dt = context.last_daily_candle_datetime

@@ -869,7 +869,7 @@ class SMCIndicator:
             atr[k] = atr[k - 1] * (1 - alpha) + tr[k] * alpha
 
         return atr
-
+    
     @staticmethod
     def _true_range(
         highs: np.ndarray,
