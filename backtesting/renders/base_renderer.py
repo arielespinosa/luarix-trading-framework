@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from backtesting.renders.structure_renderer import OrderBlockRender
+
 
 class BaseRenderer:
     """
@@ -180,6 +182,13 @@ class BaseRenderer:
         if right_time is None:
             right_time = self.chart_future
 
+        # Guarda defensiva: si right_time queda en o antes de left_time (chart_future
+        # mal calculado, o un caller futuro pasando un right_time explícito incorrecto),
+        # el rectángulo se dibuja hacia la IZQUIERDA en vez de hacia la derecha — empujar
+        # el borde derecho a chart_future en vez de dejar que se invierta.
+        if right_time is not None and left_time is not None and right_time <= left_time:
+            right_time = self.chart_future if self.chart_future and self.chart_future > left_time else left_time + timedelta(days=365)
+
         obj = self.chart.box(
             left_time,
             bottom,
@@ -245,10 +254,22 @@ class BaseRenderer:
     # ------------------------------------------------------------------
     # Order Blocks / FVG
     # ------------------------------------------------------------------
-
+    def draw_order_block(
+        self,
+        start_time,
+        end_time,
+        top,
+        bottom,
+        border,
+        fill,
+    ):
+        order_block_render = OrderBlockRender(start=start_time, end=end_time, high=top, low=bottom)
+        self.objects.append(order_block_render)
+        
     def draw_zone(
         self,
         start_time,
+        end_time,
         top,
         bottom,
         border,
@@ -257,6 +278,7 @@ class BaseRenderer:
 
         return self.draw_box(
             left_time=start_time,
+            right_time=end_time,
             bottom=bottom,
             top=top,
             border=border,

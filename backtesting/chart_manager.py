@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pandas as pd
 from lightweight_charts import Chart
@@ -74,8 +74,24 @@ class ChartManager:
                    context, start_idx_1d: int, start_idx_4h: int):
         self._df_1d = df_1d
         self._df_4h = df_4h
-        self._chart_start  = df_1d["date"].iloc[0]
-        self._chart_future = df_1d["date"].iloc[-1] + timedelta(days=365)
+        self._chart_start  = df_1d["date"].min()
+        # chart_future es el borde derecho "infinito" usado por draw_box()/draw_ray()
+        # para los rectángulos (Order Blocks) y rayos (niveles) cuando no se pasa un
+        # right_time explícito. Antes se calculaba solo como "última vela del dataset
+        # + 365 días" usando .iloc[-1] (asume el df ya ordenado ascendente — si no lo
+        # está, o si el dataset no llega hasta hoy, el borde derecho podía quedar ANTES
+        # que el left_time de algún elemento, haciendo que el rectángulo se dibuje hacia
+        # la izquierda en vez de hacia la derecha). Fix: usar .max() (no depende del
+        # orden de las filas) y además garantizar que llegue al menos hasta el 31/12 del
+        # año en curso (fecha real, no la del dataset), para que el rectángulo abierto
+        # siempre se vea extendiéndose hacia la derecha sin importar qué tan reciente
+        # sea la última vela cargada.
+        dataset_future = df_1d["date"].max() + timedelta(days=365)
+        # df_1d["date"] viene tz-aware en UTC (pd.to_datetime(..., utc=True) en
+        # pipeline_backtest_v3.py) — year_end debe serlo también, si no max() revienta
+        # con "Cannot compare tz-naive and tz-aware timestamps".
+        year_end = pd.Timestamp(datetime(datetime.now().year, 12, 31), tz="UTC")
+        self._chart_future = max(dataset_future, year_end)
 
         # ── Layout dual ──────────────────────────────────────────────────────
         self._chart_1d = Chart(

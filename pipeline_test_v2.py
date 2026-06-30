@@ -35,6 +35,9 @@ from config import settings
 from models import EntryStatus, StrategyContext
 
 import pipeline as P
+from strategy import (initialize_ipda_target_elements, calc_stop_loss, calc_strategy_score,\
+                          calc_take_proffit, initialize_ipda_target_elements)
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  CONFIGURACIÓN
@@ -195,6 +198,7 @@ class ChartManager:
         # Niveles permanentes (solo se dibujan una vez al inicio)
         if self._level:
             self._level.draw(context)
+        
         # Estructura IPDA inicial
         if self._struct:
             self._struct.draw(context)
@@ -396,9 +400,7 @@ def _print_event(tag: str, *lines: str):
 def _simulation_thread(config: BacktestConfig, chart_mgr: ChartManager,
                        tracker: BacktestTracker, df: pd.DataFrame,
                        start_idx: int):
-    from strategy import (calc_stop_loss, calc_strategy_score,
-                          calc_take_proffit, initialize_ipda_target_elements)
-
+    
     total = len(df)
 
     # Setup provider + broker
@@ -779,7 +781,7 @@ def main(config: BacktestConfig = BACKTEST_CONFIG):
     # Contexto inicial
     ctx_init = StrategyContext(start=df["date"].iloc[0])
     ctx_init.daily_candle_df = df.iloc[:start_idx].copy()
-    from strategy import initialize_ipda_target_elements
+   
     initialize_ipda_target_elements(ctx_init)
     ctx_init.fractal = Fractal(
         high=float(df["high"].iloc[:start_idx].max() * 1.1),

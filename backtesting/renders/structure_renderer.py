@@ -4,6 +4,7 @@ from typing import Any
 import pandas as pd
 
 from backtesting.colors import Colors
+from models import StrategyContext
 from .base_renderer import BaseRenderer
 
 from app.tradingview.types import Direction
@@ -41,7 +42,7 @@ class RenderObject:
         pass
 
 @dataclass
-class EqualLevel(RenderObject):
+class EqualLevelRender(RenderObject):
     c1: Any
     c2: Any
     price: float
@@ -99,7 +100,7 @@ class EqualLevel(RenderObject):
 
 
 @dataclass
-class StructureEvent(RenderObject):
+class StructureEventRender(RenderObject):
     c1: Any
     c2: Any
     level: float
@@ -155,12 +156,11 @@ class StructureEvent(RenderObject):
 
 
 @dataclass
-class OrderBlock(RenderObject):
+class OrderBlockRender(RenderObject):
     start: Any
     end: Any
     high: float
     low: float
-
     direction: str  # bullish / bearish
     color: str
 
@@ -432,7 +432,7 @@ class StructureRenderer(BaseRenderer):
     # Order Blocks
     # ================================================================
 
-    def draw_order_blocks(self, context):
+    def draw_order_blocks(self, context: StrategyContext):
 
         if not self.manager.render_flags.get("OB", True):
             return
@@ -453,21 +453,19 @@ class StructureRenderer(BaseRenderer):
                 continue
 
             start = self._ts(ob, "timestamp", "bar_index")
-
+            end_time = context.last_daily_candle_datetime
             direction = getattr(ob, "direction", 1)
 
             if self._is_bull(direction):
-
                 border = Colors.OB_BULL
                 fill = Colors.OB_BULL_FILL
-
             else:
-
                 border = Colors.OB_BEAR
                 fill = Colors.OB_BEAR_FILL
-
+            
             self.draw_zone(
                 start_time=start,
+                end_time=end_time,
                 top=top,
                 bottom=bottom,
                 border=border,
