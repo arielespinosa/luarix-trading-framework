@@ -29,7 +29,7 @@ from app.core.models.signals import Side
 from app.tradingview.types import Trend
 from backtesting.colors import Colors
 from backtesting.renders.level_renderer import LevelRenderer
-from backtesting.renders.structure_renderer import StructureRenderer
+from backtesting.renders.base_renderer import StructureRenderer
 from backtesting.utils import prep_df
 from config import settings
 from models import EntryStatus, StrategyContext
@@ -157,31 +157,12 @@ class ChartManager:
         chart_start = df["date"].iloc[0]
         chart_future = df["date"].iloc[-1] + timedelta(days=365)
 
-        self._chart = Chart(
-            width=self._cfg.CHART_WIDTH,
-            height=self._cfg.CHART_HEIGHT,
-        )
+        self._chart = Chart(width=self._cfg.CHART_WIDTH, height=self._cfg.CHART_HEIGHT)
         ch = self._chart
-        ch.layout(background_color="#131722", text_color="#cccccc", font_size=12)
-        ch.grid(vert_enabled=False, horz_enabled=True)
-        ch.candle_style(
-            up_color="#26a69a", down_color="#ef5350",
-            border_up_color="#26a69a", border_down_color="#ef5350",
-            wick_up_color="#26a69a", wick_down_color="#ef5350",
-        )
-
-        # Topbar
-        ch.topbar.textbox("sym", f"  {self._cfg.SYMBOL} · Diario")
-        ch.topbar.textbox("capital", f"Capital: ${self._cfg.INITIAL_CAPITAL:.2f}")
-        ch.topbar.textbox("stats", "TP: 0W  SL: 0L  PnL: $0.00")
-        ch.topbar.textbox("score", "Score: —")
-
-        ch.topbar.button("PLAY", "Play", separator=True, align="right",
-                         toggle=True, func=self._on_play_toggle)
-        for name in ("BOS", "CHoCH", "EQL", "EQH", "OB", "FVG", "TZ", "Levels"):
-            ch.topbar.button(name, name, separator=False, align="right",
-                             toggle=True, func=self._make_toggle(name))
-
+       
+        self.__init_chart_style__()
+        self.__init_top_bar__()
+    
         # Cargar histórico
         hist = prep_df(df.iloc[:start_idx])
         if not hist.empty:
@@ -202,6 +183,33 @@ class ChartManager:
         # Estructura IPDA inicial
         if self._struct:
             self._struct.draw(context)
+
+    def __init_chart_style__(self):
+        if self._chart is None:
+            return
+        ch = self._chart
+        ch.layout(background_color="#131722", text_color="#cccccc", font_size=12)
+        ch.grid(vert_enabled=False, horz_enabled=True)
+        ch.candle_style(
+            up_color="#26a69a",        down_color="#ef5350",
+            border_up_color="#26a69a", border_down_color="#ef5350",
+            wick_up_color="#26a69a",   wick_down_color="#ef5350",
+        )
+        
+    def __init_top_bar__(self):
+        if self._chart is None:
+            return
+        ch = self._chart
+        ch.topbar.textbox("sym", f"  {self._cfg.SYMBOL} · Diario")
+        ch.topbar.textbox("capital", f"Capital: ${self._cfg.INITIAL_CAPITAL:.2f}")
+        ch.topbar.textbox("stats", "TP: 0W  SL: 0L  PnL: $0.00")
+        ch.topbar.textbox("score", "Score: —")
+
+        ch.topbar.button("PLAY", "Play", separator=True, align="right",
+                         toggle=True, func=self._on_play_toggle)
+        for name in ("BOS", "CHoCH", "EQL", "EQH", "OB", "FVG", "TZ", "Levels"):
+            ch.topbar.button(name, name, separator=False, align="right",
+                             toggle=True, func=self._make_toggle(name))       
 
     def start_display(self):
         self._chart.show(block=False)

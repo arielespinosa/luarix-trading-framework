@@ -84,7 +84,6 @@ def initialize_ipda_target_elements(context: StrategyContext):
     context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
     context.fair_value_gaps = result.fair_value_gaps
 
-
     # Niveles anuales y semestrales calculados por fecha de calendario
     current_dt = context.last_daily_candle_datetime
 
