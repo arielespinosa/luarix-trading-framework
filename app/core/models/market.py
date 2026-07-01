@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timezone
+
+import pandas as pd
 from app.tradingview.types import Trend
 
 
@@ -17,7 +19,7 @@ class Candle:
     is_closed: bool = True
 
     @staticmethod
-    def from_binance(msg: dict) -> "Candle":
+    def from_binance(msg: dict) -> Candle:
         k = msg["k"]
 
         return Candle(
@@ -53,6 +55,20 @@ class Candle:
             volume=0.0,
         )
 
+    @classmethod
+    def from_dataframe_row(cls, symbol:str, timeframe:str, row: pd.Series) -> Candle:
+        return cls(
+            symbol=symbol,
+            timeframe=timeframe,
+            open_time=pd.to_datetime(row["date"]),
+            close_time=pd.to_datetime(row["close_time"]) if "close_time" in row else None,
+            open=float(row["open"]),
+            high=float(row["high"]),
+            low=float(row["low"]),
+            close=float(row["close"]),
+            volume=float(row["volume"]),
+            is_closed=row.get("is_closed", True),
+        )
 
 @dataclass
 class Fractal:

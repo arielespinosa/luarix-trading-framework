@@ -101,15 +101,15 @@ def initialize_ipda_target_elements(context: StrategyContext):
         context.semester_low_index  = context.annual_low_index
 
 
-def create_entries(broker: "Broker", context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000):
+def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000):
     start = datetime.now()
     is_buy = side == Side.BUY
 
     # BUY:  E1=top (agresivo), E2=mid, E3=bottom (conservador)
     # SELL: E1=bottom (agresivo), E2=mid, E3=top (conservador)
-    e1_price = order_block.top if is_buy else order_block.bottom
-    mid_price = (order_block.top + order_block.bottom) / 2
-    e3_price = order_block.bottom if is_buy else order_block.top
+    e1_price = order_block.top if is_buy else order_block.bottom # Alto o bajo del Order Block según la dirección de la operación
+    mid_price = (order_block.top + order_block.bottom) / 2       # Middle del Order Block
+    e3_price = order_block.bottom if is_buy else order_block.top # Alto o bajo del Order Block según la dirección de la operación
 
     # Primera entrada del 30% del capital
     price = e1_price
@@ -119,6 +119,7 @@ def create_entries(broker: "Broker", context: StrategyContext, symbol: str, side
     entry_first_30 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)
     context.entry_first_30 = entry_first_30
 
+    """ 
     # Segunda entrada del 40% del capital — midpoint del Order Block
     price = mid_price
     quantity = calc_quantity(price, capital, 0.4)
@@ -133,7 +134,8 @@ def create_entries(broker: "Broker", context: StrategyContext, symbol: str, side
     entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
     entry_ack, fills = broker.place_order(entry)
     entry_last_30 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)    
-    context.entry_last_30 = entry_last_30
+    context.entry_last_30 = entry_last_30 
+    """
 
 
 def calc_take_proffit(entry:Entry, candle_df: pd.DataFrame) -> float:

@@ -76,6 +76,7 @@ class SMCIndicator:
         """
         self._reset()
 
+        self.df = df.copy()
         df = df.copy()
         df.columns = [c.lower() for c in df.columns]
 
@@ -314,6 +315,7 @@ class SMCIndicator:
         self._trend_zone_start: int = 0   # bar index where current zone started
         self._trend_zone_dir:   int = 0   # 0=unset, BULLISH=1, BEARISH=-1
 
+    
     def _date_at(self, idx: int):
         """Returns the pd.Timestamp at bar idx, or None if unavailable."""
         if self._dates and 0 <= idx < len(self._dates):
@@ -408,6 +410,8 @@ class SMCIndicator:
                 if abs(p_ivot.level - pivot_price) < self.cfg.equal_threshold * atr:
                     self._equal_lows.append(
                         EqualLevel(
+                            c1=self.df.iloc[p_ivot.bar_index],
+                            c2=self.df.iloc[pivot_idx],
                             first_index=p_ivot.bar_index,
                             second_index=pivot_idx,
                             price=pivot_price,
@@ -456,6 +460,8 @@ class SMCIndicator:
                 if abs(p_ivot.level - pivot_price) < self.cfg.equal_threshold * atr:
                     self._equal_highs.append(
                         EqualLevel(
+                            c1=self.df.iloc[p_ivot.bar_index],
+                            c2=self.df.iloc[pivot_idx],
                             first_index=p_ivot.bar_index,
                             second_index=pivot_idx,
                             price=pivot_price,
@@ -547,6 +553,8 @@ class SMCIndicator:
                     self._swing_trend = BULLISH
 
                 event = StructureEvent(
+                    c1=self.df.iloc[ph_pivot.bar_index],
+                    c2=self.df.iloc[i],
                     structure=tag,
                     direction=Direction.BULLISH,
                     pivot=Pivot(
@@ -929,6 +937,14 @@ def detect_equal_hl_pct(
     equal_highs = _group_equal_pct(highs, lows, sh_idx, sh_prices, tolerance_pct, is_high=True)
     equal_lows  = _group_equal_pct(highs, lows, sl_idx, sl_prices, tolerance_pct, is_high=False)
 
+    for eqh in equal_highs:
+        eqh.c1 = df.iloc[eqh.first_index]
+        eqh.c2 = df.iloc[eqh.first_index]
+    
+    for eql in equal_lows:
+        eql.c1 = df.iloc[eql.first_index]
+        eql.c2 = df.iloc[eql.first_index]
+        
     return equal_highs, equal_lows
 
 

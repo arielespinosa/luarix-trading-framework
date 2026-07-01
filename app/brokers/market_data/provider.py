@@ -36,7 +36,7 @@ class MarketDataProvider(ABC):
         pass
 
     @abstractmethod
-    def get_last_candles(self, symbol: str, interval: str = "1m", limit: int = 100) -> list[Candle]:
+    def get_last_candles(self, symbol: str, interval: str = "1m", limit: int = 100) -> list[Candle] | pd.DataFrame:
         pass
 
     @abstractmethod

@@ -157,6 +157,9 @@ class EqualLevel:
 
     second_time: Optional[Any] = None  # pd.Timestamp of second pivot bar
 
+    c1: Optional[Any] = None   # pd.Timestamp of first pivot bar
+
+    c2: Optional[Any] = None 
 
 # ==========================================================
 # TRAILING EXTREMES
@@ -232,6 +235,10 @@ class StructureEvent:
     broken_price: float
 
     internal: bool = False
+
+    c1: Optional[Any] = None  # pd.Timestamp of the break bar
+
+    c2: Optional[Any] = None  # pd.Timestamp of the break bar
 
     broken_time: Optional[Any] = None  # pd.Timestamp of the break bar
 

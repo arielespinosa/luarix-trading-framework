@@ -29,7 +29,9 @@ class BinanceMarketDataProvider(MarketDataProvider):
         start_str = start.strftime("%Y-%m-%d %H:%M:%S") if start else None
         end_str   = end.strftime("%Y-%m-%d %H:%M:%S") if end else None
 
-        klines = self.client.get_historical_klines(symbol, interval, start_str, end_str, limit)
+        print(f"Downloading historical candles for {symbol} from {start_str} to {end_str} with interval {interval} and limit {limit}")
+        klines = self.client.get_historical_klines(symbol, interval, start_str, end_str)
+        print(len(klines), klines[-1])
 
         if format == DataFormat.OHLCV:
             return self._klines_to_ohvl_dataframe(klines)
@@ -74,11 +76,11 @@ class BinanceMarketDataProvider(MarketDataProvider):
 
 class WebSocketBinanceMarketDataProvider():
 
-    def __init__(self, api_key, api_secret, symbol, interval="1m"):
+    def __init__(self, api_key, api_secret, symbol, interval="1m", testnet=False):
         self.symbol = symbol
         self.interval = interval
         self.running = False
-        self.twm = ThreadedWebsocketManager(api_key=api_key, api_secret=api_secret)
+        self.twm = ThreadedWebsocketManager(api_key=api_key, api_secret=api_secret, testnet=testnet)
 
     def start(self):
         self.running = True
@@ -88,9 +90,9 @@ class WebSocketBinanceMarketDataProvider():
             symbol=self.symbol,
             interval=self.interval
         )
-        self.twm.start_user_socket(
+        """  self.twm.start_user_socket(
             callback=self._on_message
-        )
+        ) """
 
     def _on_message(self, msg):
         if not self.running:
