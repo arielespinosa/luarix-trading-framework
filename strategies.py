@@ -76,8 +76,8 @@ class IPDAStrategy(TradingStrategy):
         self.context.semester_low = low
 
         # 4. Inicializar estructura de mercado
-        self.context.daily_candle_df = self.broker.market_data_provider.get_historical_candles(self.context.symbol, start=START, interval="1d", format=DataFormat.OHLCV)
-        self.context.hourly_4_candle_df = self.broker.market_data_provider.get_historical_candles(self.context.symbol, start=self.context.fractal.start_date, interval="4h", format=DataFormat.OHLCV)
+        self.context.daily_candle_df = self.broker.market_data_provider.get_historical_candles(self.context.symbol, start=self.context.start, interval="1d", format=DataFormat.OHLCV)
+        self.context.hourly_4_candle_df = self.broker.market_data_provider.get_historical_candles(self.context.symbol, start=self.context.start, interval="4h", format=DataFormat.OHLCV)
         initialize_ipda_target_elements(self.context)
 
     def stop_condition(self, tick: Candle) -> bool:

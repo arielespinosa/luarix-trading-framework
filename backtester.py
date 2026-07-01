@@ -97,9 +97,7 @@ if __name__ == "__main__":
 
     fractal = Fractal(high=60000, low=47000, trend=Trend.BULLISH, start_date=start)
     
-    context = IPDAStrategyContext(symbol=SYMBOL, capital=10000, start=start)
-    context.fractal = fractal
-    
+    context = IPDAStrategyContext(symbol=SYMBOL, capital=10000, start=start, fractal = fractal)    
     strategy = IPDAStrategy(symbol=SYMBOL, broker=broker, context=context)
-    backtester = LocalBacktester(symbol="BTCUSDT", start_backtesting_date=start, strategy=strategy)
+    backtester = LocalBacktester(symbol=SYMBOL, start_backtesting_date=start, strategy=strategy)
     backtester.run_backtest()
