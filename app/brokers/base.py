@@ -8,7 +8,7 @@ from app.core.models.orders import Fill, OrderAck, OrderRequest
 from app.core.models.signals import Side
 
 if TYPE_CHECKING:
-    from models import Entry
+    from contexts import Entry
 
 class Broker(ABC):
     """

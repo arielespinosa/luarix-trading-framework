@@ -8,7 +8,7 @@ import pandas as pd
 from app.tradingview.types import Direction
 from backtesting.colors import Colors
 from backtesting.renders.structure_renderer import OrderBlockRender
-from models import StrategyContext
+from contexts import StrategyContext
 
 
 class BaseRenderer:

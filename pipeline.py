@@ -10,8 +10,8 @@ from app.core.models.signals import Side
 from app.tradingview.types import Trend
 from config import settings
 from market_data import get_anual_high_and_low, get_historical_ohlcv, get_semester_high_and_low
-from models import EntryStatus, StrategyContext
-from strategy import calc_stop_loss, calc_strategy_score, calc_take_proffit, create_entries, initialize_ipda_target_elements, tick_broke_fractal
+from contexts import EntryStatus, StrategyContext
+from strategy_conditions import calc_stop_loss, calc_strategy_score, calc_take_proffit, create_entries, tick_broke_fractal
 from trade_journal import TradeJournal
 
 
