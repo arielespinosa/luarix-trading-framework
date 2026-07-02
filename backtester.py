@@ -103,14 +103,13 @@ class LocalBacktester:
 
 
 if __name__ == "__main__":
+    # Ultimo
     start = datetime(2025, 6, 1)
     broker = BrokerFactory.get_broker(broker_name="binance", testnet=False, test_order=True)
 
     fractal = Fractal(high=160000, low=47000, trend=Trend.BULLISH, start_date=start)
     
-    context = IPDAStrategyContext(symbol=SYMBOL, capital=10000, start=start)
-    context.fractal = fractal
-    
+    context = IPDAStrategyContext(symbol=SYMBOL, capital=10000, start=start, fractal = fractal)    
     strategy = IPDAStrategy(symbol=SYMBOL, broker=broker, context=context)
-    backtester = LocalBacktester(symbol="BTCUSDT", start_backtesting_date=start, strategy=strategy)
+    backtester = LocalBacktester(symbol=SYMBOL, start_backtesting_date=start, strategy=strategy)
     backtester.run_backtest()
