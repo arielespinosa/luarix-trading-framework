@@ -1,7 +1,7 @@
 import csv
 import os
 from datetime import datetime, timezone
-from models import Entry, StrategyContext
+from contexts import Entry, StrategyContext
 
 
 def get_entry_label(context: StrategyContext, entry: Entry) -> str:

@@ -2,7 +2,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, List
 
 import pandas as pd
-import pandas_ta_classic as ta
 from app.core.models.market import Candle, Fractal
 from config import settings
 
@@ -11,11 +10,11 @@ if TYPE_CHECKING:
 from app.core.models.orders import OrderRequest
 from app.core.models.signals import Side
 from app.tradingview.bbands import bb50
-from app.tradingview.smc_indicator import SMCIndicator
 from app.tradingview.stochastic_oscillator import stochastic_oscillator
-from app.tradingview.types import Direction, EqualLevel, OrderBlock, Pivot, SMCConfig, StructureType, SwingType, Trend
+from app.tradingview.types import EqualLevel, OrderBlock, Pivot, SwingType, Trend
 from config.settings import ATR_FACTOR
-from models import Entry, StrategyContext
+from contexts import Entry, StrategyContext
+
 
 stop_loss_percent = settings.STOP_LOSS_PERCENT
 stop_limit_percent = settings.STOP_LIMIT_PERCENT
@@ -57,48 +56,6 @@ def get_swings(df: pd.DataFrame, window=2):
                 pivots.append(Pivot(bar_index=i, swing_type=SwingType.LL))
 
     return pivots
-
-
-def get_trend(df: pd.DataFrame):
-    return Trend.BULLISH 
-
-
-def initialize_ipda_target_elements(context: StrategyContext):
-    df = context.daily_candle_df
-    atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
-    ohlcv_df = df.reset_index(drop=True)
-    config = SMCConfig(swing_length=50, detect_fvg=True)
-    result = SMCIndicator(config).run(ohlcv_df, precomputed_atr=atr_precomputed)
-
-    context.atr = atr_precomputed.iloc[-1]
-    context.last_daily_candle_datetime = df.iloc[-1]["date"]
-    if context.last_daily_candle_datetime.tzinfo is None:
-        context.last_daily_candle_datetime = context.last_daily_candle_datetime.tz_localize("UTC")
-    
-    context.equal_highs = result.equal_highs
-    context.equal_lows = result.equal_lows
-    context.bos = [structure for structure in result.structure_events if structure.structure is StructureType.BOS]
-    context.choch = [structure for structure in result.structure_events if structure.structure is StructureType.CHOCH]
-    context.order_blocks = result.internal_order_blocks + result.swing_order_blocks
-    context.trend_zones = result.trends
-    context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
-    context.fair_value_gaps = result.fair_value_gaps
-
-    # Niveles anuales y semestrales calculados por fecha de calendario
-    current_dt = context.last_daily_candle_datetime
-
-    year_start = pd.Timestamp(current_dt.year, 1, 1, tz="UTC")
-    annual = ohlcv_df[ohlcv_df["date"] >= year_start]
-    if not annual.empty:
-        context.annual_high       = float(annual["high"].max())
-        context.annual_low        = float(annual["low"].min())
-        context.annual_high_index = int(annual["high"].idxmax())
-        context.annual_low_index  = int(annual["low"].idxmin())
-
-        context.semester_high       = context.annual_high
-        context.semester_low        = context.annual_low
-        context.semester_high_index = context.annual_high_index
-        context.semester_low_index  = context.annual_low_index
 
 
 def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000):

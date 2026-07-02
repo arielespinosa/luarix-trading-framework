@@ -11,7 +11,7 @@ from app.core.models.signals import Side
 from app.brokers.account_data.binance import BinanceAccountDataProvider
 from app.brokers.base import Broker
 from app.brokers.market_data.binance import BinanceMarketDataProvider
-from models import Entry
+from contexts import Entry
 
 
 @dataclass
