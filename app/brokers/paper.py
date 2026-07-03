@@ -281,7 +281,6 @@ class PaperBroker(Broker):
         self._commission = commission
         self._last_close: float = 0.0
         self.on_execution_report = on_execution_report
-        self._pending_reports = []
 
     # ── Broker ABC: conexión y mercado ────────────────────────────────────────
 
@@ -454,12 +453,14 @@ class PaperBroker(Broker):
     def on_candle(self, candle: Candle):
         """Avanza la simulación con una nueva vela. Llama a esto en cada tick del backtest."""
         self._last_close = float(candle.close)
-        for order in list(self.state.pending_orders):
-            # Puede haber sido eliminada durante un _emit anterior
-            if order not in self.state.pending_orders:
-                continue
-            if self._filled(order, candle):
-                self._fill(order, candle)
+        while True:
+            filled_any = False
+            for order in list(self.state.pending_orders):
+                if self._filled(order, candle):
+                    self._fill(order, candle)
+                    filled_any = True
+            if not filled_any:
+                break
 
     # ── Simulación interna ────────────────────────────────────────────────────
 
@@ -518,9 +519,7 @@ class PaperBroker(Broker):
             self.state.pending_orders.remove(order)
 
         self.state.filled_orders.append(order)
-        self._pending_reports.append(
-            ExecutionReportFactory.fill(order)
-        )
+        self._emit(ExecutionReportFactory.fill(order))
 
         if order.is_oco_leg:
             self._cancel_other_leg(order)

@@ -1,6 +1,6 @@
 
 
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
 
 import pandas as pd
@@ -58,9 +58,6 @@ class IPDAStrategy(TradingStrategy):
         self.journal = TradeJournal(self.symbol)
         self.status = StrategyStatus.NOT_STARTED
         self._last_candle: Candle | None = None
-        
-        if hasattr(self.broker, 'execution_callback'):
-            self.broker.on_execution_report = self.on_order_status_change
 
     def initialize_context(self):
         self.context.initialize()
@@ -146,34 +143,29 @@ class IPDAStrategy(TradingStrategy):
         
             if entry is None and oco_list_id and oco_list_id != -1:
                 for e in self.context.entries:
-                    if e.oco_list_id == oco_list_id:
+                    if str(e.oco_list_id) == str(oco_list_id):
                         entry = e
-                        print("OCO entry: ", entry)
-                        exit()
                         break
 
             if entry is None:
                 return
-            
-            if oco_list_id == entry.oco_list_id:
-                # Si es la entrada TP o SL
-                if msg["i"] == entry.oco_tp_order_id:
-                    # TP ejecutado
-                    # TODO: Chequear el cambio este de estado, me da error
-                    # entry.tp_ack.status = OrderStatus.TAKE_PROFIT_ACTIVATED
-                    entry.status = EntryStatus.TAKED
-                    entry.end = datetime.now()
-                    self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), datetime.now(timezone.utc), self._last_candle)
-                    print("Entrada toco TP")
 
-                elif msg["i"] == entry.oco_sl_order_id:
+            if str(oco_list_id) == str(entry.oco_list_id):
+                # Si es la entrada TP o SL
+                if str(msg["i"]) == str(entry.oco_tp_order_id):
+                    # TP ejecutado
+                    entry.status = EntryStatus.TAKED
+                    entry.end = datetime.fromtimestamp(msg["T"] / 1000)
+                    self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
+                    print("Entrada toco TP")
+                    exit()
+                elif str(msg["i"]) == str(entry.oco_sl_order_id):
                     # SL ejecutado
-                    # TODO: Chequear el cambio este de estado, me da error
-                    # entry.sl_ack.status = OrderStatus.STOP_LOSE_ACTIVATED
                     entry.status = EntryStatus.STOP_lOSS_BROKEN
-                    entry.end = datetime.now()
-                    self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), datetime.now(timezone.utc), self._last_candle)
+                    entry.end = datetime.fromtimestamp(msg["T"] / 1000)
+                    self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
                     print("Entrada toco SL")
+                    exit()
                 else:
                     return  # ID desconocido dentro del OCO
 
@@ -230,5 +222,5 @@ class IPDAStrategy(TradingStrategy):
                 entry.oco_tp_order_id = tp_ack.exchange_order_id
                 entry.oco_sl_order_id = sl_ack.exchange_order_id
                 entry.status = EntryStatus.FILLED
-                self.journal.log_entry_filled(entry, entry.price, entry.tp_price, entry.sl_price, datetime.now(timezone.utc))
+                self.journal.log_entry_filled(entry, entry.price, entry.tp_price, entry.sl_price, self._last_candle)
  

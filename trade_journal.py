@@ -6,8 +6,7 @@ from app.core.models.market import Candle
 from contexts import Entry
 
 
-def _ts() -> str:
-    return datetime.now(timezone.utc).isoformat()
+_DT_FMT = "%Y-%m-%d %H:%M:%S"
 
 
 def _enum_val(v) -> str | int | None:
@@ -20,7 +19,7 @@ def _ts_str(v) -> str | None:
     if v is None:
         return None
     if isinstance(v, datetime):
-        return v.isoformat()
+        return v.strftime(_DT_FMT)
     return str(v)
 
 
@@ -88,7 +87,7 @@ class TradeJournal:
 
     def log_entry_placed(self, entry: Entry, slot: str, candle: Candle, score: int, structure: dict) -> None:
         data = self._load()
-        now = _ts()
+        now = _ts_str(candle.open_time)
         trade = {
             "trade_id": entry.exchange_order_id or entry.client_order_id or f"{slot}_{now}",
             "entry_slot": slot,
@@ -142,13 +141,13 @@ class TradeJournal:
         fill_price: float,
         tp_price: float,
         sl_price: float,
-        ts: datetime,
+        candle: Candle,
     ) -> None:
         data = self._load()
         trade = self._find_trade(data, entry.exchange_order_id or entry.client_order_id)
         if trade is None:
             return
-        now = _ts_str(ts) or _ts()
+        now = _ts_str(candle.open_time)
         trade["status"] = "FILLED"
         trade["fill"] = {
             "datetime": now,
@@ -186,7 +185,7 @@ class TradeJournal:
             trade["fill"]["sl_price"] = new_sl
         trade["events"].append({
             "event_type": "TP_SL_UPDATED",
-            "datetime": _ts(),
+            "datetime": _ts_str(candle.open_time),
             "candle_4h_open_time": _ts_str(candle.open_time),
             "data": {
                 "tp_prev": prev_tp,
@@ -208,14 +207,13 @@ class TradeJournal:
         self,
         entry: Entry,
         exit_price: float,
-        ts: datetime,
         candle: Candle | None = None,
     ) -> None:
         data = self._load()
         trade = self._find_trade(data, entry.exchange_order_id or entry.client_order_id)
         if trade is None:
             return
-        now = _ts_str(ts) or _ts()
+        now = _ts_str(candle.open_time) if candle else ""
         trade["status"] = "TAKED"
         trade["result"] = {
             "outcome": "TP",
@@ -237,14 +235,13 @@ class TradeJournal:
         self,
         entry: Entry,
         exit_price: float,
-        ts: datetime,
         candle: Candle | None = None,
     ) -> None:
         data = self._load()
         trade = self._find_trade(data, entry.exchange_order_id or entry.client_order_id)
         if trade is None:
             return
-        now = _ts_str(ts) or _ts()
+        now = _ts_str(candle.open_time) if candle else ""
         trade["status"] = "STOP_LOSS_BROKEN"
         trade["result"] = {
             "outcome": "SL",
