@@ -32,6 +32,7 @@ class StrategyPipeline:
         self.candle_df = None
         self.feed = None
         self.journal = TradeJournal(symbol)
+        self._last_candle: Candle | None = None
 
     def setup(self):
         if settings.PIPELINE_BROKER == "binance":
@@ -71,6 +72,7 @@ class StrategyPipeline:
     def on_4h_kline(self, msg):
         # Convertir los datos de entrada en una vela
         tick = Candle.from_binance(msg)
+        self._last_candle = tick
 
         print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} H: {tick.high} L: {tick.low} C: {tick.close} V: {tick.volume}")
 
@@ -108,7 +110,7 @@ class StrategyPipeline:
                     create_entries(broker=self.broker, context=self.context, symbol=symbol, side=self.context.side, order_block=structure["order_block"], capital=capital)
                     for slot, entry in [("first_30", self.context.entry_first_30), ("entry_40", self.context.entry_40), ("last_30", self.context.entry_last_30)]:
                         if entry:
-                            self.journal.log_entry_placed(entry, slot, tick, score, structure, self.context)
+                            self.journal.log_entry_placed(entry, slot, tick, score, structure)
                 except Exception as e:
                     print(e)
         else:
@@ -169,7 +171,7 @@ class StrategyPipeline:
                     # entry.tp_ack.status = OrderStatus.TAKE_PROFIT_ACTIVATED
                     entry.status = EntryStatus.TAKED
                     entry.end = datetime.now()
-                    self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), datetime.now(timezone.utc))
+                    self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), datetime.now(timezone.utc), self._last_candle)
 
                 elif msg["i"] == entry.oco_sl_order_id:
                     # SL ejecutado
@@ -177,7 +179,7 @@ class StrategyPipeline:
                     # entry.sl_ack.status = OrderStatus.STOP_LOSE_ACTIVATED
                     entry.status = EntryStatus.STOP_lOSS_BROKEN
                     entry.end = datetime.now()
-                    self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), datetime.now(timezone.utc))
+                    self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), datetime.now(timezone.utc), self._last_candle)
                 else:
                     return  # ID desconocido dentro del OCO
 

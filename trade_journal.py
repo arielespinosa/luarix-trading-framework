@@ -3,7 +3,7 @@ import os
 from datetime import datetime, timezone
 
 from app.core.models.market import Candle
-from contexts import Entry, StrategyContext
+from contexts import Entry
 
 
 def _ts() -> str:
@@ -50,33 +50,6 @@ def _serialize_order_block(ob) -> dict | None:
     }
 
 
-def _serialize_structure_event(se) -> dict:
-    return {
-        "structure": _enum_val(se.structure),
-        "direction": _enum_val(se.direction),
-        "broken_price": se.broken_price,
-        "broken_time": _ts_str(se.broken_time),
-        "internal": se.internal,
-    }
-
-
-def _serialize_fvg(fvg) -> dict:
-    return {
-        "top": fvg.top,
-        "bottom": fvg.bottom,
-        "direction": fvg.direction,
-        "filled": fvg.filled,
-        "left_time": _ts_str(fvg.left_time),
-    }
-
-
-def _serialize_trend_zone(tz) -> dict:
-    return {
-        "direction": _enum_val(tz.direction),
-        "start_time": _ts_str(tz.start_time),
-        "end_time": _ts_str(tz.end_time),
-    }
-
 
 def _serialize_candle(candle: Candle) -> dict:
     return {
@@ -89,69 +62,6 @@ def _serialize_candle(candle: Candle) -> dict:
     }
 
 
-def _build_score_breakdown(score: int, structure: dict) -> dict:
-    equal = structure.get("equal")
-    ob = structure.get("order_block")
-    divergence = structure.get("divergence")
-    stoch_os = structure.get("stochastic_in_over_sell", False)
-    stoch_ob = structure.get("stochastic_in_over_buy", False)
-    bb50 = structure.get("bb50_entry", False)
-    return {
-        "total": score,
-        "equal_sweep": {
-            "active": equal is not None,
-            "points": 35 if equal is not None else 0,
-            "level": _serialize_equal_level(equal),
-        },
-        "order_block": {
-            "active": ob is not None,
-            "points": 25 if ob is not None else 0,
-            "detail": _serialize_order_block(ob),
-        },
-        "stoch_divergence": {
-            "active": divergence is not None,
-            "points": 20 if divergence is not None else 0,
-            "direction": _enum_val(divergence),
-        },
-        "stoch_oversold": {
-            "active": stoch_os,
-            "points": 15 if stoch_os else 0,
-        },
-        "stoch_overbought": {
-            "active": stoch_ob,
-            "points": 15 if stoch_ob else 0,
-        },
-        "bb50_entry": {
-            "active": bb50,
-            "points": 15 if bb50 else 0,
-        },
-    }
-
-
-def _build_market_structure(context: StrategyContext) -> dict:
-    fractal = context.fractal
-    return {
-        "trend": _enum_val(context.trend) if hasattr(context, "trend") else None,
-        "fractal": {
-            "high": fractal.high,
-            "low": fractal.low,
-            "trend": _enum_val(fractal.trend),
-            "start_date": _ts_str(fractal.start_date),
-        } if fractal else None,
-        "atr": context.atr,
-        "annual_high": context.annual_high,
-        "annual_low": context.annual_low,
-        "semester_high": context.semester_high,
-        "semester_low": context.semester_low,
-        "order_blocks": [_serialize_order_block(ob) for ob in (context.order_blocks or [])],
-        "equal_highs": [_serialize_equal_level(el) for el in (context.equal_highs or [])],
-        "equal_lows": [_serialize_equal_level(el) for el in (context.equal_lows or [])],
-        "bos": [_serialize_structure_event(e) for e in (context.bos or [])],
-        "choch": [_serialize_structure_event(e) for e in (context.choch or [])],
-        "fair_value_gaps": [_serialize_fvg(fvg) for fvg in (context.fair_value_gaps or [])],
-        "trend_zones": [_serialize_trend_zone(tz) for tz in (context.trend_zones or [])],
-    }
-
 
 class TradeJournal:
     def __init__(self, symbol: str, log_dir: str = "logs"):
@@ -162,41 +72,44 @@ class TradeJournal:
     def _load(self) -> dict:
         if os.path.exists(self.path):
             with open(self.path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        return {"symbol": self.symbol, "trades": []}
+                data = json.load(f)
+            if isinstance(data.get("trades"), list):
+                data["trades"] = {str(t["trade_id"]): t for t in data["trades"] if "trade_id" in t}
+            return data
+        return {"symbol": self.symbol, "trades": {}}
 
     def _save(self, data: dict) -> None:
+        print(self.path)
         with open(self.path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, default=str)
 
     def _find_trade(self, data: dict, exchange_order_id: str) -> dict | None:
-        for trade in data["trades"]:
-            if trade.get("trade_id") == exchange_order_id:
-                return trade
-        return None
+        return data["trades"].get(str(exchange_order_id))
 
-    def log_entry_placed(
-        self,
-        entry: Entry,
-        slot: str,
-        candle: Candle,
-        score: int,
-        structure: dict,
-        context: StrategyContext,
-    ) -> None:
+    def log_entry_placed(self, entry: Entry, slot: str, candle: Candle, score: int, structure: dict) -> None:
         data = self._load()
         now = _ts()
         trade = {
             "trade_id": entry.exchange_order_id or entry.client_order_id or f"{slot}_{now}",
             "entry_slot": slot,
             "side": _enum_val(entry.side),
-            "status": "WAITING",
+            "status": "NEW",
             "signal": {
                 "datetime": now,
                 "candle_4h": _serialize_candle(candle),
                 "score": score,
-                "score_breakdown": _build_score_breakdown(score, structure),
-                "market_structure": _build_market_structure(context),
+                "setup": {
+                    "order_block": _serialize_order_block(structure.get("order_block")),
+                    "equal_level": _serialize_equal_level(structure.get("equal")),
+                    "stoch_divergence": {
+                        "active": structure.get("divergence") is not None,
+                        "type": _enum_val(structure.get("divergence")),
+                    },
+                    "stoch_oversold": structure.get("stochastic_in_over_sell", False),
+                    "stoch_overbought": structure.get("stochastic_in_over_buy", False),
+                    "bb50_entry": structure.get("bb50_entry", False),
+                    "ema_value": structure.get("ema_value"),
+                },
             },
             "entry": {
                 "limit_price": entry.price,
@@ -219,7 +132,8 @@ class TradeJournal:
                 }
             ],
         }
-        data["trades"].append(trade)
+        trade_id = trade["trade_id"]
+        data["trades"][str(trade_id)] = trade
         self._save(data)
 
     def log_entry_filled(
@@ -295,6 +209,7 @@ class TradeJournal:
         entry: Entry,
         exit_price: float,
         ts: datetime,
+        candle: Candle | None = None,
     ) -> None:
         data = self._load()
         trade = self._find_trade(data, entry.exchange_order_id or entry.client_order_id)
@@ -306,6 +221,7 @@ class TradeJournal:
             "outcome": "TP",
             "exit_price": exit_price,
             "datetime": now,
+            "candle_4h": _serialize_candle(candle) if candle else None,
         }
         trade["events"].append({
             "event_type": "TP_EXECUTED",
@@ -322,6 +238,7 @@ class TradeJournal:
         entry: Entry,
         exit_price: float,
         ts: datetime,
+        candle: Candle | None = None,
     ) -> None:
         data = self._load()
         trade = self._find_trade(data, entry.exchange_order_id or entry.client_order_id)
@@ -333,6 +250,7 @@ class TradeJournal:
             "outcome": "SL",
             "exit_price": exit_price,
             "datetime": now,
+            "candle_4h": _serialize_candle(candle) if candle else None,
         }
         trade["events"].append({
             "event_type": "SL_EXECUTED",

@@ -311,4 +311,7 @@ def calc_strategy_score(tick: Candle, df: pd.DataFrame, context: StrategyContext
     if (is_buy and context.trend == Trend.BULLISH) or (not is_buy and context.trend == Trend.BEARISH):
         score += 10
 
+    _, bb50_mid, _ = bb50(df["close"])
+    structure["ema_value"] = float(bb50_mid.iloc[-1]) if bb50_mid is not None and not bb50_mid.empty else None
+
     return score, structure

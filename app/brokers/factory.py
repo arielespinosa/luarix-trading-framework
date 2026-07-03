@@ -1,6 +1,7 @@
 from enum import Enum
 
 from app.brokers.base import Broker
+from app.brokers.paper import PaperBroker
 from config.settings import (
     ALLOW_LIVE_TRADING,
     BINANCE_API_KEY,
@@ -19,6 +20,7 @@ from app.brokers.bitunix import BitunixBroker
 
 class AvailableBrokers(Enum):
     """Brokers disponibles en el framework."""
+    PAPER = "PAPER"
     BINANCE = "BINANCE"
     BITUNIX = "BITUNIX"
     KUCOIN = "KUCOIN"
@@ -57,6 +59,8 @@ class BrokerFactory:
         """
         broker = None
         match broker_name:
+            case AvailableBrokers.PAPER:
+                broker = cls.__create_paper__()
             case AvailableBrokers.BINANCE:
                 api_key = BINANCE_API_KEY
                 api_secret = BINANCE_API_SECRET
@@ -69,6 +73,10 @@ class BrokerFactory:
                 pass
         return broker
 
+    @classmethod
+    def __create_paper__(cls):
+        return PaperBroker()
+    
     @classmethod
     def __create_binance__(
         cls,

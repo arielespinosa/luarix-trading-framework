@@ -1,0 +1,542 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from enum import Enum
+from typing import TYPE_CHECKING, Optional
+
+import pandas as pd
+
+from app.brokers.base import Broker
+from app.core.models.market import Candle
+from app.core.models.orders import (
+    Fill,
+    OrderAck,
+    OrderRequest,
+    OrderStatus as CoreOrderStatus,
+    OrderType as CoreOrderType,
+)
+from app.core.models.signals import Side
+
+if TYPE_CHECKING:
+    from contexts import Entry
+
+
+# ============================================================================
+# ENUMS
+# ============================================================================
+
+class OrderSide(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class OrderType(str, Enum):
+    MARKET = "MARKET"
+    LIMIT = "LIMIT"
+    STOP_LOSS = "STOP_LOSS"
+    STOP_LOSS_LIMIT = "STOP_LOSS_LIMIT"
+    TAKE_PROFIT = "TAKE_PROFIT"
+    TAKE_PROFIT_LIMIT = "TAKE_PROFIT_LIMIT"
+
+
+class OrderStatus(str, Enum):
+    NEW = "NEW"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
+    FILLED = "FILLED"
+    CANCELED = "CANCELED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+
+
+class TimeInForce(str, Enum):
+    GTC = "GTC"
+    IOC = "IOC"
+    FOK = "FOK"
+
+
+class FillPolicy(str, Enum):
+    EXACT = "EXACT"
+    BINANCE = "BINANCE"
+    WORST_CASE = "WORST_CASE"
+    BEST_CASE = "BEST_CASE"
+
+
+# ============================================================================
+# ORDER
+# ============================================================================
+
+@dataclass(slots=True)
+class PaperOrder:
+
+    symbol: str
+    side: OrderSide
+    type: OrderType
+    quantity: Decimal
+    price: Optional[Decimal] = None
+    stop_price: Optional[Decimal] = None
+    time_in_force: TimeInForce = TimeInForce.GTC
+    client_order_id: Optional[str] = None
+    order_id: Optional[int] = None
+    order_list_id: int = -1
+    status: OrderStatus = OrderStatus.NEW
+    executed_qty: Decimal = Decimal("0")
+    cumulative_quote_qty: Decimal = Decimal("0")
+    fill_price: Optional[Decimal] = None
+    transact_time: Optional[datetime] = None
+    working_time: Optional[datetime] = None
+    commission: Decimal = Decimal("0")
+    commission_asset: Optional[str] = None
+    is_oco_leg: bool = False
+    parent_oco_id: Optional[int] = None
+    metadata: dict = field(default_factory=dict)
+
+    @property
+    def remaining_qty(self) -> Decimal:
+        return self.quantity - self.executed_qty
+
+    @property
+    def is_open(self) -> bool:
+        return self.status in (OrderStatus.NEW, OrderStatus.PARTIALLY_FILLED)
+
+    @property
+    def is_closed(self) -> bool:
+        return self.status in (
+            OrderStatus.FILLED,
+            OrderStatus.CANCELED,
+            OrderStatus.REJECTED,
+            OrderStatus.EXPIRED,
+        )
+
+
+# ============================================================================
+# OCO
+# ============================================================================
+
+@dataclass(slots=True)
+class PaperOCO:
+
+    list_id: int
+    symbol: str
+    tp_order: PaperOrder
+    sl_order: PaperOrder
+    active: bool = True
+    created_at: datetime = field(default_factory=datetime.utcnow)
+
+    def cancel(self):
+        self.active = False
+        if self.tp_order.is_open:
+            self.tp_order.status = OrderStatus.CANCELED
+        if self.sl_order.is_open:
+            self.sl_order.status = OrderStatus.CANCELED
+
+
+# ============================================================================
+# POSITION
+# ============================================================================
+
+@dataclass(slots=True)
+class PaperPosition:
+
+    symbol: str
+    side: OrderSide
+    quantity: Decimal
+    entry_price: Decimal
+    entry_time: datetime
+    order_id: int
+    oco_id: Optional[int] = None
+    closed: bool = False
+    exit_price: Optional[Decimal] = None
+    exit_time: Optional[datetime] = None
+    pnl: Decimal = Decimal("0")
+
+
+# ============================================================================
+# ENGINE STATE
+# ============================================================================
+
+@dataclass(slots=True)
+class EngineState:
+
+    next_order_id: int = 1
+    next_oco_id: int = 1
+    pending_orders: list[PaperOrder] = field(default_factory=list)
+    filled_orders: list[PaperOrder] = field(default_factory=list)
+    canceled_orders: list[PaperOrder] = field(default_factory=list)
+    rejected_orders: list[PaperOrder] = field(default_factory=list)
+    oco_orders: list[PaperOCO] = field(default_factory=list)
+    positions: list[PaperPosition] = field(default_factory=list)
+
+    def generate_order_id(self) -> int:
+        oid = self.next_order_id
+        self.next_order_id += 1
+        return oid
+
+    def generate_oco_id(self) -> int:
+        oid = self.next_oco_id
+        self.next_oco_id += 1
+        return oid
+
+
+def _fmt(value) -> str:
+    if value is None:
+        return "0"
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    return str(value)
+
+
+class ExecutionReportFactory:
+    """Genera el mismo diccionario que envía Binance mediante el UserDataStream."""
+
+    @staticmethod
+    def build(order: PaperOrder, execution_type: str, event_time: datetime | None = None) -> dict:
+        if event_time is None:
+            event_time = datetime.utcnow()
+
+        last_price = order.fill_price or order.price or Decimal("0")
+        last_qty = order.executed_qty
+
+        return {
+            "e": "executionReport",
+            "E": int(event_time.timestamp() * 1000),
+            "s": order.symbol,
+            "c": order.client_order_id or "",
+            "S": order.side.value,
+            "o": order.type.value,
+            "f": order.time_in_force.value,
+            "q": _fmt(order.quantity),
+            "p": _fmt(order.price),
+            "P": _fmt(order.stop_price),
+            "F": "0",
+            "g": order.order_list_id,
+            "C": "",
+            "x": execution_type,
+            "X": order.status.value,
+            "r": "NONE",
+            "i": order.order_id,
+            "l": _fmt(last_qty),
+            "z": _fmt(order.executed_qty),
+            "L": _fmt(last_price),
+            "n": _fmt(order.commission),
+            "N": order.commission_asset,
+            "T": int((order.transact_time or event_time).timestamp() * 1000),
+            "t": -1,
+            "I": order.order_id,
+            "w": order.is_open,
+            "m": False,
+            "M": False,
+            "O": int((order.working_time or event_time).timestamp() * 1000),
+            "Z": _fmt(order.cumulative_quote_qty),
+            "Y": _fmt(last_qty * last_price),
+            "Q": "0",
+            "W": int((order.working_time or event_time).timestamp() * 1000),
+            "V": "NONE",
+        }
+
+    @staticmethod
+    def new(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="NEW")
+
+    @staticmethod
+    def fill(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="TRADE")
+
+    @staticmethod
+    def cancel(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="CANCELED")
+
+    @staticmethod
+    def reject(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="REJECTED")
+
+    @staticmethod
+    def expire(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="EXPIRED")
+
+
+# ============================================================================
+# PAPER BROKER
+# ============================================================================
+
+class PaperBroker(Broker):
+    """Simulador de broker que imita la interfaz de BinanceBroker para backtesting.
+
+    No consulta datos de mercado. El precio actual se actualiza llamando a on_candle()
+    en cada iteración del backtest. Las órdenes LIMIT se llenan cuando la vela
+    toca el precio objetivo.
+    """
+
+    def __init__(
+        self,
+        tickers: pd.DataFrame = None,
+        initial_balance: float = 10_000.0,
+        commission: float = 0.001,
+        on_execution_report=None,
+    ):
+        self.state = EngineState()
+        self.tickers = tickers
+        self._balance = initial_balance
+        self._commission = commission
+        self._last_close: float = 0.0
+        self.on_execution_report = on_execution_report
+        self._pending_reports = []
+
+    # ── Broker ABC: conexión y mercado ────────────────────────────────────────
+
+    def connect(self) -> None:
+        pass
+
+    def get_ticker(self, symbol: str) -> float:
+        return self._last_close
+
+    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
+        return {}
+
+    def get_balance(self) -> dict[str, float]:
+        return {"USDT": self._balance}
+
+    def get_positions(self) -> dict:
+        return {p.symbol: float(p.quantity) for p in self.state.positions if not p.closed}
+
+    # ── Broker ABC: órdenes ───────────────────────────────────────────────────
+
+    def place_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        side = OrderSide(order.side.value)
+        qty = Decimal(str(order.quantity))
+        price = Decimal(str(order.price)) if order.price else None
+        order_type = OrderType.LIMIT
+
+        paper_order = PaperOrder(
+            symbol=order.symbol,
+            side=side,
+            type=order_type,
+            quantity=qty,
+            price=price,
+            client_order_id=order.client_order_id,
+            order_id=self.state.generate_order_id(),
+            status=OrderStatus.NEW,
+            working_time=datetime.utcnow(),
+        )
+
+        self.state.pending_orders.append(paper_order)
+        self._emit(ExecutionReportFactory.new(paper_order))
+
+        return OrderAck(
+            exchange_order_id=str(paper_order.order_id),
+            client_order_id=order.client_order_id,
+            symbol=order.symbol,
+            side=order.side,
+            status=CoreOrderStatus.NEW,
+        ), []
+
+    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+        for order in self.state.pending_orders:
+            if str(order.order_id) != order_id:
+                continue
+            order.status = OrderStatus.CANCELED
+            self.state.pending_orders.remove(order)
+            self._emit(ExecutionReportFactory.cancel(order))
+            return OrderAck(
+                exchange_order_id=order_id,
+                symbol=symbol,
+                side=Side(order.side.value),
+                status=CoreOrderStatus.CANCELED,
+            )
+        return OrderAck(symbol=symbol, status=CoreOrderStatus.REJECTED)
+
+    def update_order(self, symbol: str, order_id: str) -> OrderAck:
+        return self.cancel_order(symbol, order_id)
+
+    # ── Broker ABC: OCO ───────────────────────────────────────────────────────
+
+    def place_oco_order(
+        self,
+        symbol: str,
+        side: Side,
+        quantity: float,
+        take_profit_price: float,
+        stop_price: float,
+        stop_limit_price: float,
+    ) -> tuple[str, OrderAck, OrderAck]:
+        list_id = self.state.generate_oco_id()
+        paper_side = OrderSide(side.value)
+        qty = Decimal(str(quantity))
+        now = datetime.utcnow()
+
+        tp = PaperOrder(
+            symbol=symbol,
+            side=paper_side,
+            type=OrderType.LIMIT,
+            quantity=qty,
+            price=Decimal(str(take_profit_price)),
+            order_id=self.state.generate_order_id(),
+            order_list_id=list_id,
+            is_oco_leg=True,
+            working_time=now,
+        )
+        sl = PaperOrder(
+            symbol=symbol,
+            side=paper_side,
+            type=OrderType.STOP_LOSS_LIMIT,
+            quantity=qty,
+            price=Decimal(str(stop_limit_price)),
+            stop_price=Decimal(str(stop_price)),
+            order_id=self.state.generate_order_id(),
+            order_list_id=list_id,
+            is_oco_leg=True,
+            working_time=now,
+        )
+
+        oco = PaperOCO(list_id=list_id, symbol=symbol, tp_order=tp, sl_order=sl)
+        self.state.oco_orders.append(oco)
+        self.state.pending_orders.append(tp)
+        self.state.pending_orders.append(sl)
+
+        self._emit(ExecutionReportFactory.new(tp))
+        self._emit(ExecutionReportFactory.new(sl))
+
+        tp_ack = OrderAck(
+            exchange_order_id=str(tp.order_id),
+            symbol=symbol,
+            side=side,
+            status=CoreOrderStatus.NEW,
+        )
+        sl_ack = OrderAck(
+            exchange_order_id=str(sl.order_id),
+            symbol=symbol,
+            side=side,
+            status=CoreOrderStatus.NEW,
+        )
+        return str(list_id), tp_ack, sl_ack
+
+    def cancel_oco(self, symbol: str, oco_list_id: int) -> OrderAck:
+        target_id = int(oco_list_id)
+        for oco in self.state.oco_orders:
+            if oco.list_id != target_id:
+                continue
+            for leg in (oco.tp_order, oco.sl_order):
+                if leg in self.state.pending_orders:
+                    leg.status = OrderStatus.CANCELED
+                    self.state.pending_orders.remove(leg)
+                    self._emit(ExecutionReportFactory.cancel(leg))
+            oco.active = False
+            return OrderAck(
+                exchange_order_id=str(oco_list_id),
+                symbol=symbol,
+                side=Side(oco.tp_order.side.value),
+                status=CoreOrderStatus.CANCELED,
+            )
+        return OrderAck(symbol=symbol, status=CoreOrderStatus.REJECTED)
+
+    def update_oco(
+        self,
+        entry: "Entry",
+        new_tp: float,
+        new_sl: float,
+        new_sl_limit: float,
+    ) -> tuple[str, OrderAck, OrderAck]:
+        if entry.oco_list_id is not None:
+            self.cancel_oco(entry.symbol, int(entry.oco_list_id))
+        closing_side = Side.SELL if entry.side == Side.BUY else Side.BUY
+        return self.place_oco_order(
+            symbol=entry.symbol,
+            side=closing_side,
+            quantity=entry.quantity,
+            take_profit_price=new_tp,
+            stop_price=new_sl,
+            stop_limit_price=new_sl_limit,
+        )
+
+    # ── Backtesting ───────────────────────────────────────────────────────────
+
+    def on_candle(self, candle: Candle):
+        """Avanza la simulación con una nueva vela. Llama a esto en cada tick del backtest."""
+        self._last_close = float(candle.close)
+        for order in list(self.state.pending_orders):
+            # Puede haber sido eliminada durante un _emit anterior
+            if order not in self.state.pending_orders:
+                continue
+            if self._filled(order, candle):
+                self._fill(order, candle)
+
+    # ── Simulación interna ────────────────────────────────────────────────────
+
+    def _fill_market(self, paper_order: PaperOrder, original: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        price = Decimal(str(self._last_close))
+        paper_order.price = price
+        paper_order.fill_price = price
+        paper_order.executed_qty = paper_order.quantity
+        paper_order.cumulative_quote_qty = paper_order.quantity * price
+        paper_order.status = OrderStatus.FILLED
+        paper_order.transact_time = datetime.utcnow()
+        paper_order.commission = paper_order.quantity * Decimal(str(self._commission))
+
+        self.state.filled_orders.append(paper_order)
+        self._emit(ExecutionReportFactory.fill(paper_order))
+
+        ack = OrderAck(
+            exchange_order_id=str(paper_order.order_id),
+            client_order_id=original.client_order_id,
+            symbol=original.symbol,
+            side=original.side,
+            status=CoreOrderStatus.FILLED,
+        )
+        fill = Fill(
+            symbol=original.symbol,
+            side=original.side,
+            quantity=float(paper_order.executed_qty),
+            price=float(price),
+            fee=float(paper_order.commission),
+            exchange_order_id=str(paper_order.order_id),
+            client_order_id=original.client_order_id,
+        )
+        return ack, [fill]
+
+    def _filled(self, order: PaperOrder, candle) -> bool:
+        if order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price:
+            trigger = float(order.stop_price)
+            if order.side == OrderSide.SELL:
+                return candle.low <= trigger
+            return candle.high >= trigger
+        if order.side == OrderSide.BUY:
+            return candle.low <= float(order.price)
+        return candle.high >= float(order.price)
+
+    def _fill(self, order: PaperOrder, candle):
+        fill_price = order.stop_price if order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price else order.price
+        
+        order.status = OrderStatus.FILLED
+        order.executed_qty = order.quantity
+        order.fill_price = fill_price
+        order.transact_time = candle.close_time
+        order.cumulative_quote_qty = order.quantity * fill_price
+        order.commission = order.quantity * Decimal(str(self._commission))
+
+        if order in self.state.pending_orders:
+            self.state.pending_orders.remove(order)
+
+        self.state.filled_orders.append(order)
+        self._pending_reports.append(
+            ExecutionReportFactory.fill(order)
+        )
+
+        if order.is_oco_leg:
+            self._cancel_other_leg(order)
+
+    def _cancel_other_leg(self, filled_order: PaperOrder):
+        for oco in self.state.oco_orders:
+            if oco.list_id != filled_order.order_list_id:
+                continue
+            other = oco.sl_order if filled_order == oco.tp_order else oco.tp_order
+            if other in self.state.pending_orders:
+                other.status = OrderStatus.CANCELED
+                self.state.pending_orders.remove(other)
+                self._emit(ExecutionReportFactory.cancel(other))
+            oco.active = False
+            break
+
+    def _emit(self, report):
+        if self.on_execution_report:
+            self.on_execution_report(report)

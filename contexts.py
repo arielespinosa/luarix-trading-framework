@@ -16,9 +16,8 @@ from app.tradingview.types import EqualLevel, FairValueGap, OrderBlock, SMCConfi
 
 
 class EntryStatus(Enum):
-    WAITING = "WAITING"
+    NEW = "NEW"
     FILLED = "FILLED"
-    STARTED = "STARTED"
     STOP_lOSS_BROKEN = "STOP_lOSS_BROKEN"
     TAKED = "TAKED"
 
@@ -33,7 +32,7 @@ class Entry:
     end: datetime | None = None
     ack: OrderAck | None = None
     fills: List[Fill] = field(default_factory=list)
-    status: EntryStatus = EntryStatus.WAITING
+    status: EntryStatus = EntryStatus.NEW
 
     # --- Identificadores ---
     client_order_id: str | None = None
@@ -61,7 +60,7 @@ class Entry:
         self.sl_price = new_sl
 
     def is_open(self) -> bool:
-        return self.status in (EntryStatus.WAITING, EntryStatus.STARTED, EntryStatus.FILLED)
+        return self.status == EntryStatus.NEW
 
 
 @dataclass
@@ -153,13 +152,13 @@ class StrategyContext:
 
     def get_entry(self, exchange_order_id: str) -> Entry | None:
         for entry in self.entries:
-            if entry.exchange_order_id == exchange_order_id:
+            if str(entry.exchange_order_id) == str(exchange_order_id):
                 return entry
         return None
 
     def cancel_pending_entries(self, broker: Broker):
         for entry in self.entries:
-            if entry.status == EntryStatus.WAITING:
+            if entry.status == EntryStatus.NEW:
                 broker.cancel_order(entry.symbol, entry.exchange_order_id)
 
     def initialize(self):
@@ -272,12 +271,6 @@ class IPDAStrategyContext(StrategyContext):
 
         # 4. Inicializar estructura de mercado
         self.update_market_structure()
-
-    def get_entry(self, exchange_order_id: str) -> Entry | None:
-        for entry in self.entries:
-            if entry.exchange_order_id == exchange_order_id:
-                return entry
-        return None
 
     def cancel_pending_entries(self, broker: Broker):
         for entry in self.entries:
