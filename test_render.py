@@ -5,8 +5,10 @@ import numpy as np
 import pandas as pd
 from lightweight_charts import Chart
 
+from app.core.models.signals import Side
 from app.tradingview.smc_indicator import SMCIndicator
 from app.tradingview.types import SMCConfig
+from contexts import Entry, EntryStatus
 
 # ── Rutas de los CSVs ──────────────────────────────────────────────────────
 CSV_DIR = r"D:\Trabajo\nexora-trading-framework\backtests_data\BTCUSDT"
@@ -68,6 +70,8 @@ class Render:
     _show_eqh = False
     _show_eql = False
     _indicators_cache: dict | None = None
+    _trades: dict = {}
+    entry: Entry | None = None
 
     # ── Carga de datos ──────────────────────────────────────────────────────
     def load_from_csv(self):
@@ -75,8 +79,9 @@ class Render:
         self.four_hour_df = self._load_candle_csv(CSV_4H)
 
         start = pd.Timestamp(self.START_DATE)
-        self._current_idx_1d = self._candle_idx(self.daily_candle_df, start)
         self._current_idx_4h = self._candle_idx(self.four_hour_df, start)
+        fourh_start = self.four_hour_df.iloc[self._current_idx_4h]["time"]
+        self._current_idx_1d = self._candle_idx(self.daily_candle_df, fourh_start, side="right")
 
         print("Pre-computando indicadores sobre 1d...")
         self._indicators_cache = get_active_indicators(self.daily_candle_df)
@@ -139,13 +144,27 @@ class Render:
         self.chart.topbar["tf_1d"].set("[1d]" if tf == "1d" else "1d")
         self.chart.topbar["tf_4h"].set("[4h]" if tf == "4h" else "4h")
 
-        df = self.get_active_df()
-        self.chart.set(df.iloc[: self.get_active_idx()])
+        # Borrar líneas (tienen .delete())
         self._delete_and_clear(self._ob_objects)
         self._delete_and_clear(self._eqh_objects)
         self._delete_and_clear(self._eql_objects)
         self._eqh_drawn_ids.clear()
         self._eql_drawn_ids.clear()
+        # Borrar líneas de trades
+        for td in self._trades.values():
+            for key in ("limit", "tp", "sl"):
+                if td.get(key):
+                    try: td[key].delete()
+                    except Exception: pass
+                    td[key] = None
+            td["markers"] = []
+        # Purgar TODOS los markers del chart (IDs almacenados en chart.markers)
+        self.chart.markers.clear()
+        self.chart._update_markers()
+
+        df = self.get_active_df()
+        self.chart.set(df.iloc[: self.get_active_idx()])
+        self._redraw_trades()
         self._draw_indicators()
         self._update_info()
 
@@ -157,24 +176,24 @@ class Render:
 
     def _play_loop(self):
         while self._playing:
-            df = self.get_active_df()
-            idx = self.get_active_idx()
-            if idx >= len(df):
+            if self._current_idx_4h >= len(self.four_hour_df):
                 self._playing = False
                 break
 
-            row = df.iloc[idx]
-            self.chart.update(pd.Series(self._candle_to_bar(row)))
+            row_4h = self.four_hour_df.iloc[self._current_idx_4h]
+            old_idx_1d = self._current_idx_1d
+            self._current_idx_1d = self._candle_idx(self.daily_candle_df, row_4h["time"], side="right")
 
-            if self._current_tf == "1d":
-                self._current_idx_1d = idx + 1
-                self._current_idx_4h = self._candle_idx(self.four_hour_df, row["time"], side="right")
-            else:
-                self._current_idx_4h = idx + 1
-                self._current_idx_1d = self._candle_idx(self.daily_candle_df, row["time"], side="right")
+            if self._current_tf == "4h":
+                self.chart.update(pd.Series(self._candle_to_bar(row_4h)))
+            elif self._current_tf == "1d" and self._current_idx_1d > old_idx_1d:
+                row_1d = self.daily_candle_df.iloc[self._current_idx_1d - 1]
+                self.chart.update(pd.Series(self._candle_to_bar(row_1d)))
 
+            self._current_idx_4h += 1
             self._update_info()
             self._draw_indicators()
+            self._check_entry_price()
             time.sleep(self.PLAY_INTERVAL)
 
         self._playing = False
@@ -187,8 +206,9 @@ class Render:
     # ── Dibujando Indicadores del SMCIndicator ──────────────────────────────
     def _draw_indicators(self):
         idx = self._current_idx_1d
-        df = self.get_active_df()
-        now = df.iloc[self.get_active_idx() - 1]["time"]
+        if idx <= 0:
+            return
+        now = self.daily_candle_df.iloc[idx - 1]["time"]
 
         # ── OrderBlocks ────────────────────────────────────────────────────
         if self._show_ob:
@@ -326,6 +346,181 @@ class Render:
             return None
         return self.chart.marker(time=time, position=position, shape=shape, color=color, text=text)
 
+    # ── Dibujado de Entradas ────────────────────────────────────────────────
+    def draw_pending_entry(self, entry: Entry):
+        line = self.chart.horizontal_line(
+            entry.price, color="#64B5F6", width=1, style="dashed",
+            text=f"LMT {entry.client_order_id} ${entry.price:.2f}", axis_label_visible=True,
+        )
+        self._trades[entry.client_order_id] = {
+            "entry": entry,
+            "limit": line, "tp": None, "sl": None, "markers": [],
+            "fill_time": None, "tp_time": None, "sl_time": None,
+        }
+        return line
+
+    def draw_fill_entry(self, entry: Entry, candle_time):
+        eid = entry.client_order_id
+        td = self._trades.get(eid, {})
+        td.setdefault("entry", entry)
+        td.setdefault("markers", [])
+        if td.get("limit"):
+            try: td["limit"].delete()
+            except Exception: pass
+        marker = self.chart.marker(
+            time=candle_time, position="below", shape="circle", color="#00BCD4",
+            text=f"FILL ${entry.price:.2f}",
+        )
+        tp_line = self.chart.horizontal_line(
+            entry.tp_price, color="#089981", width=1, style="dashed",
+            text=f"TP_{eid}_${entry.tp_price:.2f}", axis_label_visible=True,
+        ) if entry.tp_price else None
+        sl_line = self.chart.horizontal_line(
+            entry.sl_price, color="#F44336", width=1, style="dashed",
+            text=f"SL_{eid}_${entry.sl_price:.2f}", axis_label_visible=True,
+        ) if entry.sl_price else None
+        td.update({"limit": None, "tp": tp_line, "sl": sl_line, "fill_time": candle_time})
+        td["markers"] = td.get("markers", []) + [marker]
+        self._trades[eid] = td
+
+    def draw_tp_hit(self, entry: Entry, candle_time):
+        eid = entry.client_order_id
+        td = self._trades.get(eid, {})
+        td.setdefault("markers", [])
+        for key in ("tp", "sl"):
+            if td.get(key):
+                try: td[key].delete()
+                except Exception: pass
+        marker = self.chart.marker(
+            time=candle_time, position="above", shape="arrow_up", color="#089981",
+            text=f"TP_${entry.tp_price:.2f}",
+        )
+        td["markers"].append(marker)
+        td["tp"] = td["sl"] = None
+        td["tp_time"] = candle_time
+
+    def draw_sl_hit(self, entry: Entry, candle_time):
+        eid = entry.client_order_id
+        td = self._trades.get(eid, {})
+        td.setdefault("markers", [])
+        for key in ("tp", "sl"):
+            if td.get(key):
+                try: td[key].delete()
+                except Exception: pass
+        marker = self.chart.marker(
+            time=candle_time, position="below", shape="arrow_down", color="#F44336",
+            text=f"SL_${entry.sl_price:.2f}",
+        )
+        td["markers"].append(marker)
+        td["tp"] = td["sl"] = None
+        td["sl_time"] = candle_time
+
+    def _check_entry_price(self):
+        if self.entry is None:
+            return
+        if self.entry.status in (EntryStatus.TAKED, EntryStatus.STOP_lOSS_BROKEN):
+            return
+        if self._current_idx_4h <= 0 or self._current_idx_4h > len(self.four_hour_df):
+            return
+        row = self.four_hour_df.iloc[self._current_idx_4h - 1]
+        hi, lo, t = row["high"], row["low"], row["time"]
+
+        crossed = hi >= self.entry.price >= lo
+
+        if self.entry.status == EntryStatus.WAITING:
+            if crossed:
+                self.entry.status = EntryStatus.FILLED
+                self.draw_fill_entry(self.entry, t)
+            else:
+                self.draw_pending_entry(self.entry)
+                self.entry.status = EntryStatus.STARTED
+            return
+
+        if self.entry.status == EntryStatus.STARTED and crossed:
+            self.entry.status = EntryStatus.FILLED
+            self.draw_fill_entry(self.entry, t)
+            return
+
+        if self.entry.status == EntryStatus.FILLED:
+            if self.entry.tp_price and hi >= self.entry.tp_price:
+                self.entry.status = EntryStatus.TAKED
+                self.draw_tp_hit(self.entry, t)
+            elif self.entry.sl_price and lo <= self.entry.sl_price:
+                self.entry.status = EntryStatus.STOP_lOSS_BROKEN
+                self.draw_sl_hit(self.entry, t)
+
+    def _redraw_trades(self):
+        df = self.get_active_df()
+        for eid, td in list(self._trades.items()):
+            entry = td.get("entry")
+            if entry is None:
+                continue
+
+            if entry.status in (EntryStatus.WAITING, EntryStatus.STARTED):
+                line = self.chart.horizontal_line(
+                    entry.price, color="#64B5F6", width=1, style="dashed",
+                    text=f"LMT {eid} ${entry.price:.2f}", axis_label_visible=True,
+                )
+                td["limit"] = line
+
+            elif entry.status == EntryStatus.FILLED:
+                idx = self._candle_idx(df, td["fill_time"], side="right") - 1 if td["fill_time"] else -1
+                ct = df.iloc[idx]["time"] if 0 <= idx < len(df) else None
+                if ct is not None:
+                    td["markers"].append(
+                        self.chart.marker(time=ct, position="below", shape="circle",
+                                          color="#00BCD4", text=f"FILL ${entry.price:.2f}")
+                    )
+                tp_line = self.chart.horizontal_line(
+                    entry.tp_price, color="#089981", width=1, style="dashed",
+                    text=f"TP_{eid}_${entry.tp_price:.2f}", axis_label_visible=True,
+                ) if entry.tp_price else None
+                sl_line = self.chart.horizontal_line(
+                    entry.sl_price, color="#F44336", width=1, style="dashed",
+                    text=f"SL_{eid}_${entry.sl_price:.2f}", axis_label_visible=True,
+                ) if entry.sl_price else None
+                td["tp"] = tp_line
+                td["sl"] = sl_line
+
+            elif entry.status == EntryStatus.TAKED:
+                idx_fill = self._candle_idx(df, td["fill_time"], side="right") - 1 if td["fill_time"] else -1
+                idx_tp = self._candle_idx(df, td["tp_time"], side="right") - 1 if td["tp_time"] else -1
+                if 0 <= idx_fill < len(df):
+                    td["markers"].append(
+                        self.chart.marker(time=df.iloc[idx_fill]["time"], position="below",
+                                          shape="circle", color="#00BCD4", text=f"FILL ${entry.price:.2f}")
+                    )
+                if 0 <= idx_tp < len(df):
+                    td["markers"].append(
+                        self.chart.marker(time=df.iloc[idx_tp]["time"], position="above",
+                                          shape="arrow_up", color="#089981", text=f"TP_${entry.tp_price:.2f}")
+                    )
+
+            elif entry.status == EntryStatus.STOP_lOSS_BROKEN:
+                idx_fill = self._candle_idx(df, td["fill_time"], side="right") - 1 if td["fill_time"] else -1
+                idx_sl = self._candle_idx(df, td["sl_time"], side="right") - 1 if td["sl_time"] else -1
+                if 0 <= idx_fill < len(df):
+                    td["markers"].append(
+                        self.chart.marker(time=df.iloc[idx_fill]["time"], position="below",
+                                          shape="circle", color="#00BCD4", text=f"FILL ${entry.price:.2f}")
+                    )
+                if 0 <= idx_sl < len(df):
+                    td["markers"].append(
+                        self.chart.marker(time=df.iloc[idx_sl]["time"], position="below",
+                                          shape="arrow_down", color="#F44336", text=f"SL_${entry.sl_price:.2f}")
+                    )
+
+    def _cleanup_trades(self):
+        for td in self._trades.values():
+            for key in ("limit", "tp", "sl"):
+                if td.get(key):
+                    try: td[key].delete()
+                    except Exception: pass
+            for m in td.get("markers", []):
+                self.chart.markers.pop(m, None)
+        self.chart._update_markers()
+        self._trades.clear()
+
     # ── Dibujado ────────────────────────────────────────────────────────────
     def draw_graph(self):
         self.chart = Chart(width=self.WIDTH, height=self.HEIGHT)
@@ -350,10 +545,24 @@ class Render:
 if __name__ == "__main__":
     graph = Render()
     graph.load_from_csv()
+
+    # --- Entry de prueba ----------------------------------------------------
+    graph.entry = Entry(
+        symbol=graph.SYMBOL,
+        side=Side.BUY,
+        price=94600.0,
+        quantity=0.001,
+        start=graph.daily_candle_df.iloc[graph._current_idx_1d]["time"],
+        client_order_id="test_1",
+        tp_price=100000.0,
+        sl_price=89500.0,
+    )
+
     print(
         f"1d: {len(graph.daily_candle_df)} velas, "
         f"4h: {len(graph.four_hour_df)} velas\n"
         f"Inicio: {Render.START_DATE} "
-        f"(idx 1d={graph._current_idx_1d}, idx 4h={graph._current_idx_4h})"
+        f"(idx 1d={graph._current_idx_1d}, idx 4h={graph._current_idx_4h})\n"
+        f"Entry: {graph.entry.price} | TP: {graph.entry.tp_price} | SL: {graph.entry.sl_price}"
     )
     graph.draw_graph()
