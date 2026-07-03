@@ -1,9 +1,10 @@
 from __future__ import annotations
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING
+from typing import Callable, TYPE_CHECKING
 
 from app.brokers.account_data.base import AccountDataProvider
 from app.brokers.market_data.provider import MarketDataProvider
+from app.core.models.market import Candle
 from app.core.models.orders import Fill, OrderAck, OrderRequest
 from app.core.models.signals import Side
 
@@ -15,6 +16,7 @@ class Broker(ABC):
     Abstract base class for implementing a broker interface. 
     Brokers are responsible for handling connections, managing orders, and retrieving market data.
     """
+    on_execution_report: Callable
     market_data_provider: MarketDataProvider
     account_data_provider: AccountDataProvider 
 
@@ -113,4 +115,11 @@ class Broker(ABC):
         Returns:
             dict: A dictionary containing details of open positions.
         """
+        pass
+
+        
+    def on_order_status_change(self, report):
+        pass
+
+    def on_candle(self, tick: Candle):
         pass

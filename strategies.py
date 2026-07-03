@@ -2,7 +2,6 @@
 
 from datetime import datetime
 from enum import Enum
-from time import timezone
 
 import pandas as pd
 
@@ -52,12 +51,13 @@ class TradingStrategy:
 
 class IPDAStrategy(TradingStrategy):
 
-    def __init__(self, symbol, broker, context: StrategyContext):
+    def __init__(self, symbol:str, broker:Broker, context: StrategyContext):
         self.symbol = symbol
         self.broker = broker
         self.context = context
         self.journal = TradeJournal(self.symbol)
         self.status = StrategyStatus.NOT_STARTED
+        self._last_candle: Candle | None = None
 
     def initialize_context(self):
         self.context.initialize()
@@ -71,38 +71,39 @@ class IPDAStrategy(TradingStrategy):
         return tick_broke_fractal(tick, self.context.fractal)
     
     def on_kline(self, tick: Candle):
+        self._last_candle = tick
         print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} H: {tick.high} L: {tick.low} C: {tick.close} V: {tick.volume}")
 
         # 1. Chequear condicion de parada de la estrategia (si el precio rompió el fractal)
         if self.stop_condition(tick):
             self.status = StrategyStatus.STOPPED
-            print("Condición de parada alcanzada...")
-            exit()
 
+        # 2. Si no tengo ninguna entrada, entonces valoro si poner las 3 entradas NEW. 
+        #    Estas son las iniciales, no se ha hecho ninguna compra.
+        #    Si tengo al menos una entrada, no hago esta parte
         if self.context.amount_of_entries == 0:
-            # Si no tengo ninguna entrada
-
-            # 4. si la vela es del nuevo día, marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
+            
+            # Si la vela es del nuevo día, marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
             if tick.open_time == self.context.last_daily_candle_datetime:
                 self.update_context()
             
+            # Calcular el score y decidir si crear entradas o no
             score, structure = calc_strategy_score(tick, self.context.hourly_4_candle_df, self.context)       
-            
             if score >= 50 and structure.get("order_block") is not None:
-                # 6. Hacer entrada
                 try:
                     create_entries(broker=self.broker, context=self.context, symbol=self.context.symbol, side=self.context.side, order_block=structure["order_block"], capital=self.context.capital)
                     for slot, entry in [("first_30", self.context.entry_first_30), ("entry_40", self.context.entry_40), ("last_30", self.context.entry_last_30)]:
                         if entry:
-                            self.journal.log_entry_placed(entry, slot, tick, score, structure, self.context)
+                            self.journal.log_entry_placed(entry, slot, tick, score, structure)
                 except Exception as e:
-                    print(e)
-        else:
-            # Si tengo al menos una entrada marcada actualizo el takeprofit y el stoploss para cada una porque es dinámico
-            for entry in self.context.entries:
-                if entry.status != EntryStatus.FILLED:
-                    continue
-                
+                    print("Exceptiion: ", e)
+
+        # 3. Si tengo al menos una entrada marcada actualizo el takeprofit y el stoploss para cada una porque es dinámico
+        for entry in self.context.entries:
+            # Las entradas que solo tienen OCO orders para actualizar son las que se han llenado.
+            # Por lo tanto, antes debe haberse llenado desde la función on_order_status_change
+            
+            if entry.status == EntryStatus.FILLED:
                 # Calculo el TP.
                 take_proffit = calc_take_proffit(entry, self.context.daily_candle_df)
 
@@ -117,16 +118,19 @@ class IPDAStrategy(TradingStrategy):
                     new_sl_limit=stop_limit_price
                 )
 
-                # Actualizo la entrada en mi contexto
+                # Actualizo la entrada
                 entry.tp_ack = tp_ack
                 entry.sl_ack = sl_ack
                 entry.oco_list_id = oco_list_id
                 entry.oco_tp_order_id = tp_ack.exchange_order_id
                 entry.oco_sl_order_id = sl_ack.exchange_order_id
-                entry.status = EntryStatus.FILLED
                 self.journal.log_tp_sl_updated(entry, take_proffit, stop_price, tick)
 
     def on_order_status_change(self, msg: dict):
+        """
+        Callback que llama el broker cuando una entrada se ha llenado. Es decir, cuando la vela tocó el precio de entrada
+        y se realizó la compra o la venta. Esta función si actualiza a FILLED la entrada.
+        """
         order_status = msg.get("X")   # FILLED, PARTIALLY_FILLED, NEW, CANCELED...
 
         if order_status == "FILLED":
@@ -136,32 +140,32 @@ class IPDAStrategy(TradingStrategy):
             # Busco mi entry: primero por order ID (entrada original), luego por OCO ID (TP/SL)
             entry = self.context.get_entry(exchange_order_id)
 
+        
             if entry is None and oco_list_id and oco_list_id != -1:
                 for e in self.context.entries:
-                    if e.oco_list_id == oco_list_id:
+                    if str(e.oco_list_id) == str(oco_list_id):
                         entry = e
                         break
 
             if entry is None:
                 return
-            
-            if oco_list_id == entry.oco_list_id:
-                # Si es la entrada TP o SL
-                if msg["i"] == entry.oco_tp_order_id:
-                    # TP ejecutado
-                    # TODO: Chequear el cambio este de estado, me da error
-                    # entry.tp_ack.status = OrderStatus.TAKE_PROFIT_ACTIVATED
-                    entry.status = EntryStatus.TAKED
-                    entry.end = datetime.now()
-                    self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), datetime.now(timezone.utc))
 
-                elif msg["i"] == entry.oco_sl_order_id:
+            if str(oco_list_id) == str(entry.oco_list_id):
+                # Si es la entrada TP o SL
+                if str(msg["i"]) == str(entry.oco_tp_order_id):
+                    # TP ejecutado
+                    entry.status = EntryStatus.TAKED
+                    entry.end = datetime.fromtimestamp(msg["T"] / 1000)
+                    self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
+                    print("Entrada toco TP")
+                    exit()
+                elif str(msg["i"]) == str(entry.oco_sl_order_id):
                     # SL ejecutado
-                    # TODO: Chequear el cambio este de estado, me da error
-                    # entry.sl_ack.status = OrderStatus.STOP_LOSE_ACTIVATED
                     entry.status = EntryStatus.STOP_lOSS_BROKEN
-                    entry.end = datetime.now()
-                    self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), datetime.now(timezone.utc))
+                    entry.end = datetime.fromtimestamp(msg["T"] / 1000)
+                    self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
+                    print("Entrada toco SL")
+                    exit()
                 else:
                     return  # ID desconocido dentro del OCO
 
@@ -218,5 +222,5 @@ class IPDAStrategy(TradingStrategy):
                 entry.oco_tp_order_id = tp_ack.exchange_order_id
                 entry.oco_sl_order_id = sl_ack.exchange_order_id
                 entry.status = EntryStatus.FILLED
-                self.journal.log_entry_filled(entry, entry.price, entry.tp_price, entry.sl_price, datetime.now(timezone.utc))
+                self.journal.log_entry_filled(entry, entry.price, entry.tp_price, entry.sl_price, self._last_candle)
  

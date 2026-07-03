@@ -26,7 +26,7 @@ TEST_BITUNIX_API_SECRET: str = os.getenv("TEST_BITUNIX_API_SECRET", "")
 # Pipeline defaults (sobreescribibles vía .env)
 PIPELINE_BROKER: str = os.getenv("PIPELINE_BROKER", "binance").lower()
 PIPELINE_SYMBOL: str = os.getenv("PIPELINE_SYMBOL", "BTCUSDT")
-PIPELINE_INTERVAL: str = os.getenv("PIPELINE_INTERVAL", "1m")
+PIPELINE_INTERVAL: str = os.getenv("PIPELINE_INTERVAL", "1d")
 PIPELINE_TESTNET: bool = os.getenv("PIPELINE_TESTNET", "true").lower() == "true"
 
 

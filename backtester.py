@@ -3,7 +3,7 @@ import os
 from time import sleep
 import pandas as pd
 
-from app.brokers.factory import BrokerFactory
+from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.provider import DataFormat
 from app.core.models.market import Candle, Fractal
 from app.tradingview.types import Trend
@@ -21,7 +21,6 @@ SYMBOL = "BTCUSDT"
 class LocalBacktester:
     symbol: str
     start_backtesting_date: datetime
-
     daily_data: pd.DataFrame
     hourly_4_data: pd.DataFrame
 
@@ -89,6 +88,7 @@ class LocalBacktester:
 
         # Valorar la estrategia
         tick = Candle.from_dataframe_row(symbol=self.strategy.symbol, timeframe="4h", row=tick_row)
+        self.strategy.broker.on_candle(tick)
         self.strategy.on_kline(tick)
 
     def run_backtest(self):
@@ -97,19 +97,18 @@ class LocalBacktester:
         self.strategy.initialize_context()
 
         # Aquí se puede implementar la lógica de backtesting completa
-        for index, row in self.hourly_4_test_data.iterrows():
+        for _, row in self.hourly_4_test_data.iterrows():
             tic_row = row.to_dict()
             self.on_kline(tic_row)
 
 
 if __name__ == "__main__":
-    # Ultimo
-    start = datetime(2025, 6, 1)
-    broker = BrokerFactory.get_broker(broker_name="binance", testnet=False, test_order=True)
-
+    start = datetime(2024, 7, 1)
+    broker = BrokerFactory.get_broker(broker_name=AvailableBrokers.PAPER, testnet=False, test_order=True)
     fractal = Fractal(high=160000, low=47000, trend=Trend.BULLISH, start_date=start)
     
     context = IPDAStrategyContext(symbol=SYMBOL, capital=10000, start=start, fractal = fractal)    
     strategy = IPDAStrategy(symbol=SYMBOL, broker=broker, context=context)
+    broker.on_execution_report = strategy.on_order_status_change
     backtester = LocalBacktester(symbol=SYMBOL, start_backtesting_date=start, strategy=strategy)
     backtester.run_backtest()

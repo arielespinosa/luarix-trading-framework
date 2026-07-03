@@ -897,25 +897,35 @@ class SMCIndicator:
 # ---------------------------------------------------------------------------
 # Detección de EQH/EQL por tolerancia porcentual (alternativa al enfoque Pine)
 #
-# A diferencia de SMCIndicator (umbral ATR) esta función:
+# A diferencia de SMCIndicator (umbral ATR, restringido a swing pivots) esta
+# función implementa la definición de docs/"estrategia resumen
+# complementario.md":
+#   - compara TODAS las velas entre sí, no solo swing pivots — un máximo/
+#     mínimo igual puede formarse en cualquier vela
+#   - sin restricción de distancia entre los dos toques
 #   - usa tolerancia relativa:  |p1 - p2| / p1 <= tolerance_pct
 #   - verifica que el nivel no haya sido roto entre los dos toques
 #   - no requiere warmup de ATR → funciona desde la barra 0
 # ---------------------------------------------------------------------------
 
-def detect_equal_hl_pct(
+def find_equals_in_ohvl(
     df: pd.DataFrame,
     result: SMCResult,
-    tolerance_pct: float = 0.005,
+    tolerance_pct: float = 0.003,
 ) -> tuple[list[EqualLevel], list[EqualLevel]]:
     """
-    Detecta EQH y EQL sobre los swing pivots devueltos por SMCIndicator,
-    usando tolerancia porcentual en lugar del umbral ATR del Pine Script.
+    Detecta EQH y EQL comparando los highs/lows de TODAS las velas del
+    DataFrame entre sí (no solo los swing pivots de SMCIndicator), usando
+    tolerancia porcentual y sin restricción de distancia entre las velas
+    comparadas:
+
+        abs(high1 - high2) / high1 <= tolerance_pct  → EQH
+        abs(low1  - low2)  / low1  <= tolerance_pct  → EQL
 
     Args:
         df:            DataFrame OHLCV original pasado a SMCIndicator.run()
-        result:        SMCResult devuelto por SMCIndicator.run()
-        tolerance_pct: Tolerancia relativa  (0.005 = 0.5 %)
+        result:        SMCResult al que se le asignan equal_highs/equal_lows
+        tolerance_pct: Tolerancia relativa (0.003 = 0.3 %)
 
     Returns:
         (equal_highs, equal_lows): listas de EqualLevel compatibles con result
@@ -924,27 +934,28 @@ def detect_equal_hl_pct(
     _df.columns = [c.lower() for c in _df.columns]
     highs = _df["high"].to_numpy(dtype=float)
     lows  = _df["low"].to_numpy(dtype=float)
+    dates = _df["date"].tolist() if "date" in _df.columns else [None] * len(highs)
 
-    signals = result.signals
-    sig_ph  = signals["swing_pivot_high"].to_numpy(dtype=float)
-    sig_pl  = signals["swing_pivot_low"].to_numpy(dtype=float)
+    all_idx = list(range(len(highs)))
 
-    sh_idx    = [i for i in range(len(sig_ph)) if not np.isnan(sig_ph[i])]
-    sh_prices = [sig_ph[i] for i in sh_idx]
-    sl_idx    = [i for i in range(len(sig_pl)) if not np.isnan(sig_pl[i])]
-    sl_prices = [sig_pl[i] for i in sl_idx]
-
-    equal_highs = _group_equal_pct(highs, lows, sh_idx, sh_prices, tolerance_pct, is_high=True)
-    equal_lows  = _group_equal_pct(highs, lows, sl_idx, sl_prices, tolerance_pct, is_high=False)
+    equal_highs = _group_equal_pct(highs, lows, all_idx, list(highs), tolerance_pct, is_high=True)
+    equal_lows  = _group_equal_pct(highs, lows, all_idx, list(lows),  tolerance_pct, is_high=False)
 
     for eqh in equal_highs:
         eqh.c1 = df.iloc[eqh.first_index]
-        eqh.c2 = df.iloc[eqh.first_index]
-    
+        eqh.c2 = df.iloc[eqh.second_index]
+        eqh.first_time  = dates[eqh.first_index]
+        eqh.second_time = dates[eqh.second_index]
+
     for eql in equal_lows:
         eql.c1 = df.iloc[eql.first_index]
-        eql.c2 = df.iloc[eql.first_index]
-        
+        eql.c2 = df.iloc[eql.second_index]
+        eql.first_time  = dates[eql.first_index]
+        eql.second_time = dates[eql.second_index]
+
+    result.equal_highs = equal_highs
+    result.equal_lows = equal_lows
+
     return equal_highs, equal_lows
 
 

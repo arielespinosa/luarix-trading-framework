@@ -116,7 +116,7 @@ class OrderRequest:
     symbol: str
     side: Side
     quantity: float
-    order_type: OrderType = OrderType.MARKET
+    order_type: OrderType = OrderType.LIMIT
     price: float | None = None
     time_in_force: TimeInForce | None = None
     client_order_id: str = field(default_factory=lambda: f"tb-{uuid4().hex}")
