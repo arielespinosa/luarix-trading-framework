@@ -1,12 +1,13 @@
+from __future__ import annotations
+
 from datetime import datetime
 from typing import TYPE_CHECKING, List
 
 import pandas as pd
+from app.brokers.base import Broker
 from app.core.models.market import Candle, Fractal
 from config import settings
 
-if TYPE_CHECKING:
-    from app.brokers.base import Broker
 from app.core.models.orders import OrderRequest
 from app.core.models.signals import Side
 from app.tradingview.bbands import bb50
