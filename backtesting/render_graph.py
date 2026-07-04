@@ -40,6 +40,9 @@ class RenderGraph:
         self._show_eqh = False
         self._show_eql = False
         self._trades: dict = {}
+        self._tp_count = 0
+        self._sl_count = 0
+        self._render_lock = threading.Lock()
 
     # ── Internal helpers ─────────────────────────────────────────────────
 
@@ -74,8 +77,9 @@ class RenderGraph:
     def show(self):
         self.chart = Chart(width=self.WIDTH, height=self.HEIGHT)
 
-        self.chart.topbar.textbox("symbol", f"Symbol: {self.context.symbol}")
-        self.chart.topbar.textbox("info", f"0/{len(self.get_active_df())}")
+        self.chart.topbar.textbox("symbol", f"{self.context.symbol}")
+        self.chart.topbar.textbox("date", "-")
+        self.chart.topbar.textbox("stats", "TP:0  SL:0  WR:0%")
         self.chart.topbar.button("tf_1d", "[1d]", func=lambda c: self._switch_tf("1d"))
         self.chart.topbar.button("tf_4h", "4h", func=lambda c: self._switch_tf("4h"))
         self.chart.topbar.button("play", "Play", toggle=True, func=self._on_play, align="right")
@@ -91,9 +95,11 @@ class RenderGraph:
         self._draw_indicators()
         self._update_info()
         self._running = True
-        self.chart.show(block=True)
-        self._running = False
-        self._play_event.set()
+        try:
+            self.chart.show(block=True)
+        finally:
+            self._running = False
+            self._play_event.set()
 
     # ── Play control (called from backtester thread) ─────────────────────
 
@@ -109,11 +115,10 @@ class RenderGraph:
         if not self._playing:
             self._play_event.clear()
             self._play_event.wait()
-            if not self._running:
-                return False
+            return self._running
         else:
             time.sleep(self.PLAY_INTERVAL)
-        return True
+            return self._running
 
     # ── Advance chart (called from backtester per candle) ────────────────
 
@@ -121,19 +126,20 @@ class RenderGraph:
         if idx_4h >= len(self.four_hour_df):
             return
 
-        row_4h = self.four_hour_df.iloc[idx_4h]
-        old_idx_1d = self._current_idx_1d
-        self._current_idx_1d = self._candle_idx(self.daily_candle_df, row_4h["date"], side="right")
+        with self._render_lock:
+            row_4h = self.four_hour_df.iloc[idx_4h]
+            old_idx_1d = self._current_idx_1d
+            self._current_idx_1d = self._candle_idx(self.daily_candle_df, row_4h["date"], side="right")
 
-        if self._current_tf == "4h":
-            self.chart.update(pd.Series(candle_to_bar(row_4h)))
-        elif self._current_tf == "1d" and self._current_idx_1d > old_idx_1d:
-            row_1d = self.daily_candle_df.iloc[self._current_idx_1d - 1]
-            self.chart.update(pd.Series(candle_to_bar(row_1d)))
+            if self._current_tf == "4h":
+                self.chart.update(pd.Series(candle_to_bar(row_4h)))
+            elif self._current_tf == "1d" and self._current_idx_1d > old_idx_1d:
+                row_1d = self.daily_candle_df.iloc[self._current_idx_1d - 1]
+                self.chart.update(pd.Series(candle_to_bar(row_1d)))
 
-        self._current_idx_4h = idx_4h + 1
-        self._update_info()
-        self._draw_indicators()
+            self._current_idx_4h = idx_4h + 1
+            self._update_info()
+            self._draw_indicators()
 
     # ── Entry drawing lifecycle (called from backtester) ─────────────────
 
@@ -144,19 +150,28 @@ class RenderGraph:
         self.draw_fill_entry(entry, candle_dt)
 
     def on_tp_hit(self, entry: Entry, candle_dt):
+        self._tp_count += 1
         self.draw_tp_hit(entry, candle_dt)
+        self._update_stats()
 
     def on_sl_hit(self, entry: Entry, candle_dt):
+        self._sl_count += 1
         self.draw_sl_hit(entry, candle_dt)
+        self._update_stats()
 
     # ── Info ─────────────────────────────────────────────────────────────
 
     def _update_info(self):
         idx = self.get_active_idx()
         df = self.get_active_df()
-        total = len(df)
         dt = df.iloc[idx - 1]["date"].strftime("%Y-%m-%d") if idx > 0 else "-"
-        self.chart.topbar["info"].set(f"{dt}  {idx}/{total}")
+        self.chart.topbar["date"].set(dt)
+        self._update_stats()
+
+    def _update_stats(self):
+        total = self._tp_count + self._sl_count
+        wr = round(self._tp_count / total * 100) if total > 0 else 0
+        self.chart.topbar["stats"].set(f"TP:{self._tp_count}  SL:{self._sl_count}  WR:{wr}%")
 
     # ── TF switch ───────────────────────────────────────────────────────
 
@@ -164,32 +179,33 @@ class RenderGraph:
         if tf == self._current_tf:
             return
 
-        self._current_tf = tf
-        self.chart.topbar["tf_1d"].set("[1d]" if tf == "1d" else "1d")
-        self.chart.topbar["tf_4h"].set("[4h]" if tf == "4h" else "4h")
+        with self._render_lock:
+            self._current_tf = tf
+            self.chart.topbar["tf_1d"].set("[1d]" if tf == "1d" else "1d")
+            self.chart.topbar["tf_4h"].set("[4h]" if tf == "4h" else "4h")
 
-        self._delete_and_clear(self._ob_objects)
-        self._delete_and_clear(self._eqh_objects)
-        self._delete_and_clear(self._eql_objects)
-        self._eqh_drawn_ids.clear()
-        self._eql_drawn_ids.clear()
-        for td in self._trades.values():
-            for key in ("limit", "tp", "sl"):
-                if td.get(key):
-                    try: td[key].delete()
-                    except Exception: pass
-                    td[key] = None
-            td["markers"] = []
-        self.chart.markers.clear()
-        self.chart._update_markers()
+            self._delete_and_clear(self._ob_objects)
+            self._delete_and_clear(self._eqh_objects)
+            self._delete_and_clear(self._eql_objects)
+            self._eqh_drawn_ids.clear()
+            self._eql_drawn_ids.clear()
+            for td in self._trades.values():
+                for key in ("limit", "tp", "sl"):
+                    if td.get(key):
+                        try: td[key].delete()
+                        except Exception: pass
+                        td[key] = None
+                td["markers"] = []
+            self.chart.markers.clear()
+            self.chart._update_markers()
 
-        df = self.get_active_df()
-        hist = df.iloc[: self.get_active_idx()].rename(columns={"date": "time"})
-        if not hist.empty:
-            self.chart.set(hist)
-        self._redraw_trades()
-        self._draw_indicators()
-        self._update_info()
+            df = self.get_active_df()
+            hist = df.iloc[: self.get_active_idx()].rename(columns={"date": "time"})
+            if not hist.empty:
+                self.chart.set(hist)
+            self._redraw_trades()
+            self._draw_indicators()
+            self._update_info()
 
     # ── Drawing ─────────────────────────────────────────────────────────
 
@@ -273,63 +289,67 @@ class RenderGraph:
     # ── Trade drawing ───────────────────────────────────────────────────
 
     def draw_pending_entry(self, entry: Entry):
-        eid = entry.client_order_id
-        old = self._trades.get(eid)
-        if old and old.get("limit"):
-            try: old["limit"].delete()
-            except Exception: pass
-        line = self.chart.horizontal_line(
-            entry.price, color="#64B5F6", width=1, style="dashed",
-            text=f"LMT {eid} ${entry.price:.2f}", axis_label_visible=True,
-        )
-        self._trades[eid] = {
-            "entry": entry, "limit": line, "tp": None, "sl": None, "markers": [],
-            "fill_time": None, "tp_time": None, "sl_time": None,
-        }
+        with self._render_lock:
+            eid = entry.client_order_id
+            old = self._trades.get(eid)
+            if old and old.get("limit"):
+                try: old["limit"].delete()
+                except Exception: pass
+            line = self.chart.horizontal_line(
+                entry.price, color="#64B5F6", width=1, style="dashed",
+                text=f"LMT {eid} ${entry.price:.2f}", axis_label_visible=True,
+            )
+            self._trades[eid] = {
+                "entry": entry, "limit": line, "tp": None, "sl": None, "markers": [],
+                "fill_time": None, "tp_time": None, "sl_time": None,
+            }
         return line
 
     def draw_fill_entry(self, entry: Entry, candle_time):
-        eid = entry.client_order_id
-        td = self._trades.get(eid, {})
-        td.setdefault("entry", entry)
-        td.setdefault("markers", [])
-        if td.get("limit"):
-            try: td["limit"].delete()
-            except Exception: pass
-        marker = self.chart.marker(time=candle_time, position="below", shape="circle", color="#00BCD4", text=f"FILL ${entry.price:.2f}")
-        tp_line = self.chart.horizontal_line(entry.tp_price, color="#089981", width=1, style="dashed",
-            text=f"TP_{eid}_${entry.tp_price:.2f}", axis_label_visible=True) if entry.tp_price else None
-        sl_line = self.chart.horizontal_line(entry.sl_price, color="#F44336", width=1, style="dashed",
-            text=f"SL_{eid}_${entry.sl_price:.2f}", axis_label_visible=True) if entry.sl_price else None
-        td.update({"limit": None, "tp": tp_line, "sl": sl_line, "fill_time": candle_time})
-        td["markers"] = td.get("markers", []) + [marker]
-        self._trades[eid] = td
+        with self._render_lock:
+            eid = entry.client_order_id
+            td = self._trades.get(eid, {})
+            td.setdefault("entry", entry)
+            td.setdefault("markers", [])
+            if td.get("limit"):
+                try: td["limit"].delete()
+                except Exception: pass
+            marker = self.chart.marker(time=candle_time, position="below", shape="circle", color="#00BCD4", text=f"FILL ${entry.price:.2f}")
+            tp_line = self.chart.horizontal_line(entry.tp_price, color="#089981", width=1, style="dashed",
+                text=f"TP_{eid}_${entry.tp_price:.2f}", axis_label_visible=True) if entry.tp_price else None
+            sl_line = self.chart.horizontal_line(entry.sl_price, color="#F44336", width=1, style="dashed",
+                text=f"SL_{eid}_${entry.sl_price:.2f}", axis_label_visible=True) if entry.sl_price else None
+            td.update({"limit": None, "tp": tp_line, "sl": sl_line, "fill_time": candle_time})
+            td["markers"] = td.get("markers", []) + [marker]
+            self._trades[eid] = td
 
     def draw_tp_hit(self, entry: Entry, candle_time):
-        eid = entry.client_order_id
-        td = self._trades.get(eid, {})
-        td.setdefault("markers", [])
-        for key in ("tp", "sl"):
-            if td.get(key):
-                try: td[key].delete()
-                except Exception: pass
-        marker = self.chart.marker(time=candle_time, position="above", shape="arrow_up", color="#089981", text=f"TP_${entry.tp_price:.2f}")
-        td["markers"].append(marker)
-        td["tp"] = td["sl"] = None
-        td["tp_time"] = candle_time
+        with self._render_lock:
+            eid = entry.client_order_id
+            td = self._trades.get(eid, {})
+            td.setdefault("markers", [])
+            for key in ("tp", "sl"):
+                if td.get(key):
+                    try: td[key].delete()
+                    except Exception: pass
+            marker = self.chart.marker(time=candle_time, position="above", shape="arrow_up", color="#089981", text=f"TP_${entry.tp_price:.2f}")
+            td["markers"].append(marker)
+            td["tp"] = td["sl"] = None
+            td["tp_time"] = candle_time
 
     def draw_sl_hit(self, entry: Entry, candle_time):
-        eid = entry.client_order_id
-        td = self._trades.get(eid, {})
-        td.setdefault("markers", [])
-        for key in ("tp", "sl"):
-            if td.get(key):
-                try: td[key].delete()
-                except Exception: pass
-        marker = self.chart.marker(time=candle_time, position="below", shape="arrow_down", color="#F44336", text=f"SL_${entry.sl_price:.2f}")
-        td["markers"].append(marker)
-        td["tp"] = td["sl"] = None
-        td["sl_time"] = candle_time
+        with self._render_lock:
+            eid = entry.client_order_id
+            td = self._trades.get(eid, {})
+            td.setdefault("markers", [])
+            for key in ("tp", "sl"):
+                if td.get(key):
+                    try: td[key].delete()
+                    except Exception: pass
+            marker = self.chart.marker(time=candle_time, position="below", shape="arrow_down", color="#F44336", text=f"SL_${entry.sl_price:.2f}")
+            td["markers"].append(marker)
+            td["tp"] = td["sl"] = None
+            td["sl_time"] = candle_time
 
     # ── Trade redraw (on TF switch) ─────────────────────────────────────
 
@@ -379,26 +399,29 @@ class RenderGraph:
     # ── Toggles ─────────────────────────────────────────────────────────
 
     def _on_toggle_ob(self, _chart):
-        self._show_ob = self.chart.topbar["toggle_ob"].value
-        if self._show_ob:
-            self._draw_indicators()
-        else:
-            self._delete_and_clear(self._ob_objects)
+        with self._render_lock:
+            self._show_ob = self.chart.topbar["toggle_ob"].value
+            if self._show_ob:
+                self._draw_indicators()
+            else:
+                self._delete_and_clear(self._ob_objects)
 
     def _on_toggle_eqh(self, _chart):
-        self._show_eqh = self.chart.topbar["toggle_eqh"].value
-        if self._show_eqh:
-            self._eqh_drawn_ids.clear()
-            self._draw_indicators()
-        else:
-            self._delete_and_clear(self._eqh_objects)
-            self._eqh_drawn_ids.clear()
+        with self._render_lock:
+            self._show_eqh = self.chart.topbar["toggle_eqh"].value
+            if self._show_eqh:
+                self._eqh_drawn_ids.clear()
+                self._draw_indicators()
+            else:
+                self._delete_and_clear(self._eqh_objects)
+                self._eqh_drawn_ids.clear()
 
     def _on_toggle_eql(self, _chart):
-        self._show_eql = self.chart.topbar["toggle_eql"].value
-        if self._show_eql:
-            self._eql_drawn_ids.clear()
-            self._draw_indicators()
-        else:
-            self._delete_and_clear(self._eql_objects)
-            self._eql_drawn_ids.clear()
+        with self._render_lock:
+            self._show_eql = self.chart.topbar["toggle_eql"].value
+            if self._show_eql:
+                self._eql_drawn_ids.clear()
+                self._draw_indicators()
+            else:
+                self._delete_and_clear(self._eql_objects)
+                self._eql_drawn_ids.clear()
