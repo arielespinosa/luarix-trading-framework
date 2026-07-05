@@ -1,22 +1,23 @@
+from __future__ import annotations
+
+import threading
 from datetime import datetime
 import os
-from time import sleep
 import pandas as pd
 
 from app.brokers.factory import AvailableBrokers, BrokerFactory
-from app.brokers.market_data.provider import DataFormat
 from app.core.models.market import Candle, Fractal
 from app.tradingview.types import Trend
 from data_downloader import download_data, resample_from_months
 from config import settings
-from contexts import IPDAStrategyContext, StrategyContext
-from pipeline import StrategyPipeline
+from contexts import EntryStatus, IPDAStrategyContext
 from strategies import IPDAStrategy, TradingStrategy
+from backtesting.render_graph import RenderGraph
 
 
 BASE_DATA_PATH = "backtests_data"
-
 SYMBOL = "BTCUSDT"
+
 
 class LocalBacktester:
     symbol: str
@@ -75,8 +76,8 @@ class LocalBacktester:
     def __update_context_with_historical_data__(self, tick_row: dict):
         # Actualizar el contexto de la estrategia con los datos históricos
         self.strategy.context.hourly_4_candle_df = pd.concat([self.strategy.context.hourly_4_candle_df, pd.DataFrame([tick_row])], ignore_index=True)
-        
-        if tick_row["date"].date() > self.strategy.context.last_daily_candle_datetime.date():
+        last_daily_candle_datetime = self.strategy.context.last_daily_candle_datetime
+        if last_daily_candle_datetime is None or tick_row["date"].date() > last_daily_candle_datetime.date():
             tick_row = self.daily_test_data.iloc[0] # Tomo la 1ra vela diaria del test
             self.daily_test_data = self.daily_test_data.iloc[1:].reset_index(drop=True) # Elimino del df de test la 1ra vela
             self.strategy.context.daily_candle_df = pd.concat([self.strategy.context.daily_candle_df, pd.DataFrame([tick_row])], ignore_index=True)
@@ -91,19 +92,73 @@ class LocalBacktester:
         self.strategy.broker.on_candle(tick)
         self.strategy.on_kline(tick)
 
-    def run_backtest(self):
+    def run_backtest(self, graph: RenderGraph | None = None):
         print(f"Starting backtest for {self.symbol} from {self.start_backtesting_date}")
         
         self.strategy.initialize_context()
 
+        if graph:
+            start_idx_4h = len(self.strategy.context.hourly_4_candle_df)
+            graph._current_idx_4h = start_idx_4h
+            if len(graph.four_hour_df) > 0:
+                last_hist = graph.four_hour_df.iloc[-1]["date"]
+                graph._current_idx_1d = graph._candle_idx(graph.daily_candle_df, last_hist, side="right")
+            threading.Thread(target=graph.show, daemon=True).start()
+            # wait for chart to be ready
+            import time; time.sleep(1)
+
+        prev_entry_status: dict = {}
+
         # Aquí se puede implementar la lógica de backtesting completa
         for _, row in self.hourly_4_test_data.iterrows():
+            candle_time = row["date"]
             tic_row = row.to_dict()
+
+            if graph:
+                if not graph.wait_next():
+                    break
+
             self.on_kline(tic_row)
+
+            if graph:
+                graph.advance_to(len(self.strategy.context.hourly_4_candle_df) - 1)
+
+                for entry in self.strategy.context.entries:
+                    eid = entry.client_order_id
+                    if eid is None:
+                        continue
+                    old = prev_entry_status.get(eid)
+                    if old is None:
+                        if entry.status == EntryStatus.NEW:
+                            graph.on_entry_placed(entry)
+                        elif entry.status == EntryStatus.FILLED:
+                            graph.on_entry_filled(entry, candle_time)
+                    elif old != entry.status:
+                        if entry.status == EntryStatus.FILLED:
+                            graph.on_entry_filled(entry, candle_time)
+                        elif entry.status == EntryStatus.TAKED:
+                            if old == EntryStatus.NEW:
+                                graph.on_entry_filled(entry, candle_time)
+                            graph.on_tp_hit(entry, candle_time)
+                        elif entry.status == EntryStatus.STOP_lOSS_BROKEN:
+                            if old == EntryStatus.NEW:
+                                graph.on_entry_filled(entry, candle_time)
+                            graph.on_sl_hit(entry, candle_time)
+
+                prev_entry_status = {
+                    e.client_order_id: e.status
+                    for e in self.strategy.context.entries if e.client_order_id
+                }
+
+            # Resetear contexto después de renderizar (disparado por la estrategia)
+            if getattr(self.strategy.context, '_pending_reset', False):
+                self.strategy.context._pending_reset = False
+                self.strategy.context.cancel_pending_entries(self.strategy.broker)
+                self.strategy.context.reset()
 
 
 if __name__ == "__main__":
-    start = datetime(2024, 7, 1)
+    start = datetime(2024, 8, 1)
     broker = BrokerFactory.get_broker(broker_name=AvailableBrokers.PAPER, testnet=False, test_order=True)
     fractal = Fractal(high=160000, low=47000, trend=Trend.BULLISH, start_date=start)
     
@@ -111,4 +166,5 @@ if __name__ == "__main__":
     strategy = IPDAStrategy(symbol=SYMBOL, broker=broker, context=context)
     broker.on_execution_report = strategy.on_order_status_change
     backtester = LocalBacktester(symbol=SYMBOL, start_backtesting_date=start, strategy=strategy)
-    backtester.run_backtest()
+    graph = RenderGraph(context=context, start_idx_4h=len(context.hourly_4_candle_df))
+    backtester.run_backtest(graph=graph)
