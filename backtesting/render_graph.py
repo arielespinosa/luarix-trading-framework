@@ -36,9 +36,10 @@ class RenderGraph:
         self._eql_objects: list = []
         self._eqh_drawn_ids: set = set()
         self._eql_drawn_ids: set = set()
-        self._show_ob = True
+        self._show_ob = False
         self._show_eqh = False
         self._show_eql = False
+        self._show_volume = False
         self._trades: dict = {}
         self._tp_count = 0
         self._sl_count = 0
@@ -86,12 +87,14 @@ class RenderGraph:
         self.chart.topbar.button("toggle_ob", "OB", toggle=True, func=self._on_toggle_ob, align="right")
         self.chart.topbar.button("toggle_eqh", "EQH", toggle=True, func=self._on_toggle_eqh, align="right")
         self.chart.topbar.button("toggle_eql", "EQL", toggle=True, func=self._on_toggle_eql, align="right")
+        self.chart.topbar.button("toggle_vol", "VOL", toggle=True, func=self._on_toggle_volume, align="right")
 
         df = self.get_active_df()
         hist = df.iloc[: self.get_active_idx()].rename(columns={"date": "time"})
         if not hist.empty:
             self.chart.set(hist)
-        self.chart.topbar["toggle_ob"].value = True
+        self.chart.topbar["toggle_ob"].value = False
+        self.chart.topbar["toggle_vol"].value = False
         self._draw_indicators()
         self._update_info()
         self._running = True
@@ -230,10 +233,10 @@ class RenderGraph:
             for eqh in self.context.equal_highs:
                 if eqh.second_index >= idx:
                     continue
-                eid = f"eh_{eqh.first_index}_{eqh.second_index}_{eqh.price}"
-                if eid in self._eqh_drawn_ids:
+                order_id = f"eh_{eqh.first_index}_{eqh.second_index}_{eqh.price}"
+                if order_id in self._eqh_drawn_ids:
                     continue
-                self._eqh_drawn_ids.add(eid)
+                self._eqh_drawn_ids.add(order_id)
                 t1 = eqh.first_time or self._bar_dt(eqh.first_index)
                 t2 = eqh.second_time or self._bar_dt(eqh.second_index)
                 if t1 is not None and t2 is not None:
@@ -244,10 +247,10 @@ class RenderGraph:
             for eql in self.context.equal_lows:
                 if eql.second_index >= idx:
                     continue
-                eid = f"el_{eql.first_index}_{eql.second_index}_{eql.price}"
-                if eid in self._eql_drawn_ids:
+                order_id = f"el_{eql.first_index}_{eql.second_index}_{eql.price}"
+                if order_id in self._eql_drawn_ids:
                     continue
-                self._eql_drawn_ids.add(eid)
+                self._eql_drawn_ids.add(order_id)
                 t1 = eql.first_time or self._bar_dt(eql.first_index)
                 t2 = eql.second_time or self._bar_dt(eql.second_index)
                 if t1 is not None and t2 is not None:
@@ -290,16 +293,16 @@ class RenderGraph:
 
     def draw_pending_entry(self, entry: Entry):
         with self._render_lock:
-            eid = entry.client_order_id
-            old = self._trades.get(eid)
+            order_id = entry.client_order_id
+            old = self._trades.get(order_id)
             if old and old.get("limit"):
                 try: old["limit"].delete()
                 except Exception: pass
             line = self.chart.horizontal_line(
                 entry.price, color="#64B5F6", width=1, style="dashed",
-                text=f"LMT {eid} ${entry.price:.2f}", axis_label_visible=True,
+                text=f"LMT ${entry.price:.2f}", axis_label_visible=True,
             )
-            self._trades[eid] = {
+            self._trades[order_id] = {
                 "entry": entry, "limit": line, "tp": None, "sl": None, "markers": [],
                 "fill_time": None, "tp_time": None, "sl_time": None,
             }
@@ -307,8 +310,8 @@ class RenderGraph:
 
     def draw_fill_entry(self, entry: Entry, candle_time):
         with self._render_lock:
-            eid = entry.client_order_id
-            td = self._trades.get(eid, {})
+            order_id = entry.client_order_id
+            td = self._trades.get(order_id, {})
             td.setdefault("entry", entry)
             td.setdefault("markers", [])
             if td.get("limit"):
@@ -316,17 +319,17 @@ class RenderGraph:
                 except Exception: pass
             marker = self.chart.marker(time=candle_time, position="below", shape="circle", color="#00BCD4", text=f"FILL ${entry.price:.2f}")
             tp_line = self.chart.horizontal_line(entry.tp_price, color="#089981", width=1, style="dashed",
-                text=f"TP_{eid}_${entry.tp_price:.2f}", axis_label_visible=True) if entry.tp_price else None
+                text=f"TP ${entry.tp_price:.2f}", axis_label_visible=True) if entry.tp_price else None
             sl_line = self.chart.horizontal_line(entry.sl_price, color="#F44336", width=1, style="dashed",
-                text=f"SL_{eid}_${entry.sl_price:.2f}", axis_label_visible=True) if entry.sl_price else None
+                text=f"SL ${entry.sl_price:.2f}", axis_label_visible=True) if entry.sl_price else None
             td.update({"limit": None, "tp": tp_line, "sl": sl_line, "fill_time": candle_time})
             td["markers"] = td.get("markers", []) + [marker]
-            self._trades[eid] = td
+            self._trades[order_id] = td
 
     def draw_tp_hit(self, entry: Entry, candle_time):
         with self._render_lock:
-            eid = entry.client_order_id
-            td = self._trades.get(eid, {})
+            order_id = entry.client_order_id
+            td = self._trades.get(order_id, {})
             td.setdefault("markers", [])
             for key in ("tp", "sl"):
                 if td.get(key):
@@ -339,8 +342,8 @@ class RenderGraph:
 
     def draw_sl_hit(self, entry: Entry, candle_time):
         with self._render_lock:
-            eid = entry.client_order_id
-            td = self._trades.get(eid, {})
+            order_id = entry.client_order_id
+            td = self._trades.get(order_id, {})
             td.setdefault("markers", [])
             for key in ("tp", "sl"):
                 if td.get(key):
@@ -355,15 +358,14 @@ class RenderGraph:
 
     def _redraw_trades(self):
         df = self.get_active_df()
-        for eid, td in list(self._trades.items()):
+        for order_id, td in list(self._trades.items()):
             entry = td.get("entry")
             if entry is None:
                 continue
-
             if entry.status == EntryStatus.NEW:
                 td["limit"] = self.chart.horizontal_line(
                     entry.price, color="#64B5F6", width=1, style="dashed",
-                    text=f"LMT {eid} ${entry.price:.2f}", axis_label_visible=True,
+                    text=f"LMT ${entry.price:.2f}", axis_label_visible=True,
                 )
 
             elif entry.status == EntryStatus.FILLED:
@@ -372,9 +374,9 @@ class RenderGraph:
                     td["markers"].append(self.chart.marker(time=df.iloc[idx]["date"], position="below",
                         shape="circle", color="#00BCD4", text=f"FILL ${entry.price:.2f}"))
                 td["tp"] = self.chart.horizontal_line(entry.tp_price, color="#089981", width=1, style="dashed",
-                    text=f"TP_{eid}_${entry.tp_price:.2f}", axis_label_visible=True) if entry.tp_price else None
+                    text=f"TP ${entry.tp_price:.2f}", axis_label_visible=True) if entry.tp_price else None
                 td["sl"] = self.chart.horizontal_line(entry.sl_price, color="#F44336", width=1, style="dashed",
-                    text=f"SL_{eid}_${entry.sl_price:.2f}", axis_label_visible=True) if entry.sl_price else None
+                    text=f"SL ${entry.sl_price:.2f}", axis_label_visible=True) if entry.sl_price else None
 
             elif entry.status == EntryStatus.TAKED:
                 idx_fill = self._candle_idx(df, td["fill_time"], side="right") - 1 if td["fill_time"] else -1
@@ -425,3 +427,8 @@ class RenderGraph:
             else:
                 self._delete_and_clear(self._eql_objects)
                 self._eql_drawn_ids.clear()
+
+    def _on_toggle_volume(self, _chart):
+        with self._render_lock:
+            self._show_volume = self.chart.topbar["toggle_vol"].value
+            self.chart.run_script(f'{self.chart.id}.volumeSeries.applyOptions({{visible: {"true" if self._show_volume else "false"}}})')
