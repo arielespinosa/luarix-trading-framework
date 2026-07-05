@@ -474,6 +474,13 @@ class PaperBroker(Broker):
         paper_order.transact_time = datetime.utcnow()
         paper_order.commission = paper_order.quantity * Decimal(str(self._commission))
 
+        notional = float(paper_order.quantity * price)
+        commission_quote = float(paper_order.commission * price)
+        if paper_order.side == OrderSide.BUY:
+            self._balance -= notional + commission_quote
+        else:
+            self._balance += notional - commission_quote
+
         self.state.filled_orders.append(paper_order)
         self._emit(ExecutionReportFactory.fill(paper_order))
 
@@ -514,6 +521,13 @@ class PaperBroker(Broker):
         order.transact_time = candle.close_time
         order.cumulative_quote_qty = order.quantity * fill_price
         order.commission = order.quantity * Decimal(str(self._commission))
+
+        notional = float(order.quantity * fill_price)
+        commission_quote = float(order.commission * fill_price)
+        if order.side == OrderSide.BUY:
+            self._balance -= notional + commission_quote
+        else:
+            self._balance += notional - commission_quote
 
         if order in self.state.pending_orders:
             self.state.pending_orders.remove(order)

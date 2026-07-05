@@ -21,6 +21,7 @@ class RenderGraph:
         self.context = context
         self._start_idx_4h = start_idx_4h
         self._current_idx_4h = start_idx_4h
+        self._initial_capital = context.capital
 
         self.chart: Chart | None = None
         self._current_tf = "1d"
@@ -80,6 +81,8 @@ class RenderGraph:
 
         self.chart.topbar.textbox("symbol", f"{self.context.symbol}")
         self.chart.topbar.textbox("date", "-")
+        self.chart.topbar.textbox("capital", "Bal: $0.00")
+        self.chart.topbar.textbox("pnl", "PnL: $0.00")
         self.chart.topbar.textbox("stats", "TP:0  SL:0  WR:0%")
         self.chart.topbar.button("tf_1d", "[1d]", func=lambda c: self._switch_tf("1d"))
         self.chart.topbar.button("tf_4h", "4h", func=lambda c: self._switch_tf("4h"))
@@ -94,7 +97,7 @@ class RenderGraph:
         if not hist.empty:
             self.chart.set(hist)
         self.chart.topbar["toggle_ob"].value = False
-        self.chart.topbar["toggle_vol"].value = False
+        self.chart.topbar["toggle_vol"].value = True
         self._draw_indicators()
         self._update_info()
         self._running = True
@@ -172,8 +175,12 @@ class RenderGraph:
         self._update_stats()
 
     def _update_stats(self):
+        cap = self.context.capital
+        pnl = cap - self._initial_capital
         total = self._tp_count + self._sl_count
         wr = round(self._tp_count / total * 100) if total > 0 else 0
+        self.chart.topbar["capital"].set(f"Bal: ${cap:,.2f}")
+        self.chart.topbar["pnl"].set(f"PnL: ${pnl:+,.2f}")
         self.chart.topbar["stats"].set(f"TP:{self._tp_count}  SL:{self._sl_count}  WR:{wr}%")
 
     # ── TF switch ───────────────────────────────────────────────────────

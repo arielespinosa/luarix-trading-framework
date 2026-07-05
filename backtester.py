@@ -92,6 +92,10 @@ class LocalBacktester:
         self.strategy.broker.on_candle(tick)
         self.strategy.on_kline(tick)
 
+        # Sincronizar capital del contexto con el balance actual del broker
+        balance = self.strategy.broker.get_balance()
+        self.strategy.context.capital = balance.get("USDT", self.strategy.context.capital)
+
     def run_backtest(self, graph: RenderGraph | None = None):
         print(f"Starting backtest for {self.symbol} from {self.start_backtesting_date}")
         
