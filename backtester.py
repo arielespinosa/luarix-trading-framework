@@ -76,8 +76,8 @@ class LocalBacktester:
     def __update_context_with_historical_data__(self, tick_row: dict):
         # Actualizar el contexto de la estrategia con los datos históricos
         self.strategy.context.hourly_4_candle_df = pd.concat([self.strategy.context.hourly_4_candle_df, pd.DataFrame([tick_row])], ignore_index=True)
-        
-        if tick_row["date"].date() > self.strategy.context.last_daily_candle_datetime.date():
+        last_daily_candle_datetime = self.strategy.context.last_daily_candle_datetime
+        if last_daily_candle_datetime is None or tick_row["date"].date() > last_daily_candle_datetime.date():
             tick_row = self.daily_test_data.iloc[0] # Tomo la 1ra vela diaria del test
             self.daily_test_data = self.daily_test_data.iloc[1:].reset_index(drop=True) # Elimino del df de test la 1ra vela
             self.strategy.context.daily_candle_df = pd.concat([self.strategy.context.daily_candle_df, pd.DataFrame([tick_row])], ignore_index=True)
@@ -137,8 +137,12 @@ class LocalBacktester:
                         if entry.status == EntryStatus.FILLED:
                             graph.on_entry_filled(entry, candle_time)
                         elif entry.status == EntryStatus.TAKED:
+                            if old == EntryStatus.NEW:
+                                graph.on_entry_filled(entry, candle_time)
                             graph.on_tp_hit(entry, candle_time)
                         elif entry.status == EntryStatus.STOP_lOSS_BROKEN:
+                            if old == EntryStatus.NEW:
+                                graph.on_entry_filled(entry, candle_time)
                             graph.on_sl_hit(entry, candle_time)
 
                 prev_entry_status = {
@@ -146,9 +150,15 @@ class LocalBacktester:
                     for e in self.strategy.context.entries if e.client_order_id
                 }
 
+            # Resetear contexto después de renderizar (disparado por la estrategia)
+            if getattr(self.strategy.context, '_pending_reset', False):
+                self.strategy.context._pending_reset = False
+                self.strategy.context.cancel_pending_entries(self.strategy.broker)
+                self.strategy.context.reset()
+
 
 if __name__ == "__main__":
-    start = datetime(2024, 7, 1)
+    start = datetime(2024, 8, 1)
     broker = BrokerFactory.get_broker(broker_name=AvailableBrokers.PAPER, testnet=False, test_order=True)
     fractal = Fractal(high=160000, low=47000, trend=Trend.BULLISH, start_date=start)
     

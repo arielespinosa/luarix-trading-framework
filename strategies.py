@@ -158,14 +158,12 @@ class IPDAStrategy(TradingStrategy):
                     entry.end = datetime.fromtimestamp(msg["T"] / 1000)
                     self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
                     print("Entrada toco TP")
-                    exit()
                 elif str(msg["i"]) == str(entry.oco_sl_order_id):
                     # SL ejecutado
                     entry.status = EntryStatus.STOP_lOSS_BROKEN
                     entry.end = datetime.fromtimestamp(msg["T"] / 1000)
                     self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
                     print("Entrada toco SL")
-                    exit()
                 else:
                     return  # ID desconocido dentro del OCO
 
@@ -175,8 +173,8 @@ class IPDAStrategy(TradingStrategy):
                     for e in self.context.entries
                 )
                 if self.context.amount_taked_entries == 1 or all_closed:
-                    self.context.cancel_pending_entries(self.broker)
-                    self.context.reset()
+                    # Señal para que el backtester limpie después de renderizar el evento
+                    self.context._pending_reset = True
                     
             else:
                 # Es la entrada original que el precio tocó y se realizó la compra. Seteo el SL y el TP

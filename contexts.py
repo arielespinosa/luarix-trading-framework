@@ -102,89 +102,11 @@ class StrategyContext:
     entry_40: Entry | None = None
     entry_last_30: Entry | None = None
 
-    @property
-    def trend(self) -> Trend | None:
-        return self.fractal.trend
-    
-    @property
-    def amount_of_entries(self):
-        total = 0
-        if self.entry_first_30:
-            total += 1
-        if self.entry_40:
-            total += 1
-        if self.entry_last_30:
-            total += 1
-        return total
-    
-    @property
-    def amount_waiting_entries(self):
-        total = 0
-        for entry in self.entries:
-            if entry.status == EntryStatus.WAITING:
-                total += 1
-        return total
-    
-    @property
-    def amount_filled_entries(self):
-        total = 0
-        for entry in self.entries:
-            if entry.status == EntryStatus.FILLED:
-                total += 1
-        return total
-    
-    @property
-    def amount_taked_entries(self):
-        total = 0
-        for entry in self.entries:
-            if entry.status in [EntryStatus.TAKED]:
-                total += 1
-        return total
-    
-    @property
-    def entries(self) -> List[Entry] | List:
-        entries = []
-        if self.entry_first_30:
-            entries.append(self.entry_first_30)
-        if self.entry_40:
-            entries.append(self.entry_40)
-        if self.entry_last_30:
-            entries.append(self.entry_last_30)
-        return entries
-
     def get_entry(self, exchange_order_id: str) -> Entry | None:
         for entry in self.entries:
             if str(entry.exchange_order_id) == str(exchange_order_id):
                 return entry
         return None
-
-    def cancel_pending_entries(self, broker: Broker):
-        for entry in self.entries:
-            if entry.status == EntryStatus.NEW:
-                broker.cancel_order(entry.symbol, entry.exchange_order_id)
-
-    def initialize(self):
-        raise NotImplementedError("This method should be implemented in subclasses.")
-    
-    def reset(self):
-        # El contexto macro (annual/semester) se preserva — sigue siendo válido
-        # Se limpia la estructura IPDA y las entradas para el próximo ciclo
-        # last_daily_candle_datetime = None fuerza un refresco IPDA en el próximo tick 4H
-        self.last_daily_candle_datetime = None
-        self.atr = None
-        self.bos.clear()
-        self.choch.clear()
-        self.order_blocks.clear()
-        self.fair_value_gaps.clear()
-        self.equal_highs.clear()
-        self.equal_lows.clear()
-        self.trend_zones.clear()
-        self.primary_highs.clear()
-        self.primary_lows.clear()
-        self.entry_first_30 = None
-        self.entry_40 = None
-        self.entry_last_30 = None
-        
 
 @dataclass
 class IPDAStrategyContext(StrategyContext):
@@ -208,7 +130,7 @@ class IPDAStrategyContext(StrategyContext):
     def amount_waiting_entries(self):
         total = 0
         for entry in self.entries:
-            if entry.status == EntryStatus.WAITING:
+            if entry.status == EntryStatus.NEW:
                 total += 1
         return total
     
@@ -239,6 +161,33 @@ class IPDAStrategyContext(StrategyContext):
             entries.append(self.entry_last_30)
         return entries
 
+    def cancel_pending_entries(self, broker: Broker):
+        for entry in self.entries:
+            if entry.status == EntryStatus.NEW:
+                broker.cancel_order(entry.symbol, entry.exchange_order_id)
+
+    def initialize(self):
+        fractal_start_date = self.fractal.start_date
+        self.update_annual_high_and_low(start=fractal_start_date)
+        self.update_semester_high_and_low(start=fractal_start_date)
+        self.update_market_structure()
+
+    def reset(self):
+        self.last_daily_candle_datetime = None
+        self.atr = None
+        self.bos.clear()
+        self.choch.clear()
+        self.order_blocks.clear()
+        self.fair_value_gaps.clear()
+        self.equal_highs.clear()
+        self.equal_lows.clear()
+        self.trend_zones.clear()
+        self.primary_highs.clear()
+        self.primary_lows.clear()
+        self.entry_first_30 = None
+        self.entry_40 = None
+        self.entry_last_30 = None
+
     def update_annual_high_and_low(self, start: datetime):
         current_year_df = self.daily_candle_df[self.daily_candle_df["date"].dt.year == start.year]
         self.annual_high = max(current_year_df["high"])
@@ -261,43 +210,6 @@ class IPDAStrategyContext(StrategyContext):
 
     def update_market_structure(self):
         initialize_ipda_target_elements(self)
-
-    def initialize(self):
-        fractal_start_date = self.fractal.start_date
-
-        # 1. Marcar alto y bajo anual
-        self.update_annual_high_and_low(start=fractal_start_date)
-
-        # 2. Marcar alto y bajo semestral.
-        self.update_semester_high_and_low(start=fractal_start_date)
-
-        # 4. Inicializar estructura de mercado
-        self.update_market_structure()
-
-    def cancel_pending_entries(self, broker: Broker):
-        for entry in self.entries:
-            if entry.status == EntryStatus.WAITING:
-                broker.cancel_order(entry.symbol, entry.exchange_order_id)
-
-    def reset(self):
-        # El contexto macro (annual/semester) se preserva — sigue siendo válido
-        # Se limpia la estructura IPDA y las entradas para el próximo ciclo
-        # last_daily_candle_datetime = None fuerza un refresco IPDA en el próximo tick 4H
-        self.last_daily_candle_datetime = None
-        self.atr = None
-        self.bos.clear()
-        self.choch.clear()
-        self.order_blocks.clear()
-        self.fair_value_gaps.clear()
-        self.equal_highs.clear()
-        self.equal_lows.clear()
-        self.trend_zones.clear()
-        self.primary_highs.clear()
-        self.primary_lows.clear()
-        self.entry_first_30 = None
-        self.entry_40 = None
-        self.entry_last_30 = None
-        
 
 def initialize_ipda_target_elements(context: StrategyContext):
     df = context.daily_candle_df
