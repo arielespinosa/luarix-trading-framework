@@ -7,12 +7,14 @@ import pandas as pd
 
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.core.models.market import Candle, Fractal
+from app.core.models.signals import Side
 from app.tradingview.types import Trend
 from data_downloader import download_data, resample_from_months
 from config import settings
 from contexts import EntryStatus, IPDAStrategyContext
 from strategies import IPDAStrategy, TradingStrategy
 from backtesting.render_graph import RenderGraph
+from backtesting.stats import BacktestStats
 
 
 BASE_DATA_PATH = "backtests_data"
@@ -98,8 +100,14 @@ class LocalBacktester:
 
     def run_backtest(self, graph: RenderGraph | None = None):
         print(f"Starting backtest for {self.symbol} from {self.start_backtesting_date}")
-        
+
         self.strategy.initialize_context()
+
+        stats = BacktestStats(
+            initial_capital=self.strategy.context.capital,
+            symbol=self.symbol,
+            start_time=self.hourly_4_test_data.iloc[0]["date"],
+        )
 
         if graph:
             start_idx_4h = len(self.strategy.context.hourly_4_candle_df)
@@ -108,7 +116,6 @@ class LocalBacktester:
                 last_hist = graph.four_hour_df.iloc[-1]["date"]
                 graph._current_idx_1d = graph._candle_idx(graph.daily_candle_df, last_hist, side="right")
             threading.Thread(target=graph.show, daemon=True).start()
-            # wait for chart to be ready
             import time; time.sleep(1)
 
         prev_entry_status: dict = {}
@@ -124,41 +131,73 @@ class LocalBacktester:
 
             self.on_kline(tic_row)
 
+            # Actualizar capital
+            balance = self.strategy.broker.get_balance()
+            capital = balance.get("USDT", self.strategy.context.capital)
+            stats.update_capital(capital, candle_time)
+
             if graph:
                 graph.advance_to(len(self.strategy.context.hourly_4_candle_df) - 1)
 
-                for entry in self.strategy.context.entries:
-                    eid = entry.client_order_id
-                    if eid is None:
-                        continue
-                    old = prev_entry_status.get(eid)
-                    if old is None:
-                        if entry.status == EntryStatus.NEW:
+            # Seguimiento de entradas por estado para las STATS
+            for entry in self.strategy.context.entries:
+                eid = entry.client_order_id
+                if eid is None:
+                    continue
+                old = prev_entry_status.get(eid)
+                direction = "LONG" if entry.side == Side.BUY else "SHORT"
+
+                if old is None:
+                    if entry.status == EntryStatus.NEW:
+                        stats.on_signal(eid, direction, candle_time)
+                        if graph:
                             graph.on_entry_placed(entry)
-                        elif entry.status == EntryStatus.FILLED:
+                    elif entry.status == EntryStatus.FILLED:
+                        stats.on_fill(eid, entry.price,
+                                      entry.tp_price or 0, entry.sl_price or 0,
+                                      candle_time, entry.quantity, direction)
+                        if graph:
                             graph.on_entry_filled(entry, candle_time)
-                    elif old != entry.status:
-                        if entry.status == EntryStatus.FILLED:
+                elif old != entry.status:
+                    if entry.status == EntryStatus.FILLED:
+                        stats.on_fill(eid, entry.price,
+                                      entry.tp_price or 0, entry.sl_price or 0,
+                                      candle_time, entry.quantity, direction)
+                        if graph:
                             graph.on_entry_filled(entry, candle_time)
-                        elif entry.status == EntryStatus.TAKED:
-                            if old == EntryStatus.NEW:
+                    elif entry.status == EntryStatus.TAKED:
+                        if old == EntryStatus.NEW:
+                            stats.on_fill(eid, entry.price,
+                                          entry.tp_price or 0, entry.sl_price or 0,
+                                          candle_time, entry.quantity, direction)
+                            if graph:
                                 graph.on_entry_filled(entry, candle_time)
+                        stats.on_tp_hit(eid, entry.tp_price or entry.price, candle_time)
+                        if graph:
                             graph.on_tp_hit(entry, candle_time)
-                        elif entry.status == EntryStatus.STOP_lOSS_BROKEN:
-                            if old == EntryStatus.NEW:
+                    elif entry.status == EntryStatus.STOP_lOSS_BROKEN:
+                        if old == EntryStatus.NEW:
+                            stats.on_fill(eid, entry.price,
+                                          entry.tp_price or 0, entry.sl_price or 0,
+                                          candle_time, entry.quantity, direction)
+                            if graph:
                                 graph.on_entry_filled(entry, candle_time)
+                        stats.on_sl_hit(eid, entry.sl_price or entry.price, candle_time)
+                        if graph:
                             graph.on_sl_hit(entry, candle_time)
 
-                prev_entry_status = {
-                    e.client_order_id: e.status
-                    for e in self.strategy.context.entries if e.client_order_id
-                }
+                prev_entry_status[eid] = entry.status
 
             # Resetear contexto después de renderizar (disparado por la estrategia)
             if getattr(self.strategy.context, '_pending_reset', False):
                 self.strategy.context._pending_reset = False
                 self.strategy.context.cancel_pending_entries(self.strategy.broker)
                 self.strategy.context.reset()
+
+        stats.finish()
+
+        print(stats.summary())
+        print("Backtest finalizado")
 
 
 if __name__ == "__main__":
