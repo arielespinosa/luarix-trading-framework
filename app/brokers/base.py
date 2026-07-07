@@ -16,6 +16,7 @@ class Broker(ABC):
     Abstract base class for implementing a broker interface. 
     Brokers are responsible for handling connections, managing orders, and retrieving market data.
     """
+    on_kline: Callable
     on_execution_report: Callable
     market_data_provider: MarketDataProvider
     account_data_provider: AccountDataProvider 

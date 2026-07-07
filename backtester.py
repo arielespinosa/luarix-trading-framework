@@ -35,20 +35,21 @@ class LocalBacktester:
         self.__setup__()
         
     def __setup__(self):
-        # Descargar los datos históricos de Binance si no existen localmente
-        output_dir = os.path.join(BASE_DATA_PATH, self.symbol)
-        if not os.path.exists(output_dir):
-            os.makedirs(output_dir, exist_ok=True)
-            download_data(self.symbol, start=settings.START, output=output_dir)
-            df_6M = resample_from_months(monthly_file=os.path.join(output_dir, "1M.csv"), timeframe="6M")
-            df_12M = resample_from_months(monthly_file=os.path.join(output_dir, "1M.csv"), timeframe="12M")
-            df_6M.to_csv(os.path.join(output_dir, "6M.csv"), index=False)
-            df_12M.to_csv(os.path.join(output_dir, "12M.csv"), index=False)
-        
+        # Ver si esto se puede quitar TODO: Ariel
+        # output_dir = os.path.join(BASE_DATA_PATH, self.symbol)
+        # if not os.path.exists(output_dir):
+        #     os.makedirs(output_dir, exist_ok=True)
+        #     download_data(self.symbol, start=settings.START, output=output_dir)
+        #     df_6M = resample_from_months(monthly_file=os.path.join(output_dir, "1M.csv"), timeframe="6M")
+        #     df_12M = resample_from_months(monthly_file=os.path.join(output_dir, "1M.csv"), timeframe="12M")
+        #     df_6M.to_csv(os.path.join(output_dir, "6M.csv"), index=False)
+        #     df_12M.to_csv(os.path.join(output_dir, "12M.csv"), index=False)
+
         # Cargar datos completos de las velas
-        self.hourly_4_data = self.__load_hourly_4_data__()
-        self.daily_data = self.__load_daily_data__()
-        
+        broker = self.strategy.broker
+        self.hourly_4_data = broker.get_historical_data(self.symbol, "4h")
+        self.daily_data = broker.get_historical_data(self.symbol, "1d")
+
         # Cargar datos que simulan el futuro del backtesting, es decir, los datos que se van a ir consumiendo durante el backtesting
         self.hourly_4_test_data = self.hourly_4_data[self.hourly_4_data["date"] > self.start_backtesting_date]
         self.daily_test_data = self.daily_data[self.daily_data["date"] > self.start_backtesting_date]
@@ -57,24 +58,6 @@ class LocalBacktester:
         self.strategy.context.hourly_4_candle_df = self.hourly_4_data[self.hourly_4_data["date"] <= self.start_backtesting_date]
         self.strategy.context.daily_candle_df = self.daily_data[self.daily_data["date"] <= self.start_backtesting_date]
    
-    def __load_data__(self, fpath):
-        df = pd.read_csv(fpath)
-        lwc_df = df.copy()
-
-        if 'Unnamed: 0' in lwc_df.columns:
-            lwc_df = lwc_df.drop(columns='Unnamed: 0')
-
-        lwc_df["date"] = (pd.to_datetime(lwc_df["date"], utc=True).dt.tz_localize(None))
-        return lwc_df
-    
-    def __load_daily_data__(self):
-        fpath = f"{BASE_DATA_PATH}/{self.symbol}/1d.csv"
-        return self.__load_data__(fpath)
-
-    def __load_hourly_4_data__(self):
-        fpath = f"{BASE_DATA_PATH}/{self.symbol}/4h.csv"
-        return self.__load_data__(fpath)
-
     def __update_context_with_historical_data__(self, tick_row: dict):
         # Actualizar el contexto de la estrategia con los datos históricos
         self.strategy.context.hourly_4_candle_df = pd.concat([self.strategy.context.hourly_4_candle_df, pd.DataFrame([tick_row])], ignore_index=True)
@@ -92,10 +75,16 @@ class LocalBacktester:
         # Valorar la estrategia
         tick = Candle.from_dataframe_row(symbol=self.strategy.symbol, timeframe="4h", row=tick_row)
         self.strategy.broker.on_candle(tick)
-        self.strategy.on_kline(tick)
+
+        broker = self.strategy.broker
+        if broker.on_kline:
+            broker.on_kline(tick)
+        else:
+            print("Warning: Broker no tiene on_kline callback set.")
+            self.strategy.on_kline(tick)
 
         # Sincronizar capital del contexto con el balance actual del broker
-        balance = self.strategy.broker.get_balance()
+        balance = broker.get_balance()
         self.strategy.context.capital = balance.get("USDT", self.strategy.context.capital)
 
     def run_backtest(self, graph: RenderGraph | None = None):
@@ -202,12 +191,18 @@ class LocalBacktester:
 
 if __name__ == "__main__":
     start = datetime(2024, 8, 1)
+
     broker = BrokerFactory.get_broker(broker_name=AvailableBrokers.PAPER, testnet=False, test_order=True)
+    broker.load_csv(SYMBOL, "4h", f"{BASE_DATA_PATH}/{SYMBOL}/4h.csv")
+    broker.load_csv(SYMBOL, "1d", f"{BASE_DATA_PATH}/{SYMBOL}/1d.csv")
+
     fractal = Fractal(high=160000, low=47000, trend=Trend.BULLISH, start_date=start)
-    
-    context = IPDAStrategyContext(symbol=SYMBOL, capital=10000, start=start, fractal = fractal)    
+
+    context = IPDAStrategyContext(symbol=SYMBOL, capital=10000, start=start, fractal=fractal)
     strategy = IPDAStrategy(symbol=SYMBOL, broker=broker, context=context)
     broker.on_execution_report = strategy.on_order_status_change
+    broker.on_kline = strategy.on_kline
+
     backtester = LocalBacktester(symbol=SYMBOL, start_backtesting_date=start, strategy=strategy)
     graph = RenderGraph(context=context, start_idx_4h=len(context.hourly_4_candle_df))
     backtester.run_backtest(graph=graph)

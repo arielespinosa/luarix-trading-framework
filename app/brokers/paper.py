@@ -270,17 +270,42 @@ class PaperBroker(Broker):
 
     def __init__(
         self,
-        tickers: pd.DataFrame = None,
         initial_balance: float = 10_000.0,
         commission: float = 0.001,
         on_execution_report=None,
+        on_kline=None,
     ):
         self.state = EngineState()
-        self.tickers = tickers
         self._balance = initial_balance
         self._commission = commission
         self._last_close: float = 0.0
         self.on_execution_report = on_execution_report
+        self.on_kline = on_kline
+        self._candles: dict[str, dict[str, pd.DataFrame]] = {}
+
+    # ── Carga de datos históricos ────────────────────────────────────────────
+
+    def load_csv(self, symbol: str, timeframe: str, filepath: str):
+        """Carga velas desde un CSV y las almacena internamente."""
+        df = pd.read_csv(filepath)
+        if 'Unnamed: 0' in df.columns:
+            df = df.drop(columns='Unnamed: 0')
+        df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_localize(None)
+        self._candles.setdefault(symbol, {})[timeframe] = df
+
+    def get_historical_data(self, symbol: str, timeframe: str,
+                            start: datetime | None = None,
+                            limit: int | None = None) -> pd.DataFrame:
+        """Devuelve velas históricas almacenadas."""
+        df = self._candles.get(symbol, {}).get(timeframe)
+        if df is None:
+            return pd.DataFrame()
+        result = df.copy()
+        if start is not None:
+            result = result[result["date"] >= start]
+        if limit is not None:
+            result = result.head(limit)
+        return result
 
     # ── Broker ABC: conexión y mercado ────────────────────────────────────────
 

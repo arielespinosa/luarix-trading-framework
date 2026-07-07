@@ -85,6 +85,7 @@ class IPDAStrategy(TradingStrategy):
             
             # Si la vela es del nuevo día, marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
             if tick.open_time == self.context.last_daily_candle_datetime:
+                print("Nueva vela diaria, actualizando elementos de liquidez del IPDA")
                 self.update_context()
             
             # Calcular el score y decidir si crear entradas o no
