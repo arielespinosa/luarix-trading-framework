@@ -71,11 +71,37 @@ class IPDAStrategy(TradingStrategy):
         # 1. Chequear si la data no ha roto los límites del fractal
         return tick_broke_fractal(tick, self.context.fractal)
     
+    def _update_context_with_candle(self, tick: Candle):
+        tick_dict = {
+            "date": tick.open_time,
+            "open": tick.open,
+            "high": tick.high,
+            "low": tick.low,
+            "close": tick.close,
+            "volume": tick.volume,
+        }
+        self.context.hourly_4_candle_df = pd.concat(
+            [self.context.hourly_4_candle_df, pd.DataFrame([tick_dict])],
+            ignore_index=True
+        )
+        last_daily = self.context.last_daily_candle_datetime
+        if last_daily is None or tick.open_time.date() > last_daily.date():
+            start = last_daily or self.context.daily_candle_df.iloc[-1]["date"]
+            daily_df = self.broker.get_historical_data(self.symbol, "1d", start=start)
+            daily_row = daily_df.iloc[1] if len(daily_df) > 1 else (daily_df.iloc[0] if len(daily_df) > 0 else None)
+            if daily_row is not None:
+                self.context.daily_candle_df = pd.concat(
+                    [self.context.daily_candle_df, pd.DataFrame([daily_row])],
+                    ignore_index=True
+                )
+                self.context.last_daily_candle_datetime = daily_row["date"]
+
     def on_kline(self, tick):
-        self._last_candle = tick
         print(f"Recibido {tick}")
-        #print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} H: {tick.high} L: {tick.low} C: {tick.close} V: {tick.volume}")
-        return
+        
+        self._last_candle = tick
+        self._update_context_with_candle(tick)
+
         # 1. Chequear condicion de parada de la estrategia (si el precio rompió el fractal)
         if self.stop_condition(tick):
             self.status = StrategyStatus.STOPPED
