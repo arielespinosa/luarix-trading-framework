@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import TYPE_CHECKING, Optional
+from time import sleep
+from typing import TYPE_CHECKING, Callable, Optional
 
 import pandas as pd
 
@@ -271,9 +272,10 @@ class PaperBroker(Broker):
     def __init__(
         self,
         initial_balance: float = 10_000.0,
-        commission: float = 0.001,
-        on_execution_report=None,
-        on_kline=None,
+        commission: float = 0.001, 
+        on_kline: Callable | None = None,
+        on_execution_report: Callable | None = None, 
+        speed: int = 1,     
     ):
         self.state = EngineState()
         self._balance = initial_balance
@@ -282,6 +284,7 @@ class PaperBroker(Broker):
         self.on_execution_report = on_execution_report
         self.on_kline = on_kline
         self._candles: dict[str, dict[str, pd.DataFrame]] = {}
+        self.speed = speed
 
     # ── Carga de datos históricos ────────────────────────────────────────────
 
@@ -293,9 +296,13 @@ class PaperBroker(Broker):
         df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_localize(None)
         self._candles.setdefault(symbol, {})[timeframe] = df
 
-    def get_historical_data(self, symbol: str, timeframe: str,
-                            start: datetime | None = None,
-                            limit: int | None = None) -> pd.DataFrame:
+    def get_historical_data(
+            self, 
+            symbol: str, 
+            timeframe: str,
+            start: datetime | None = None,
+            limit: int | None = None
+        ) -> pd.DataFrame:
         """Devuelve velas históricas almacenadas."""
         df = self._candles.get(symbol, {}).get(timeframe)
         if df is None:
@@ -475,6 +482,7 @@ class PaperBroker(Broker):
 
     # ── Backtesting ───────────────────────────────────────────────────────────
 
+    # Este es el viejo que se debe borrar porque se llama desde el backtester
     def on_candle(self, candle: Candle):
         """Avanza la simulación con una nueva vela. Llama a esto en cada tick del backtest."""
         self._last_close = float(candle.close)
@@ -486,6 +494,25 @@ class PaperBroker(Broker):
                     filled_any = True
             if not filled_any:
                 break
+    
+    # Este es el nuevo correcto que se ejecuta internamente 
+    def __on_candle__(self, symbol:str, interval:str, tick: pd.Series):
+        """Avanza la simulación con una nueva vela. Llama a esto en cada tick del backtest."""
+        candle = Candle.from_dataframe_row(symbol=symbol, timeframe=interval, row=tick)
+        self._last_close = float(candle.close)
+
+        # Check if current tick activate any pending order
+        while True:
+            filled_any = False
+            for order in list(self.state.pending_orders):
+                if self._filled(order, candle):
+                    self._fill(order, candle)
+                    filled_any = True
+            if not filled_any:
+                break
+        
+        # Submit tick to strategy.on_kline simulating websockets
+        self.on_kline(tick=tick)
 
     # ── Simulación interna ────────────────────────────────────────────────────
 
@@ -578,3 +605,13 @@ class PaperBroker(Broker):
     def _emit(self, report):
         if self.on_execution_report:
             self.on_execution_report(report)
+
+    # ── Simulación de websocket de velas ────────────────────────────────────────
+    def start_simulation(self, symbol:str, interval:str, start:datetime, limit:int | None = None):
+        if not (self.on_kline and callable(self.on_kline)) or \
+           not (self.on_execution_report and callable(self.on_execution_report)):
+            raise ValueError("on_kline and on_execution_report cant be None and must be callable")
+        operative_dataframe = self.get_historical_data(symbol=symbol, timeframe=interval, start=start, limit=limit)
+        for _, tick in operative_dataframe.iterrows():
+            self.__on_candle__(symbol=symbol, interval=interval, tick=tick)
+            sleep(self.speed)

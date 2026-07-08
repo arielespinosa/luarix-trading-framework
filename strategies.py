@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
+from time import sleep
 
 import pandas as pd
 
@@ -70,10 +71,11 @@ class IPDAStrategy(TradingStrategy):
         # 1. Chequear si la data no ha roto los límites del fractal
         return tick_broke_fractal(tick, self.context.fractal)
     
-    def on_kline(self, tick: Candle):
+    def on_kline(self, tick):
         self._last_candle = tick
-        print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} H: {tick.high} L: {tick.low} C: {tick.close} V: {tick.volume}")
-
+        print(f"Recibido {tick}")
+        #print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} H: {tick.high} L: {tick.low} C: {tick.close} V: {tick.volume}")
+        return
         # 1. Chequear condicion de parada de la estrategia (si el precio rompió el fractal)
         if self.stop_condition(tick):
             self.status = StrategyStatus.STOPPED

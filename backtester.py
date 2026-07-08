@@ -6,6 +6,7 @@ import os
 import pandas as pd
 
 from app.brokers.factory import AvailableBrokers, BrokerFactory
+from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle, Fractal
 from app.core.models.signals import Side
 from app.tradingview.types import Trend
@@ -26,11 +27,13 @@ class LocalBacktester:
     start_backtesting_date: datetime
     daily_data: pd.DataFrame
     hourly_4_data: pd.DataFrame
+    broker: PaperBroker
 
-    def __init__(self, symbol: str, start_backtesting_date: datetime, strategy: TradingStrategy):
+    def __init__(self, symbol: str, start_backtesting_date: datetime, strategy: TradingStrategy, broker: PaperBroker):
         self.symbol = symbol
         self.start_backtesting_date = start_backtesting_date
         self.strategy = strategy
+        self.broker = broker
 
         self.__setup__()
         
@@ -90,6 +93,9 @@ class LocalBacktester:
     def run_backtest(self, graph: RenderGraph | None = None):
         print(f"Starting backtest for {self.symbol} from {self.start_backtesting_date}")
 
+        self.broker.start_simulation(symbol=SYMBOL, interval="4h", start=self.start_backtesting_date)
+
+        exit()
         self.strategy.initialize_context()
 
         stats = BacktestStats(
@@ -203,6 +209,6 @@ if __name__ == "__main__":
     broker.on_execution_report = strategy.on_order_status_change
     broker.on_kline = strategy.on_kline
 
-    backtester = LocalBacktester(symbol=SYMBOL, start_backtesting_date=start, strategy=strategy)
+    backtester = LocalBacktester(symbol=SYMBOL, start_backtesting_date=start, strategy=strategy, broker=broker)
     graph = RenderGraph(context=context, start_idx_4h=len(context.hourly_4_candle_df))
     backtester.run_backtest(graph=graph)

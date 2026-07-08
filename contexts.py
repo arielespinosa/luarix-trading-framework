@@ -107,6 +107,9 @@ class StrategyContext:
             if str(entry.exchange_order_id) == str(exchange_order_id):
                 return entry
         return None
+    
+    def initialize(self):
+        raise NotImplementedError()
 
 @dataclass
 class IPDAStrategyContext(StrategyContext):
@@ -210,6 +213,7 @@ class IPDAStrategyContext(StrategyContext):
 
     def update_market_structure(self):
         initialize_ipda_target_elements(self)
+
 
 def initialize_ipda_target_elements(context: StrategyContext):
     df = context.daily_candle_df

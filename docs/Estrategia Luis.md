@@ -1,3 +1,77 @@
+Estrategia IPDA Luis
+
+1. Filosofía principal del sistema
+La estrategia NO busca predecir el mercado. Busca explotar desequilibrios probabilísticos derivados de:
+● Liquidez institucional
+● Volatilidad extrema
+● Contexto temporal HTF
+● Timing reactivo
+El objetivo es construir un sistema con ventaja estadística repetible, no un bot que adivine el precio.
+2. Contexto temporal macro
+La estrategia utiliza una estructura temporal anual/semestral:
+● Primer semestre: alto y bajo de la vela semestral.
+● Segundo semestre: alto y bajo de la vela anual.
+Esto permite determinar:
+● Dirección dominante
+● Intención institucional
+● Probabilidad direccional
+La lógica no es predictiva; es contextual y probabilística.
+3. Temporalidad mensual
+En mensual no se buscan entradas. Se construye un mapa institucional del mercado. Se marcan:
+● Order Blocks de fractales
+● Oferta (alto del fractal)
+● Demanda (bajo del fractal)
+Estas zonas funcionan como referencias institucionales HTF.
+4. Temporalidad diaria
+La temporalidad diaria es el núcleo operativo del sistema. Se identifican:
+● Altos iguales
+● Bajos iguales
+● Fractales relevantes
+● Liquidez cercana
+Indicadores principales:
+● BB50 Volumen Oscillator
+5. Lógica direccional
+La dirección HTF filtra todas las operaciones.
+● En contexto bajista:
+○ Prioridad a ventas
+○ Compras solo tras barridas de liquidez
+● En contexto alcista:
+○ Prioridad a compras
+○ Ventas solo tras barridas de liquidez
+6. Entradas Short
+Confluencias necesarias:
+● Banda superior BB50
+● Liquidez superior
+● Order Block Oscillator en sobrecompra o Divergencia bajista
+Preferiblemente entrada de volumen. Evitar ventas directamente sobre altos iguales no barridos.
+7. Entradas Long contratendencia
+Solo se permiten compras tras barrida de liquidez. Confluencias:
+● Sweep por debajo del fractal o bajo igual
+● Banda inferior BB50
+● Oscillator en sobreventa o divergencia alcista
+● Reacción rápida institucional
+8. EMA media del BB50 (7 indicadores)
+También se ejecutan operaciones sobre la EMA media del BB50 cuando coinciden:
+● Dirección HTF
+● Order Block
+● Oscillator extremo ( RSI)
+● Contexto favorable
+9. Gestión del sistema
+El objetivo es capturar volatilidad rápida y minimizar tiempo de exposición. Distribución en entradas:
+● 30% entrada inicial
+● 40% confirmación
+● 30% continuación
+10. Stop Loss dinámico
+El Stop Loss NO debe ser fijo. Debe basarse en:
+● Estructura
+● Liquidez
+● Fractales
+● Invalidación real
+● Además se incorpora ATR dinámico como buffer adaptativo de volatilidad.
+
+
+----------------------------Otros datos de interes y configuración---------------------------------------
+
 BB50:
 - Media central = SMA(close, 50)
 - Desviación = desviación estándar de los últimos 50 cierres

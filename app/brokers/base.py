@@ -124,3 +124,6 @@ class Broker(ABC):
 
     def on_candle(self, tick: Candle):
         pass
+
+    def load_csv(symbol:str, timeframe:str, filepath:str):
+        pass

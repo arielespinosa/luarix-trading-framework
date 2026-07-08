@@ -1,0 +1,67 @@
+import numpy as np
+import pandas as pd
+
+from pandas_luarix._core.enums import VolatilityMethod
+
+
+def true_range(high: pd.Series, low: pd.Series, close: pd.Series) -> pd.Series:
+    prev_close = close.shift(1)
+    ranges = pd.concat(
+        [
+            high - low,
+            (high - prev_close).abs(),
+            (low - prev_close).abs(),
+        ],
+        axis=1,
+    )
+    tr = ranges.max(axis=1)
+    tr.iloc[0] = (high.iloc[0] - low.iloc[0])
+    return tr
+
+
+def compute_atr(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 200) -> pd.Series:
+    """
+    Wilder ATR, seeded with the SMA of the first `period` true ranges before
+    the recursive smoothing kicks in (not a plain `.ewm()` cold-start) —
+    matches the reference indicator bit-for-bit; a naive `.ewm(adjust=False)`
+    from bar 0 diverges from this by ~10% for hundreds of bars.
+    """
+    tr = true_range(high, low, close)
+    n = len(tr)
+    atr = pd.Series(np.nan, index=tr.index)
+    if n < period:
+        return atr
+
+    seed = tr.iloc[:period].mean()
+    tail = tr.iloc[period:]
+    combined = pd.concat([pd.Series([seed]), tail], ignore_index=True)
+    smoothed = combined.ewm(alpha=1.0 / period, adjust=False).mean()
+    atr.iloc[period - 1 :] = smoothed.to_numpy()
+    return atr
+
+
+def compute_cumulative_mean_range(high: pd.Series, low: pd.Series, close: pd.Series) -> pd.Series:
+    return true_range(high, low, close).expanding().mean()
+
+
+def parsed_high_low(
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+    *,
+    atr_period: int = 200,
+    high_vol_multiplier: float = 2.0,
+    volatility_method: VolatilityMethod = VolatilityMethod.ATR,
+) -> tuple[pd.Series, pd.Series]:
+    volatility_method = VolatilityMethod(volatility_method)
+    if volatility_method is VolatilityMethod.ATR:
+        vol = compute_atr(high, low, close, period=atr_period)
+    else:
+        vol = compute_cumulative_mean_range(high, low, close)
+
+    high_vol_bar = (high - low) >= (high_vol_multiplier * vol)
+    high_vol_bar = high_vol_bar.fillna(False)
+
+    parsed_high = pd.Series(np.where(high_vol_bar, low, high), index=high.index)
+    parsed_low = pd.Series(np.where(high_vol_bar, high, low), index=low.index)
+    return parsed_high, parsed_low
