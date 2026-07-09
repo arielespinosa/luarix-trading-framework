@@ -310,7 +310,7 @@ class PaperBroker(Broker):
             return pd.DataFrame()
         result = df.copy()
         if start is not None:
-            result = result[result["date"] >= start]
+            result = result[result["date"] > start]
         if limit is not None:
             result = result.head(limit)
         return result

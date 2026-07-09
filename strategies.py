@@ -88,7 +88,7 @@ class IPDAStrategy(TradingStrategy):
         if last_daily is None or tick.open_time.date() > last_daily.date():
             start = last_daily or self.context.daily_candle_df.iloc[-1]["date"]
             daily_df = self.broker.get_historical_data(self.symbol, "1d", start=start)
-            daily_row = daily_df.iloc[1] if len(daily_df) > 1 else (daily_df.iloc[0] if len(daily_df) > 0 else None)
+            daily_row = daily_df.iloc[0] if len(daily_df) > 0 else None
             if daily_row is not None:
                 self.context.daily_candle_df = pd.concat(
                     [self.context.daily_candle_df, pd.DataFrame([daily_row])],
