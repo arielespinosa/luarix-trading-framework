@@ -577,6 +577,10 @@ class PaperBroker(Broker):
         if order.is_oco_leg:
             self._cancel_other_leg(order)
 
+        tag = "ENTRY" if not order.is_oco_leg else ("TP" if order.type == OrderType.LIMIT else "SL")
+        print(f"  [FILL] {tag} {order.side.value} qty={float(order.quantity):.4f} "
+              f"price={float(fill_price):.2f} balance={self._balance:.2f}")
+
     def _cancel_other_leg(self, filled_order: PaperOrder):
         for oco in self.state.oco_orders:
             if oco.list_id != filled_order.order_list_id:

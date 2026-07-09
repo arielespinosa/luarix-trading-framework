@@ -187,14 +187,16 @@ class IPDAStrategy(TradingStrategy):
                     # TP ejecutado
                     entry.status = EntryStatus.TAKED
                     entry.end = datetime.fromtimestamp(msg["T"] / 1000)
+                    pnl = (float(msg.get("L", entry.price)) - entry.price) * entry.quantity
                     self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
-                    print("Entrada toco TP")
+                    print(f"  >> TP HIT price={float(msg.get('L', entry.price)):.2f} pnl=+${pnl:.2f}")
                 elif str(msg["i"]) == str(entry.oco_sl_order_id):
                     # SL ejecutado
                     entry.status = EntryStatus.STOP_lOSS_BROKEN
                     entry.end = datetime.fromtimestamp(msg["T"] / 1000)
+                    pnl = (float(msg.get("L", entry.price)) - entry.price) * entry.quantity
                     self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
-                    print("Entrada toco SL")
+                    print(f"  >> SL HIT price={float(msg.get('L', entry.price)):.2f} pnl=${pnl:.2f}")
                 else:
                     return  # ID desconocido dentro del OCO
 
@@ -252,4 +254,6 @@ class IPDAStrategy(TradingStrategy):
                 entry.oco_sl_order_id = sl_ack.exchange_order_id
                 entry.status = EntryStatus.FILLED
                 self.journal.log_entry_filled(entry, entry.price, entry.tp_price, entry.sl_price, self._last_candle)
+                print(f"  >> ENTRY FILLED {entry.side.value} price={entry.price:.2f} "
+                      f"qty={entry.quantity:.4f} tp={entry.tp_price:.2f} sl={entry.sl_price:.2f}")
  
