@@ -275,7 +275,7 @@ class PaperBroker(Broker):
         commission: float = 0.001, 
         on_kline: Callable | None = None,
         on_execution_report: Callable | None = None, 
-        speed: int = 1,     
+        speed: float = 0.2,     
     ):
         self.state = EngineState()
         self._balance = initial_balance
@@ -283,6 +283,7 @@ class PaperBroker(Broker):
         self._last_close: float = 0.0
         self.on_execution_report = on_execution_report
         self.on_kline = on_kline
+        self.on_candle_processed = None
         self._candles: dict[str, dict[str, pd.DataFrame]] = {}
         self.speed = speed
 
@@ -309,7 +310,7 @@ class PaperBroker(Broker):
             return pd.DataFrame()
         result = df.copy()
         if start is not None:
-            result = result[result["date"] >= start]
+            result = result[result["date"] > start]
         if limit is not None:
             result = result.head(limit)
         return result
@@ -482,22 +483,8 @@ class PaperBroker(Broker):
 
     # ── Backtesting ───────────────────────────────────────────────────────────
 
-    # Este es el viejo que se debe borrar porque se llama desde el backtester
-    def on_candle(self, candle: Candle):
-        """Avanza la simulación con una nueva vela. Llama a esto en cada tick del backtest."""
-        self._last_close = float(candle.close)
-        while True:
-            filled_any = False
-            for order in list(self.state.pending_orders):
-                if self._filled(order, candle):
-                    self._fill(order, candle)
-                    filled_any = True
-            if not filled_any:
-                break
-    
-    # Este es el nuevo correcto que se ejecuta internamente 
-    def __on_candle__(self, symbol:str, interval:str, tick: pd.Series):
-        """Avanza la simulación con una nueva vela. Llama a esto en cada tick del backtest."""
+    def on_candle(self, symbol:str, interval:str, tick: pd.Series):
+        """Avanza la simulación con una nueva vela. Se llama en cada tick del backtest."""
         candle = Candle.from_dataframe_row(symbol=symbol, timeframe=interval, row=tick)
         self._last_close = float(candle.close)
 
@@ -512,7 +499,7 @@ class PaperBroker(Broker):
                 break
         
         # Submit tick to strategy.on_kline simulating websockets
-        self.on_kline(tick=tick)
+        self.on_kline(tick=candle)
 
     # ── Simulación interna ────────────────────────────────────────────────────
 
@@ -613,5 +600,10 @@ class PaperBroker(Broker):
             raise ValueError("on_kline and on_execution_report cant be None and must be callable")
         operative_dataframe = self.get_historical_data(symbol=symbol, timeframe=interval, start=start, limit=limit)
         for _, tick in operative_dataframe.iterrows():
-            self.__on_candle__(symbol=symbol, interval=interval, tick=tick)
+            self.on_candle(symbol=symbol, interval=interval, tick=tick)
+
+            # Post-candle callback (stats, graph, reset after strategy)
+            if self.on_candle_processed:
+                self.on_candle_processed(tick_dict=tick.to_dict())
+
             sleep(self.speed)
