@@ -64,9 +64,6 @@ class IPDAStrategy(TradingStrategy):
         self.context.initialize()
         self.status = StrategyStatus.RUNNING
 
-    def update_context(self):
-        self.context.initialize()
-
     def stop_condition(self, tick: Candle) -> bool:
         # 1. Chequear si la data no ha roto los límites del fractal
         return tick_broke_fractal(tick, self.context.fractal)
@@ -96,25 +93,30 @@ class IPDAStrategy(TradingStrategy):
                 )
                 self.context.last_daily_candle_datetime = daily_row["date"]
 
+    def _run_daily_analysis(self):
+        from contexts import update_daily_structure, update_4h_orderblocks
+        update_daily_structure(self.context)
+        print("Analizada la estructura de 1d, guardado los indicadores")
+        update_4h_orderblocks(self.context)
+        print("Guardado los order blocks de 4h")
+
     def on_kline(self, tick: Candle):
         print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} C: {tick.close} C_Time: {tick.close_time}")
         
         self._last_candle = tick
         self._update_context_with_candle(tick)
 
-        # 1. Chequear condicion de parada de la estrategia (si el precio rompió el fractal)
+        # 1. Chequear condicion de parada (si el precio rompió el fractal)
         if self.stop_condition(tick):
             self.status = StrategyStatus.STOPPED
 
-        # 2. Si no tengo ninguna entrada, entonces valoro si poner las 3 entradas NEW. 
+        # 2. Análisis diario: al comenzar un nuevo día, actualizar estructura 1d + order blocks 4h
+        if tick.open_time == self.context.last_daily_candle_datetime:
+            self._run_daily_analysis()
+
+        # 3. Si no tengo ninguna entrada, valoro si poner las 3 entradas NEW
         #    Estas son las iniciales, no se ha hecho ninguna compra.
-        #    Si tengo al menos una entrada, no hago esta parte
         if self.context.amount_of_entries == 0:
-            
-            # Si la vela es del nuevo día, marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
-            if tick.open_time == self.context.last_daily_candle_datetime:
-                print("Nueva vela diaria, actualizando elementos de liquidez del IPDA")
-                self.update_context()
             
             # Calcular el score y decidir si crear entradas o no
             score, structure = calc_strategy_score(tick, self.context.hourly_4_candle_df, self.context)       
