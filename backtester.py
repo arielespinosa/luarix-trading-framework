@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timezone
+from datetime import datetime
 import pandas as pd
 
 from app.brokers.factory import AvailableBrokers, BrokerFactory
@@ -32,7 +32,7 @@ class LocalBacktester:
 
     def __init__(self, symbol: str, start_backtesting_date: datetime, strategy: TradingStrategy, broker: PaperBroker):
         self.symbol = symbol
-        self.start_backtesting_date = start_backtesting_date.replace(tzinfo=timezone.utc)
+        self.start_backtesting_date = start_backtesting_date
         self.strategy = strategy
         self.broker = broker
 

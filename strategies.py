@@ -96,8 +96,8 @@ class IPDAStrategy(TradingStrategy):
                 )
                 self.context.last_daily_candle_datetime = daily_row["date"]
 
-    def on_kline(self, tick):
-        print(f"Recibido {tick}")
+    def on_kline(self, tick: Candle):
+        print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} C: {tick.close} C_Time: {tick.close_time}")
         
         self._last_candle = tick
         self._update_context_with_candle(tick)

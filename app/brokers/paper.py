@@ -294,7 +294,7 @@ class PaperBroker(Broker):
         df = pd.read_csv(filepath)
         if 'Unnamed: 0' in df.columns:
             df = df.drop(columns='Unnamed: 0')
-        df["date"] = pd.to_datetime(df["date"], utc=True)
+        df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_localize(None)
         self._candles.setdefault(symbol, {})[timeframe] = df
 
     def get_historical_data(
