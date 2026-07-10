@@ -16,6 +16,7 @@ from config.settings import (
 )
 from app.brokers.binance import BinanceBroker
 from app.brokers.bitunix import BitunixBroker
+from app.brokers.mt5 import MT5Broker
 
 
 class AvailableBrokers(Enum):
@@ -24,6 +25,7 @@ class AvailableBrokers(Enum):
     BINANCE = "BINANCE"
     BITUNIX = "BITUNIX"
     KUCOIN = "KUCOIN"
+    MT5 = "MT5"
 
 
 class BrokerFactory:
@@ -69,6 +71,12 @@ class BrokerFactory:
                 api_key = BITUNIX_API_KEY
                 api_secret = BITUNIX_API_SECRET
                 broker = cls.__create_bitunix__(api_key, api_secret, testnet)
+            case AvailableBrokers.MT5:
+                broker = MT5Broker(
+                    login=0,  # TODO: Ver de donde sacar estos datos
+                    password="",
+                    server="",
+                )
             case _:
                 pass
         return broker

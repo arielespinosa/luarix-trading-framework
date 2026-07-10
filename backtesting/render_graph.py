@@ -45,6 +45,7 @@ class RenderGraph:
         self._tp_count = 0
         self._sl_count = 0
         self._render_lock = threading.Lock()
+        self._last_drawn_date: datetime | None = None
 
     # ── Internal helpers ─────────────────────────────────────────────────
 
@@ -137,6 +138,11 @@ class RenderGraph:
             old_idx_1d = self._current_idx_1d
             self._current_idx_1d = self._candle_idx(self.daily_candle_df, row_4h["date"], side="right")
 
+            candle_date = row_4h["date"].date() if hasattr(row_4h["date"], "date") else row_4h["date"]
+            is_new_day = candle_date != self._last_drawn_date
+            if is_new_day:
+                self._last_drawn_date = candle_date
+
             if self._current_tf == "4h":
                 self.chart.update(pd.Series(candle_to_bar(row_4h)))
             elif self._current_tf == "1d" and self._current_idx_1d > old_idx_1d:
@@ -145,7 +151,8 @@ class RenderGraph:
 
             self._current_idx_4h = idx_4h + 1
             self._update_info()
-            self._draw_indicators()
+            if is_new_day:
+                self._draw_indicators()
 
     # ── Entry drawing lifecycle (called from backtester) ─────────────────
 
@@ -228,7 +235,7 @@ class RenderGraph:
         if self._show_ob:
             self._delete_and_clear(self._ob_objects)
             for ob in self.context.order_blocks:
-                if ob.bar_index >= idx:
+                if ob.bar_index >= self._current_idx_4h:
                     continue
                 border = "#3179f5" if ob.direction == 1 else "#f77c80"
                 fill = "rgba(49,121,245,0.20)" if ob.direction == 1 else "rgba(247,124,128,0.20)"

@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime
-import os
 import pandas as pd
 
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.paper import PaperBroker
-from app.core.models.market import Candle, Fractal
+from app.core.models.market import Fractal
 from app.core.models.signals import Side
 from app.tradingview.types import Trend
-from data_downloader import download_data, resample_from_months
-from config import settings
 from contexts import EntryStatus, IPDAStrategyContext
 from strategies import IPDAStrategy, TradingStrategy
 from backtesting.render_graph import RenderGraph
@@ -20,6 +17,10 @@ from backtesting.stats import BacktestStats
 
 BASE_DATA_PATH = "backtests_data"
 SYMBOL = "BTCUSDT"
+
+
+class StopBacktest(Exception):
+    pass
 
 
 class LocalBacktester:
@@ -61,41 +62,9 @@ class LocalBacktester:
         self.strategy.context.hourly_4_candle_df = self.hourly_4_data[self.hourly_4_data["date"] <= self.start_backtesting_date]
         self.strategy.context.daily_candle_df = self.daily_data[self.daily_data["date"] <= self.start_backtesting_date]
    
-    def __update_context_with_historical_data__(self, tick_row: dict):
-        # Actualizar el contexto de la estrategia con los datos históricos
-        self.strategy.context.hourly_4_candle_df = pd.concat([self.strategy.context.hourly_4_candle_df, pd.DataFrame([tick_row])], ignore_index=True)
-        last_daily_candle_datetime = self.strategy.context.last_daily_candle_datetime
-        if last_daily_candle_datetime is None or tick_row["date"].date() > last_daily_candle_datetime.date():
-            tick_row = self.daily_test_data.iloc[0] # Tomo la 1ra vela diaria del test
-            self.daily_test_data = self.daily_test_data.iloc[1:].reset_index(drop=True) # Elimino del df de test la 1ra vela
-            self.strategy.context.daily_candle_df = pd.concat([self.strategy.context.daily_candle_df, pd.DataFrame([tick_row])], ignore_index=True)
-            self.strategy.context.last_daily_candle_datetime = tick_row["date"]
-
-    def on_kline(self, tick_row: dict):
-        # Actualizar el contexto de la estrategia con la nueva vela
-        self.__update_context_with_historical_data__(tick_row)
-
-        # Valorar la estrategia
-        tick = Candle.from_dataframe_row(symbol=self.strategy.symbol, timeframe="4h", row=tick_row)
-        self.strategy.broker.on_candle(tick)
-
-        broker = self.strategy.broker
-        if broker.on_kline:
-            broker.on_kline(tick)
-        else:
-            print("Warning: Broker no tiene on_kline callback set.")
-            self.strategy.on_kline(tick)
-
-        # Sincronizar capital del contexto con el balance actual del broker
-        balance = broker.get_balance()
-        self.strategy.context.capital = balance.get("USDT", self.strategy.context.capital)
-
     def run_backtest(self, graph: RenderGraph | None = None):
         print(f"Starting backtest for {self.symbol} from {self.start_backtesting_date}")
 
-        self.broker.start_simulation(symbol=SYMBOL, interval="4h", start=self.start_backtesting_date)
-
-        exit()
         self.strategy.initialize_context()
 
         stats = BacktestStats(
@@ -104,32 +73,23 @@ class LocalBacktester:
             start_time=self.hourly_4_test_data.iloc[0]["date"],
         )
 
-        if graph:
-            start_idx_4h = len(self.strategy.context.hourly_4_candle_df)
-            graph._current_idx_4h = start_idx_4h
-            if len(graph.four_hour_df) > 0:
-                last_hist = graph.four_hour_df.iloc[-1]["date"]
-                graph._current_idx_1d = graph._candle_idx(graph.daily_candle_df, last_hist, side="right")
-            threading.Thread(target=graph.show, daemon=True).start()
-            import time; time.sleep(1)
-
         prev_entry_status: dict = {}
 
-        # Aquí se puede implementar la lógica de backtesting completa
-        for _, row in self.hourly_4_test_data.iterrows():
-            candle_time = row["date"]
-            tic_row = row.to_dict()
-
-            if graph:
-                if not graph.wait_next():
-                    break
-
-            self.on_kline(tic_row)
-
-            # Actualizar capital
+        def _calc_total_equity(current_close: float) -> float:
             balance = self.strategy.broker.get_balance()
-            capital = balance.get("USDT", self.strategy.context.capital)
-            stats.update_capital(capital, candle_time)
+            cash = balance.get("USDT", self.strategy.context.capital)
+            pos_value = 0.0
+            for entry in self.strategy.context.entries:
+                if entry.status == EntryStatus.FILLED:
+                    if entry.side == Side.BUY:
+                        pos_value += entry.quantity * current_close
+                    else:
+                        pos_value -= entry.quantity * current_close
+            return cash + pos_value
+
+        def on_candle_processed(tick_dict: dict):
+            candle_time = tick_dict["date"]
+            current_close = tick_dict.get("close", 0.0)
 
             if graph:
                 graph.advance_to(len(self.strategy.context.hourly_4_candle_df) - 1)
@@ -142,44 +102,34 @@ class LocalBacktester:
                 old = prev_entry_status.get(eid)
                 direction = "LONG" if entry.side == Side.BUY else "SHORT"
 
-                if old is None:
-                    if entry.status == EntryStatus.NEW:
-                        stats.on_signal(eid, direction, candle_time)
-                        if graph:
-                            graph.on_entry_placed(entry)
-                    elif entry.status == EntryStatus.FILLED:
-                        stats.on_fill(eid, entry.price,
-                                      entry.tp_price or 0, entry.sl_price or 0,
-                                      candle_time, entry.quantity, direction)
-                        if graph:
-                            graph.on_entry_filled(entry, candle_time)
-                elif old != entry.status:
-                    if entry.status == EntryStatus.FILLED:
-                        stats.on_fill(eid, entry.price,
-                                      entry.tp_price or 0, entry.sl_price or 0,
-                                      candle_time, entry.quantity, direction)
-                        if graph:
-                            graph.on_entry_filled(entry, candle_time)
-                    elif entry.status == EntryStatus.TAKED:
-                        if old == EntryStatus.NEW:
-                            stats.on_fill(eid, entry.price,
-                                          entry.tp_price or 0, entry.sl_price or 0,
-                                          candle_time, entry.quantity, direction)
-                            if graph:
-                                graph.on_entry_filled(entry, candle_time)
-                        stats.on_tp_hit(eid, entry.tp_price or entry.price, candle_time)
-                        if graph:
-                            graph.on_tp_hit(entry, candle_time)
-                    elif entry.status == EntryStatus.STOP_lOSS_BROKEN:
-                        if old == EntryStatus.NEW:
-                            stats.on_fill(eid, entry.price,
-                                          entry.tp_price or 0, entry.sl_price or 0,
-                                          candle_time, entry.quantity, direction)
-                            if graph:
-                                graph.on_entry_filled(entry, candle_time)
-                        stats.on_sl_hit(eid, entry.sl_price or entry.price, candle_time)
-                        if graph:
-                            graph.on_sl_hit(entry, candle_time)
+                # Sin cambios
+                if old == entry.status:
+                    prev_entry_status[eid] = entry.status
+                    continue
+
+                # Señal nueva, sin fill/exit
+                if old is None and entry.status == EntryStatus.NEW:
+                    stats.on_signal(eid, direction, candle_time)
+                    if graph: graph.on_entry_placed(entry)
+                    prev_entry_status[eid] = entry.status
+                    continue
+
+                # ── Cambio de estado real → trackear equity ──
+                total_equity = _calc_total_equity(current_close)
+                self.strategy.context.capital = total_equity
+                stats.update_capital(total_equity, candle_time)
+
+                if old in (None, EntryStatus.NEW):
+                    stats.on_fill(eid, entry.price, entry.tp_price or 0, entry.sl_price or 0,
+                                  candle_time, entry.quantity, direction)
+                    if graph: graph.on_entry_filled(entry, candle_time)
+
+                if entry.status == EntryStatus.TAKED:
+                    stats.on_tp_hit(eid, entry.tp_price or entry.price, candle_time)
+                    if graph: graph.on_tp_hit(entry, candle_time)
+                elif entry.status == EntryStatus.STOP_lOSS_BROKEN:
+                    stats.on_sl_hit(eid, entry.sl_price or entry.price, candle_time)
+                    if graph: graph.on_sl_hit(entry, candle_time)
 
                 prev_entry_status[eid] = entry.status
 
@@ -188,6 +138,26 @@ class LocalBacktester:
                 self.strategy.context._pending_reset = False
                 self.strategy.context.cancel_pending_entries(self.strategy.broker)
                 self.strategy.context.reset()
+
+            if graph:
+                if not graph.wait_next():
+                    raise StopBacktest()
+
+        self.broker.on_candle_processed = on_candle_processed
+
+        if graph:
+            start_idx_4h = len(self.strategy.context.hourly_4_candle_df)
+            graph._current_idx_4h = start_idx_4h
+            if len(graph.four_hour_df) > 0:
+                last_hist = graph.four_hour_df.iloc[-1]["date"]
+                graph._current_idx_1d = graph._candle_idx(graph.daily_candle_df, last_hist, side="right")
+            threading.Thread(target=graph.show, daemon=True).start()
+            import time; time.sleep(1)
+
+        try:
+            self.broker.start_simulation(symbol=SYMBOL, interval="4h", start=self.start_backtesting_date)
+        except StopBacktest:
+            pass
 
         stats.finish()
 

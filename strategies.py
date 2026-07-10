@@ -64,31 +64,59 @@ class IPDAStrategy(TradingStrategy):
         self.context.initialize()
         self.status = StrategyStatus.RUNNING
 
-    def update_context(self):
-        self.context.initialize()
-
     def stop_condition(self, tick: Candle) -> bool:
         # 1. Chequear si la data no ha roto los límites del fractal
         return tick_broke_fractal(tick, self.context.fractal)
     
-    def on_kline(self, tick):
+    def _update_context_with_candle(self, tick: Candle):
+        tick_dict = {
+            "date": tick.open_time,
+            "open": tick.open,
+            "high": tick.high,
+            "low": tick.low,
+            "close": tick.close,
+            "volume": tick.volume,
+        }
+        self.context.hourly_4_candle_df = pd.concat(
+            [self.context.hourly_4_candle_df, pd.DataFrame([tick_dict])],
+            ignore_index=True
+        )
+        last_daily = self.context.last_daily_candle_datetime
+        if last_daily is None or tick.open_time.date() > last_daily.date():
+            start = last_daily or self.context.daily_candle_df.iloc[-1]["date"]
+            daily_df = self.broker.get_historical_data(self.symbol, "1d", start=start)
+            daily_row = daily_df.iloc[0] if len(daily_df) > 0 else None
+            if daily_row is not None:
+                self.context.daily_candle_df = pd.concat(
+                    [self.context.daily_candle_df, pd.DataFrame([daily_row])],
+                    ignore_index=True
+                )
+                self.context.last_daily_candle_datetime = daily_row["date"]
+
+    def _run_daily_analysis(self):
+        from contexts import update_daily_structure, update_4h_orderblocks
+        update_daily_structure(self.context)
+        print("Analizada la estructura de 1d, guardado los indicadores")
+        update_4h_orderblocks(self.context)
+        print("Guardado los order blocks de 4h")
+
+    def on_kline(self, tick: Candle):
+        print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} C: {tick.close} C_Time: {tick.close_time}")
+        
         self._last_candle = tick
-        print(f"Recibido {tick}")
-        #print(f"Received 4H candle: {tick.symbol} | {tick.open_time} | O: {tick.open} H: {tick.high} L: {tick.low} C: {tick.close} V: {tick.volume}")
-        return
-        # 1. Chequear condicion de parada de la estrategia (si el precio rompió el fractal)
+        self._update_context_with_candle(tick)
+
+        # 1. Chequear condicion de parada (si el precio rompió el fractal)
         if self.stop_condition(tick):
             self.status = StrategyStatus.STOPPED
 
-        # 2. Si no tengo ninguna entrada, entonces valoro si poner las 3 entradas NEW. 
+        # 2. Análisis diario: al comenzar un nuevo día, actualizar estructura 1d + order blocks 4h
+        if tick.open_time == self.context.last_daily_candle_datetime:
+            self._run_daily_analysis()
+
+        # 3. Si no tengo ninguna entrada, valoro si poner las 3 entradas NEW
         #    Estas son las iniciales, no se ha hecho ninguna compra.
-        #    Si tengo al menos una entrada, no hago esta parte
         if self.context.amount_of_entries == 0:
-            
-            # Si la vela es del nuevo día, marcar zonas/elementos prioritarios de liquidez del IPDA actualizados
-            if tick.open_time == self.context.last_daily_candle_datetime:
-                print("Nueva vela diaria, actualizando elementos de liquidez del IPDA")
-                self.update_context()
             
             # Calcular el score y decidir si crear entradas o no
             score, structure = calc_strategy_score(tick, self.context.hourly_4_candle_df, self.context)       
@@ -159,14 +187,16 @@ class IPDAStrategy(TradingStrategy):
                     # TP ejecutado
                     entry.status = EntryStatus.TAKED
                     entry.end = datetime.fromtimestamp(msg["T"] / 1000)
+                    pnl = (float(msg.get("L", entry.price)) - entry.price) * entry.quantity
                     self.journal.log_tp_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
-                    print("Entrada toco TP")
+                    print(f"  >> TP HIT price={float(msg.get('L', entry.price)):.2f} pnl=+${pnl:.2f}")
                 elif str(msg["i"]) == str(entry.oco_sl_order_id):
                     # SL ejecutado
                     entry.status = EntryStatus.STOP_lOSS_BROKEN
                     entry.end = datetime.fromtimestamp(msg["T"] / 1000)
+                    pnl = (float(msg.get("L", entry.price)) - entry.price) * entry.quantity
                     self.journal.log_sl_executed(entry, float(msg.get("L", entry.price)), self._last_candle)
-                    print("Entrada toco SL")
+                    print(f"  >> SL HIT price={float(msg.get('L', entry.price)):.2f} pnl=${pnl:.2f}")
                 else:
                     return  # ID desconocido dentro del OCO
 
@@ -224,4 +254,6 @@ class IPDAStrategy(TradingStrategy):
                 entry.oco_sl_order_id = sl_ack.exchange_order_id
                 entry.status = EntryStatus.FILLED
                 self.journal.log_entry_filled(entry, entry.price, entry.tp_price, entry.sl_price, self._last_candle)
+                print(f"  >> ENTRY FILLED {entry.side.value} price={entry.price:.2f} "
+                      f"qty={entry.quantity:.4f} tp={entry.tp_price:.2f} sl={entry.sl_price:.2f}")
  

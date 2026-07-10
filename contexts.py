@@ -212,20 +212,24 @@ class IPDAStrategyContext(StrategyContext):
         self.semester_low = min(current_semester_df["low"])
 
     def update_market_structure(self):
-        initialize_ipda_target_elements(self)
+        update_daily_structure(self)
+        update_4h_orderblocks(self)
+
+
+def _run_smc(df: pd.DataFrame, precomputed_atr=None):
+    """Ejecuta SMCIndicator sobre un DataFrame y devuelve el resultado."""
+    ohlcv_df = df.reset_index(drop=True)
+    config = SMCConfig(swing_length=50, detect_fvg=True)
+    return SMCIndicator(config).run(ohlcv_df, precomputed_atr=precomputed_atr)
 
 
 def initialize_ipda_target_elements(context: StrategyContext):
     df = context.daily_candle_df
     atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
-    ohlcv_df = df.reset_index(drop=True)
-    config = SMCConfig(swing_length=50, detect_fvg=True)
-    result = SMCIndicator(config).run(ohlcv_df, precomputed_atr=atr_precomputed)
+    result = _run_smc(df, precomputed_atr=atr_precomputed)
 
     context.atr = atr_precomputed.iloc[-1]
     context.last_daily_candle_datetime = df.iloc[-1]["date"]
-    if context.last_daily_candle_datetime.tzinfo is None:
-        context.last_daily_candle_datetime = context.last_daily_candle_datetime.tz_localize("UTC")
     
     context.equal_highs = result.equal_highs
     context.equal_lows = result.equal_lows
@@ -236,20 +240,29 @@ def initialize_ipda_target_elements(context: StrategyContext):
     context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
     context.fair_value_gaps = result.fair_value_gaps
 
-    # Niveles anuales y semestrales calculados por fecha de calendario
-    current_dt = context.last_daily_candle_datetime
 
-    """ 
-    year_start = pd.Timestamp(current_dt.year, 1, 1, tz="UTC")
-    annual = ohlcv_df[ohlcv_df["date"] >= year_start]
-    if not annual.empty:
-        context.annual_high       = float(annual["high"].max())
-        context.annual_low        = float(annual["low"].min())
-        context.annual_high_index = int(annual["high"].idxmax())
-        context.annual_low_index  = int(annual["low"].idxmin())
+def update_daily_structure(context: StrategyContext):
+    """Ejecuta SMC en 1d y guarda estructura (EQL, EQH, BOS, CHOCH, trends, FVGs) sin OB."""
+    df = context.daily_candle_df
+    atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
+    result = _run_smc(df, precomputed_atr=atr_precomputed)
 
-        context.semester_high       = context.annual_high
-        context.semester_low        = context.annual_low
-        context.semester_high_index = context.annual_high_index
-        context.semester_low_index  = context.annual_low_index 
-    """
+    context.atr = atr_precomputed.iloc[-1]
+    context.equal_highs = result.equal_highs
+    context.equal_lows = result.equal_lows
+    context.bos = [s for s in result.structure_events if s.structure is StructureType.BOS]
+    context.choch = [s for s in result.structure_events if s.structure is StructureType.CHOCH]
+    context.trend_zones = result.trends
+    context.fair_value_gaps = result.fair_value_gaps
+    context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
+    context.primary_highs.clear()
+    context.primary_lows.clear()
+
+
+def update_4h_orderblocks(context: StrategyContext):
+    """Ejecuta SMC en 4h y guarda solo los Order Blocks."""
+    df = context.hourly_4_candle_df
+    if df is None or df.empty:
+        return
+    result = _run_smc(df)
+    context.order_blocks = result.internal_order_blocks + result.swing_order_blocks
