@@ -29,9 +29,7 @@ class BinanceMarketDataProvider(MarketDataProvider):
         start_str = start.strftime("%Y-%m-%d %H:%M:%S") if start else None
         end_str   = end.strftime("%Y-%m-%d %H:%M:%S") if end else None
 
-        print(f"Downloading historical candles for {symbol} from {start_str} to {end_str} with interval {interval} and limit {limit}")
         klines = self.client.get_historical_klines(symbol, interval, start_str, end_str)
-        print(len(klines), klines[-1])
 
         if format == DataFormat.OHLCV:
             return self._klines_to_ohvl_dataframe(klines)

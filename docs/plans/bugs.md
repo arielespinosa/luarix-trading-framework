@@ -216,3 +216,43 @@ Contexto: `pandas_luarix/` (accessors `.smc`/`.structure` sobre `pd.DataFrame`) 
    - **Lección general**: al portar un indicador con ATR/Wilder u otro suavizado recursivo, "misma fórmula en teoría" no basta — hay que validar bit-a-bit contra la referencia, porque el manejo del arranque/warmup (SMA-seed vs EMA-cold-start) puede divergir silenciosamente por cientos de barras sin lanzar ningún error, solo produciendo resultados sutilmente distintos (grupos/eventos de menos, no un crash).
 
 Es documentación, no código del que `pandas_luarix` dependa.
+
+---
+
+## `fastapi_server/` — API HTTP sobre `pandas_luarix` (sesión actual)
+
+### Bug real encontrado y corregido: `BinanceMarketDataProvider.get_historical_candles` crasheaba con rango de fechas sin velas
+
+`app/brokers/market_data/binance.py:34` (ahora eliminado) tenía un `print(len(klines), klines[-1])` de debug dejado en el código. Cuando `client.get_historical_klines(...)` devuelve una lista vacía — rango de fechas anterior al listing del símbolo en Binance, o `start_date > end_date` — ese `klines[-1]` lanza `IndexError: list index out of range`, y la excepción se propaga sin capturar hasta un `500 Internal Server Error` en cualquier endpoint de `/indicators/*` o `/smc/*`, saltándose por completo el `if df.empty: raise NoDataError` de `fastapi_server/services/market_data_service.py` (nunca se llega a ejecutar esa línea).
+
+Fix: se eliminaron los dos `print` de debug (`Downloading historical candles...` y `print(len(klines), klines[-1])`); `get_historical_candles` ahora devuelve un DataFrame vacío en ese caso, que `market_data_service.fetch_ohlcv` convierte correctamente en un `404` (`NoDataError`).
+
+Verificado tras el fix con `curl` real contra el servidor: `start_date=2005-01-01` (antes del listing de BTCUSDT) y `start_date > end_date` ahora devuelven `404 {"detail": "No data returned from Binance for ..."}` en vez de `500`. También se probaron símbolos inválidos (`ZZZZZZ`, `btcusdt` en minúscula) — esos SÍ lanzan `BinanceAPIException` antes de llegar al bug (ya estaba cubierto por el `except BinanceAPIException` existente), así que el `IndexError` solo se disparaba en el caso específico de "símbolo válido pero cero velas en el rango".
+
+**Lección**: cualquier código que llame a `get_historical_candles`/`get_historical_klines` con un rango de fechas arbitrario (elegido por un usuario final vía API, no un desarrollador en un notebook) debe asumir que la lista de klines puede venir vacía sin que Binance lance excepción — no solo "symbol inválido" dispara el `except`, un rango sin datos es un camino silencioso distinto.
+
+### Decisión de diseño: taxonomía de grupos de la API (`indicator`/`smc`) vs. accessors de Python (`.structure`/`.smc`/`.indicators`)
+
+La API solo expone **2 grupos** al cliente web (`group: "indicator" | "smc"`, rutas `/indicators/*` y `/smc/*`), pero internamente `pandas_luarix` ahora tiene **3 accessors** de Python: `.structure` (pivots/BOS/CHoCH/order blocks), `.smc` (liquidity sweeps/fair value gaps) y `.indicators` (nuevo — indicadores técnicos clásicos: BB50, Stochastic Oscillator). Tanto `.structure` como `.indicators` caen dentro del grupo API `"indicator"`; solo `.smc` mapea al grupo `"smc"`. Esto es intencional: la agrupación del catálogo (`fastapi_server/catalog/indicators.py`) es una taxonomía de cara al cliente, no un espejo 1:1 del namespace interno de Python.
+
+`pandas_luarix/indicators/accessor.py` (`IndicatorsAccessor`, registrado como `df.indicators`) portó `bb50` (usa `pandas_ta_classic.bbands` directamente, igual que la referencia `app/tradingview/bbands.py`, para no reintroducir el tipo de bug de reimplementación manual documentado arriba con ATR/Wilder) y `stochastic_oscillator` (rolling min/max + SMA, puerto directo de `app/tradingview/stochastic_oscillator.py`, sin dependencias externas). A diferencia de `.structure`/`.smc` (que devuelven un subconjunto disperso de filas — eventos detectados), estos dos devuelven **una fila por cada vela del rango pedido** (con `null` en las columnas del indicador durante su período de warm-up).
+
+**Actualización (sesión posterior): `.structure` fue eliminado, todo vive en `.smc`.**
+El usuario consolidó `pandas_luarix/structure/` dentro de `pandas_luarix/smc/accessor.py` — la carpeta `structure/` ya no existe, y `SMCAccessor` ahora expone los 12 métodos (los 10 que antes eran de `.structure` + `liquidity_sweep` + `fair_value_gaps`). `df.structure` ya no existe (confirmado con `hasattr`). La taxonomía de grupos de la API (`"indicator"`/`"smc"`) NO cambió — sigue siendo una capa de cara al cliente independiente del namespace de Python; ambos grupos ahora se sirven desde el mismo accessor `df.smc` (más `df.indicators` para bb50/stochastic).
+
+**2 bugs reales que la consolidación introdujo (encontrados ejecutando cada método directamente, corregidos en la misma sesión):**
+1. `pandas_luarix/smc/accessor.py` no importaba `check_positive_float` de `_core.validation` tras el merge — rompía con `NameError` a 6 de los 12 métodos (`equal_high`, `equal_low`, `equal_high_low`, `bullish_order_block`, `bearish_order_block`, `order_blocks`). Fix: agregar el import faltante.
+2. `liquidity_sweep` seguía instanciando `structure = StructureAccessor(df)` (clase ya eliminada) para llamar a `.swing_high()`/`.equal_high()`/etc. Como esos métodos ahora viven en la misma clase, el fix fue `structure = self`.
+
+De paso se limpiaron un `__init__` duplicado y un import duplicado de `EqualLevelMethod` que quedaron del merge (ambos inocuos, pero confusos). **Lección**: al consolidar dos clases/módulos en uno, revisar explícitamente (a) que todos los imports usados por el código movido sigan resueltos en el nuevo archivo, y (b) que ninguna referencia interna (`self`, nombres de clase) quede apuntando a la estructura vieja — un merge que "solo mueve código" puede romper silenciosamente varias rutas si no se ejecuta cada método afectado tras el cambio.
+
+### Contrato de "elementos visuales" (`{"elements": [...]}`) — reemplazo completo de `{"data": [...], "count": N}`
+
+El frontend Next.js (`/markets/chart`) solo dibuja 5 tipos de objeto (`marker`, `line`, `box`, `line_series`, `multiline_series`); antes de este cambio, cada uno de los 12 endpoints de indicador devolvía filas crudas de pandas y el frontend tenía un conversor a mano por indicador. Se movió esa conversión al backend (`fastapi_server/services/visual_elements.py`, funciones `convert_<indicador>`), reemplazando por completo el envelope viejo — no coexisten los dos formatos, no hay query param de compatibilidad. `fastapi_server/services/serialization.py` se recortó (se eliminaron `groups_to_rows`/`grouped_rows_response`/`grouped_rows_pair_response`, ya sin uso) pero se mantuvo `rows_response`/`dataframe_to_rows` porque `/brokers/candles` (velas OHLCV crudas, endpoint no relacionado con indicadores) sigue usándolas sin cambios.
+
+Detalles no obvios de la conversión (para no tener que re-derivarlos):
+- `direction` solo viaja en `order_blocks`/`fair_value_gaps` (los combinados); `bos_choch` y `liquidity_sweep` NO lo llevan aunque su fila cruda sí tenga una columna de dirección — decisión explícita del contrato, no un olvido.
+- `bullish_order_block`/`bearish_order_block` (rutas de un solo lado) llevan `direction` **fijo** (`1`/`-1`, no leído de columna, porque esas rutas no tienen columna `direction`); solo `order_blocks` combinado lo lee de la fila.
+- `equal_high_low` cambió de comportamiento: antes devolvía `{"equal_high":[...], "equal_low":[...]}`, ahora es una sola lista `elements` plana con ambos `sub_kind` mezclados.
+- `bb50` usa claves `lower`/`middle`/`upper`; `stochastic_oscillator` usa `slowK`/`fastD` (camelCase, distinto a propósito) + `upper_trigger`/`lower_trigger` como campos raíz del elemento (constantes, no series) — coincide con `INDICATOR_VISUAL_SCHEMAS` del frontend.
+- `IndicatorMetadataOut.output_kind` fue reemplazado por `kind` (mismos 5 valores que arriba, más eliminado `"rows"`/`"grouped_rows"`/`"grouped_rows_pair"`/`"series"` que ya no describen nada real).

@@ -1,0 +1,17 @@
+[Unit]
+Description=Nexora FastAPI indicators server (uvicorn)
+After=network.target
+
+[Service]
+Type=simple
+User=nexora
+Group=nexora
+WorkingDirectory=/opt/nexora-trading-framework
+Environment="PATH=/opt/nexora-trading-framework/env/bin"
+EnvironmentFile=-/opt/nexora-trading-framework/.env
+ExecStart=/opt/nexora-trading-framework/env/bin/uvicorn fastapi_server.main:app --host 127.0.0.1 --port 8000 --workers 4 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

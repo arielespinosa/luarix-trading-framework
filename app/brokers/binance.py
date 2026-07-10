@@ -85,6 +85,14 @@ class BinanceBroker(Broker):
         if self.client is None:
             self.connect()
         return self.client
+    
+    # ─────────────────────────────────────────────
+    # General endpoints
+    # ─────────────────────────────────────────────
+
+    def list_active(self):
+        exchange_info = self.client.get_exchange_info()
+        return [symbol["symbol"] for symbol in exchange_info["symbols"]]
 
     # ─────────────────────────────────────────────
     # Market data (minimal — only what the strategy needs)

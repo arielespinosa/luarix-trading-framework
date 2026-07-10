@@ -43,6 +43,10 @@ class Broker(ABC):
         pass
 
     @abstractmethod
+    def list_active(self) -> list:
+        pass
+
+    @abstractmethod
     def get_balance(self) -> dict[str, float]:
         """
         Retrieve the account balance for all assets.
