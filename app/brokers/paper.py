@@ -268,6 +268,7 @@ class PaperBroker(Broker):
     en cada iteración del backtest. Las órdenes LIMIT se llenan cuando la vela
     toca el precio objetivo.
     """
+    DATA_PATH = "backtests_data"
 
     def __init__(
         self,
@@ -286,6 +287,9 @@ class PaperBroker(Broker):
         self.on_candle_processed = None
         self._candles: dict[str, dict[str, pd.DataFrame]] = {}
         self.speed = speed
+
+    def list_active(self) -> list:
+        return list(self._candles.keys())
 
     # ── Carga de datos históricos ────────────────────────────────────────────
 
@@ -314,6 +318,16 @@ class PaperBroker(Broker):
         if limit is not None:
             result = result.head(limit)
         return result
+
+    def prepare_data(self, symbol: str, data_path: str | None = None) -> None:
+        """Carga los CSVs de 4h y 1d para un símbolo.
+
+        Cada broker sabe cómo preparar sus propios datos de mercado.
+        PaperBroker los lee de disco; BinanceBroker los bajaría de la API, etc.
+        """
+        base = data_path or self.DATA_PATH
+        self.load_csv(symbol, "4h", f"{base}/{symbol}/4h.csv")
+        self.load_csv(symbol, "1d", f"{base}/{symbol}/1d.csv")
 
     # ── Broker ABC: conexión y mercado ────────────────────────────────────────
 

@@ -51,6 +51,10 @@ class MT5Broker(Broker):
 
     # ── Market data ────────────────────────────────────────────────────────
 
+    def list_active(self) -> list:
+        symbols = mt5.symbols_get()
+        return [s.name for s in symbols] if symbols else []
+
     def get_ticker(self, symbol: str) -> float:
         tick = mt5.symbol_info_tick(symbol)
         if tick is None:

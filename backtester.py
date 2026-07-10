@@ -155,14 +155,40 @@ class LocalBacktester:
             import time; time.sleep(1)
 
         try:
-            self.broker.start_simulation(symbol=SYMBOL, interval="4h", start=self.start_backtesting_date)
+            self.broker.start_simulation(symbol=self.symbol, interval="4h", start=self.start_backtesting_date)
         except StopBacktest:
             pass
 
-        stats.finish()
+        # Al finalizar backtest, si quedo orden abierta, cerrar inmediatamente
+        if len(self.hourly_4_test_data) > 0:
+            last_row = self.hourly_4_test_data.iloc[-1]
+            last_close = float(last_row["close"])
+            last_time = last_row["date"]
+            for entry in list(self.strategy.context.entries):
+                if entry.status == EntryStatus.FILLED and entry.client_order_id:
+                    eid = entry.client_order_id
+                    if entry.side == Side.BUY:
+                        pnl = (last_close - entry.price) * entry.quantity
+                    else:
+                        pnl = (entry.price - last_close) * entry.quantity
+                    if pnl >= 0:
+                        stats.on_tp_hit(eid, last_close, last_time, pnl=pnl)
+                        print(f"  >> FORCE TP at close={last_close:.2f} pnl=${pnl:.2f}")
+                    else:
+                        stats.on_sl_hit(eid, last_close, last_time, pnl=pnl)
+                        print(f"  >> FORCE SL at close={last_close:.2f} pnl=${pnl:.2f}")
+                    self.broker._balance += last_close * entry.quantity
+                    entry.status = EntryStatus.TAKED if pnl >= 0 else EntryStatus.STOP_lOSS_BROKEN
+                    total_equity = _calc_total_equity(last_close)
+                    self.strategy.context.capital = total_equity
+                    stats.update_capital(total_equity, last_time)
+
+        last_candle = self.hourly_4_test_data.iloc[-1]["date"] if len(self.hourly_4_test_data) > 0 else None
+        stats.finish(end_time=last_candle)
 
         print(stats.summary())
         print("Backtest finalizado")
+        return stats
 
 
 if __name__ == "__main__":

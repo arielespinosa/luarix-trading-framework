@@ -33,6 +33,8 @@ class BacktestStats:
         self.start_time = start_time or datetime.now()
         self.end_time: datetime | None = None
         self._last_candle_time: datetime | None = None
+        self._wall_clock_start = datetime.now()
+        self.processing_time_seconds: float = 0.0
 
         self.trades: dict[str, TradeRecord] = {}
         self._active: dict[str, TradeRecord] = {}
@@ -88,6 +90,7 @@ class BacktestStats:
 
     def finish(self, end_time: datetime | None = None):
         self.end_time = end_time or self._last_candle_time or datetime.now()
+        self.processing_time_seconds = (datetime.now() - self._wall_clock_start).total_seconds()
         if self._exposure_start is not None:
             self.total_exposure += self.end_time - self._exposure_start
             self._exposure_start = None
@@ -385,9 +388,10 @@ class BacktestStats:
             "apr":                   round(self.apr, 2),
             "max_drawdown":          round(self.max_drawdown, 2),
             "max_drawdown_pct":      round(self.max_drawdown_pct, 2),
-            "backtest_duration":     str(self.backtest_duration),
-            "total_exposure":        str(self.total_exposure),
-            "avg_hold_time":         str(self.avg_hold_time),
+            "backtest_duration":        str(self.backtest_duration),
+            "total_exposure":           str(self.total_exposure),
+            "avg_hold_time":            str(self.avg_hold_time),
+            "processing_time_seconds":  round(self.processing_time_seconds, 2),
         }
 
     def summary(self) -> str:
@@ -441,6 +445,7 @@ class BacktestStats:
             f"  Avg Hold Time:     {s.avg_hold_time}",
             f"  Longest Trade:     {s.longest_trade_duration}",
             f"  Trades per Day:    {s.trades_per_day:.2f}",
+            f"  Processing Time:    {s.processing_time_seconds:.1f}s",
             f"  Avg Monthly Ret:   {s.avg_monthly_return:+.2f}%",
             f"  APR:               {s.apr:+.2f}%",
             long_line,
