@@ -26,3 +26,8 @@ def list_structure_indicators() -> list[IndicatorMetadataOut]:
 @router.get("/smc", response_model=list[IndicatorMetadataOut])
 def list_smc_indicators() -> list[IndicatorMetadataOut]:
     return get_by_group("smc")
+
+
+@router.get("/analysis", response_model=list[IndicatorMetadataOut])
+def list_analysis_indicators() -> list[IndicatorMetadataOut]:
+    return get_by_group("analysis")

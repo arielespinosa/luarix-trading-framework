@@ -418,3 +418,68 @@ class SMCAccessor:
         ).copy()
         bearish["direction"] = -1
         return pd.concat([bullish, bearish]).sort_index()
+
+    # ---- Fractal ----
+
+    def fractal(self, length: int = 5, include_mitigated: bool = False) -> pd.DataFrame:
+        """
+        Fractales (swing highs/lows) representados como caja: `top`/`bottom` =
+        high/low de la vela de origen del pivote; horizontal desde esa vela hasta
+        la vela de confirmación (`confirm_time`). `direction`: 1 (fractal alcista,
+        sobre un swing low — soporte) / -1 (fractal bajista, sobre un swing high —
+        resistencia). Pensado como base para representar más adelante fractales
+        estilo IPDA sin romper este contrato (top/bottom/horizontal/direction).
+        """
+        check_positive_int("length", length)
+        require_min_rows(self._df, length * 2 + 1, context=f"fractal(length={length})")
+        df = self._df
+        pivot_high, pivot_low = find_pivots(df["high"], df["low"], length)
+        close = df["close"].to_numpy()
+        index = df.index
+
+        frames = []
+        for is_high, pivot in ((True, pivot_high), (False, pivot_low)):
+            confirm_positions = pivot.notna().to_numpy().nonzero()[0]
+            rows = []
+            for confirm_pos in confirm_positions:
+                origin_pos = confirm_pos - length
+                level = pivot.iloc[confirm_pos]
+                seg = close[origin_pos + 1 :]
+                mitigated = (
+                    (bool((seg > level).any()) if is_high else bool((seg < level).any())) if len(seg) else False
+                )
+                origin_row = df.iloc[origin_pos]
+                rows.append(
+                    {
+                        "origin_pos": origin_pos,
+                        "top": origin_row["high"],
+                        "bottom": origin_row["low"],
+                        "confirm_time": index[confirm_pos],
+                        "direction": -1 if is_high else 1,
+                        "mitigated": mitigated,
+                    }
+                )
+            if rows:
+                frames.append(pd.DataFrame(rows))
+
+        if not frames:
+            result = df.iloc[0:0].copy()
+            result["top"] = pd.Series(dtype=float)
+            result["bottom"] = pd.Series(dtype=float)
+            result["confirm_time"] = pd.Series(dtype=object)
+            result["direction"] = pd.Series(dtype=int)
+            result["mitigated"] = pd.Series(dtype=bool)
+            return result
+
+        events = pd.concat(frames).sort_values("origin_pos")
+        if not include_mitigated:
+            events = events[~events["mitigated"]]
+
+        positions = events["origin_pos"].to_numpy()
+        result = df.iloc[positions].copy()
+        result["top"] = events["top"].to_numpy()
+        result["bottom"] = events["bottom"].to_numpy()
+        result["confirm_time"] = events["confirm_time"].to_numpy()
+        result["direction"] = events["direction"].to_numpy()
+        result["mitigated"] = events["mitigated"].to_numpy()
+        return result

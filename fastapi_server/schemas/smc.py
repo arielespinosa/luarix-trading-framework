@@ -17,3 +17,8 @@ class FairValueGapsRequest(OHLCVRequestBase):
     min_gap_atr_multiple: float = 0.0
     atr_period: int = 200
     include_filled: bool = False
+
+
+class FractalRequest(OHLCVRequestBase):
+    length: int = 5
+    include_mitigated: bool = False

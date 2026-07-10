@@ -1,9 +1,14 @@
 # API de indicadores (`fastapi_server`)
 
-Servidor FastAPI que expone los indicadores de `pandas_luarix` (accessors `df.smc` y
-`df.indicators`) vía HTTP, pensado para ser consumido desde un frontend Next.js
-(`/markets/chart`). No usa base de datos: providers, intervals e indicators son
-catálogos mockeados en código (`fastapi_server/catalog/`).
+Servidor FastAPI que expone los indicadores de `pandas_luarix` (accessors `df.smc`,
+`df.indicators` y `df.analysis`) vía HTTP, pensado para ser consumido desde un
+frontend Next.js (`/markets/chart`). No usa base de datos: providers, intervals e
+indicators son catálogos mockeados en código (`fastapi_server/catalog/`).
+
+La API tiene **3 grupos**: `indicator` (BB50, Stochastic Oscillator), `smc`
+(swings, equal levels, BOS/CHoCH, order blocks, liquidity sweep, fair value gaps,
+fractal) y `analysis` (divergencia genérica — primer y único elemento hoy). Cada
+uno se lista con `GET /indicators`, `GET /smc`, `GET /analysis` respectivamente.
 
 - **Levantar el servidor**: `python -m fastapi_server.run` (o `uvicorn fastapi_server.main:app --reload`).
 - **Swagger UI**: `http://localhost:8000/docs`.
@@ -27,10 +32,18 @@ convertidos — el cliente no necesita saber nada del indicador específico, sol
 | `kind` | Forma | Quién lo produce |
 |---|---|---|
 | `marker` | `{kind, sub_kind, time, price}` | `swings`, `swing_high`, `swing_low` |
-| `line` | `{kind, sub_kind, time1, price1, time2, price2}` (+ `direction` si aplica) | `equal_high`, `equal_low`, `equal_high_low`, `bos_choch`, `liquidity_sweep` |
-| `box` | `{kind, sub_kind, time1, price1, time2, price2, direction}` (+ `filled` en FVG) | `bullish_order_block`, `bearish_order_block`, `order_blocks`, `fair_value_gaps` |
+| `line` | `{kind, sub_kind, time1, price1, time2, price2}` (+ `direction` si aplica) | `equal_high`, `equal_low`, `equal_high_low`, `bos_choch`, `liquidity_sweep`, `divergence` |
+| `box` | `{kind, sub_kind, time1, price1, time2, price2, direction}` (+ `filled` en FVG) | `bullish_order_block`, `bearish_order_block`, `order_blocks`, `fair_value_gaps`, `fractal` |
 | `line_series` | `{kind, data:[{time,value}]}` | (ninguno hoy, reservado) |
 | `multiline_series` | `{kind, lines:[{key,label,data:[{time,value}]}], ...extra}` | `bb50`, `stochastic_oscillator` |
+
+**`id` estable** (para el tab "Propiedades" del frontend): todo elemento producido
+por un método de `df.smc`/`df.analysis` (es decir, todo lo de arriba excepto
+`bb50`/`stochastic_oscillator`) trae un campo `id` determinístico:
+`"<indicator_id>:<sub_kind>:<vela de origen>"` — mismo evento detectado ⇒ mismo
+`id` entre refetches/repaints, para que el frontend pueda reasociar un override
+manual del usuario (mover el objeto a otra vela) después de recalcular. La edición
+en sí vive 100% en el frontend, el backend no persiste nada.
 
 Notas importantes:
 - `direction` (`1` alcista / `-1` bajista) **solo** aparece en `order_blocks` y
@@ -319,7 +332,67 @@ default `200`), `include_filled` (bool, default `false`).
 ```json
 {
   "elements": [
-    { "kind": "box", "sub_kind": "bullish-fvg", "time1": "2024-01-27T00:00:00+00:00", "price1": 41394.34, "time2": "2024-01-27T23:59:59.999000+00:00", "price2": 40300.24, "direction": 1, "filled": false }
+    { "kind": "box", "sub_kind": "bullish-fvg", "time1": "2024-01-27T00:00:00+00:00", "price1": 41394.34, "time2": "2024-01-27T23:59:59.999000+00:00", "price2": 40300.24, "direction": 1, "filled": false, "id": "fair_value_gaps:bullish-fvg:2024-01-27T00:00:00+00:00" }
+  ]
+}
+```
+
+### `POST /smc/fractal` — `box`
+
+Parámetros propios: `length` (int, default `5`), `include_mitigated` (bool, default
+`false`). Reutiliza la misma detección de swings (pivots) que `swings`/
+`swing_high`/`swing_low`, pero representada como caja en vez de un marker: `top`/
+`bottom` = high/low de la vela de origen del pivote, horizontal desde esa vela
+hasta la vela de confirmación (`length` velas después). `sub_kind` en
+{`bullish-fractal`,`bearish-fractal`} (`direction` `1`/`-1` respectivamente). Base
+pensada para representar más adelante fractales estilo IPDA.
+
+**Request**
+```json
+{ "symbol": "BTCUSDT", "interval": "4h", "start_date": "2024-01-01T00:00:00", "end_date": "2024-02-01T00:00:00", "length": 5 }
+```
+
+**Response**
+```json
+{
+  "elements": [
+    { "kind": "box", "sub_kind": "bearish-fractal", "time1": "2024-01-08T16:00:00+00:00", "price1": 47248.99, "time2": "2024-01-09T12:00:00+00:00", "price2": 44793.97, "direction": -1, "id": "fractal:bearish-fractal:2024-01-08T16:00:00+00:00" }
+  ]
+}
+```
+
+---
+
+## Indicadores del grupo `analysis` (`/analysis/*`)
+
+### `POST /analysis/divergence` — `line`
+
+Detector **genérico** de divergencias: compara pivotes confirmados de un
+oscilador contra el precio en esas mismas barras, clasificando las 4 divergencias
+clásicas. No está atado a un indicador concreto (funciona con RSI, MACD, Volume
+Oscillator, CVD, Momentum, etc.) — hoy la única fuente disponible en la API es el
+Stochastic Oscillator ya existente en `df.indicators` (agregar RSI/MACD/etc. más
+adelante solo necesita una nueva rama de `source`, el detector en sí no cambia).
+
+Parámetros propios: `length` (int, default `5` — longitud de pivote para la
+divergencia, no confundir con `stochastic_length`), `source`
+(`"slow_k"|"fast_d"`, default `"slow_k"`), `stochastic_length` (int, default `14`),
+`stochastic_d_length` (int, default `3`).
+
+`sub_kind` en {`regular-bullish`,`hidden-bullish`,`regular-bearish`,`hidden-bearish`}
+(guiones, no guion bajo — distinto de la columna interna `divergence_type`).
+`direction`: `1` en las 2 alcistas, `-1` en las 2 bajistas.
+
+**Request**
+```json
+{ "symbol": "BTCUSDT", "interval": "4h", "start_date": "2023-06-01T00:00:00", "end_date": "2024-06-01T00:00:00", "length": 5 }
+```
+
+**Response**
+```json
+{
+  "elements": [
+    { "kind": "line", "sub_kind": "hidden-bullish", "time1": "2023-06-07T20:00:00+00:00", "price1": 26125.01, "time2": "2023-06-09T00:00:00+00:00", "price2": 26269.91, "direction": 1, "id": "divergence:hidden-bullish:2023-06-07T20:00:00+00:00" }
   ]
 }
 ```

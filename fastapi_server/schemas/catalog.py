@@ -20,7 +20,7 @@ class IndicatorMetadataOut(BaseModel):
     id: str
     name: str
     description: str
-    group: Literal["indicator", "smc"]
+    group: Literal["indicator", "smc", "analysis"]
     category: str
     icon: str
     endpoint: str

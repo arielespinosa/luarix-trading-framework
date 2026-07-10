@@ -143,6 +143,27 @@ INDICATORS: list[IndicatorMetadataOut] = [
         endpoint="/smc/fair-value-gaps",
         kind="box",
     ),
+    IndicatorMetadataOut(
+        id="fractal",
+        name="Fractal",
+        description="Vela de origen de un swing (alto o bajo), representada como caja desde su origen hasta su confirmación.",
+        group="smc",
+        category="Fractals",
+        icon="scan",
+        endpoint="/smc/fractal",
+        kind="box",
+    ),
+    # ---- df.analysis (grupo API: analysis) ----
+    IndicatorMetadataOut(
+        id="divergence",
+        name="Divergence",
+        description="Detector genérico de divergencias regulares/ocultas entre el precio y cualquier oscilador.",
+        group="analysis",
+        category="Divergence",
+        icon="git-compare",
+        endpoint="/analysis/divergence",
+        kind="line",
+    ),
 ]
 
 

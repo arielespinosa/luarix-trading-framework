@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi_server.errors import register_exception_handlers
-from fastapi_server.routers import brokers, indicators, meta, smc
+from fastapi_server.routers import analysis, brokers, indicators, meta, smc
 
 app = FastAPI(title="Nexora Indicators API")
 
@@ -22,6 +22,7 @@ app.include_router(meta.router)
 app.include_router(indicators.router)
 app.include_router(smc.router)
 app.include_router(brokers.router)
+app.include_router(analysis.router)
 
 
 if __name__ == "__main__":

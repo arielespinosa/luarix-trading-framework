@@ -200,6 +200,38 @@ def convert_fair_value_gaps(df: pd.DataFrame) -> list[dict]:
     return elements
 
 
+# ---- Fractal ----
+
+
+def convert_fractal(df: pd.DataFrame) -> list[dict]:
+    elements = []
+    for time, row in df.iterrows():
+        sub_kind = "bullish-fractal" if row["direction"] == 1 else "bearish-fractal"
+        elements.append(
+            _box(time, row["top"], row["confirm_time"], row["bottom"], sub_kind, direction=row["direction"])
+        )
+    return elements
+
+
+# ---- Divergence ----
+
+
+def convert_divergence(df: pd.DataFrame) -> list[dict]:
+    elements = []
+    for time, row in df.iterrows():
+        elements.append(
+            _line(
+                row["prior_time"],
+                row["prior_price"],
+                time,
+                row["price"],
+                row["divergence_type"].replace("_", "-"),
+                direction=row["direction"],
+            )
+        )
+    return elements
+
+
 # ---- Classic indicators (multiline series) ----
 
 
@@ -226,5 +258,9 @@ def convert_stochastic_oscillator(df: pd.DataFrame) -> list[dict]:
     ]
 
 
-def elements_response(elements: list[dict]) -> dict:
+def elements_response(elements: list[dict], indicator_id: str | None = None) -> dict:
+    if indicator_id:
+        for element in elements:
+            anchor = element.get("time", element.get("time1"))
+            element["id"] = f"{indicator_id}:{element['sub_kind']}:{anchor}"
     return {"elements": elements}
