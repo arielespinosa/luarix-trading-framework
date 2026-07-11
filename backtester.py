@@ -8,6 +8,7 @@ from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Fractal
 from app.core.models.signals import Side
+from app.strategy.conditions import build_ipda_conditions
 from app.tradingview.types import Trend
 from contexts import EntryStatus, IPDAStrategyContext
 from strategies import IPDAStrategy, TradingStrategy
@@ -175,7 +176,7 @@ if __name__ == "__main__":
     fractal = Fractal(high=160000, low=47000, trend=Trend.BULLISH, start_date=start)
 
     context = IPDAStrategyContext(symbol=SYMBOL, capital=10000, start=start, fractal=fractal)
-    strategy = IPDAStrategy(symbol=SYMBOL, broker=broker, context=context)
+    strategy = IPDAStrategy(symbol=SYMBOL, broker=broker, context=context, conditions=build_ipda_conditions())
     broker.on_execution_report = strategy.on_order_status_change
     broker.on_kline = strategy.on_kline
 

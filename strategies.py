@@ -3,6 +3,7 @@
 from datetime import datetime
 from enum import Enum
 from time import sleep
+from typing import List
 
 import pandas as pd
 
@@ -11,8 +12,11 @@ from app.brokers.market_data.provider import DataFormat
 from app.core.models.market import Candle
 from app.core.models.orders import OrderAck
 from app.core.models.signals import Side
+from app.strategy.base import StrategyCondition
+from app.strategy.scoring import IPDAScoreCalculator
+from app.strategy.types import MarketState
 from contexts import EntryStatus, StrategyContext
-from strategy_conditions import calc_stop_loss, calc_strategy_score, calc_take_proffit, create_entries, tick_broke_fractal
+from strategy_conditions import calc_stop_loss, calc_take_proffit, create_entries, tick_broke_fractal
 from trade_journal import TradeJournal
 
 class StrategyStatus(Enum):
@@ -52,10 +56,11 @@ class TradingStrategy:
 
 class IPDAStrategy(TradingStrategy):
 
-    def __init__(self, symbol:str, broker:Broker, context: StrategyContext):
+    def __init__(self, symbol:str, broker:Broker, context: StrategyContext, conditions: List[StrategyCondition]):
         self.symbol = symbol
         self.broker = broker
         self.context = context
+        self.scorer = IPDAScoreCalculator(conditions)
         self.journal = TradeJournal(self.symbol)
         self.status = StrategyStatus.NOT_STARTED
         self._last_candle: Candle | None = None
@@ -119,7 +124,8 @@ class IPDAStrategy(TradingStrategy):
         if self.context.amount_of_entries == 0:
             
             # Calcular el score y decidir si crear entradas o no
-            score, structure = calc_strategy_score(tick, self.context.hourly_4_candle_df, self.context)       
+            market = MarketState(tick=tick, df=self.context.hourly_4_candle_df, context=self.context)
+            score, structure = self.scorer.calculate(market)
             if score >= 50 and structure.get("order_block") is not None:
                 try:
                     create_entries(broker=self.broker, context=self.context, symbol=self.context.symbol, side=self.context.side, order_block=structure["order_block"], capital=self.context.capital)

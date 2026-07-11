@@ -268,3 +268,34 @@ Detalles no obvios de la conversión (para no tener que re-derivarlos):
 ### `id` estable en elementos "SMC" — para un futuro tab "Propiedades" 100% frontend
 
 El frontend va a agregar un tab de edición manual de valores (no de estilo) a cada elemento SMC (pivots/equal levels/BOS-CHoCH/order blocks/liquidity sweep/FVG/fractal/divergence — no a bb50/stochastic, que son series densas sin "vela de origen" reasignable). Esa edición vive 100% client-side (sin base de datos nueva en el backend); lo único que necesitaba el backend era un `id` determinístico por elemento para que el frontend pueda reasociar un override guardado tras recalcular. Implementado como un parámetro opcional `indicator_id` en `elements_response()` (`fastapi_server/services/visual_elements.py`) que estampa `id = f"{indicator_id}:{sub_kind}:{anchor}"` (anchor = `time` en marker, `time1` en line/box — la vela de ORIGEN, la parte estable entre repintados) — cada router pasa su propio `indicator_id` del catálogo. Verificado que dos llamadas idénticas devuelven los mismos `id` byte a byte, y que `bb50`/`stochastic-oscillator` quedan sin `id` (no se les pasa `indicator_id`), tal como se decidió.
+
+---
+
+## Rearquitectura de las condiciones de la estrategia de Luis (IPDA) — `app/strategy/`
+
+### `exist_equals` no verifica "existen iguales" — es un detector de liquidity sweep
+
+Al revisar `strategy_conditions.py::exist_equals` con el usuario surgió la confusión de nombre: la función **no calcula** si hay altos/bajos iguales (eso ya lo hace el `SMCIndicator` antes y lo deja en `context.equal_highs`/`context.equal_lows`). Lo que hace es comprobar si el tick actual **barrió con la mecha** un nivel ya marcado como igual y si el **cierre lo recuperó** (sweep válido, se opera) o lo **rompió** (falso quiebre / continuación de tendencia, se descarta). Renombrada conceptualmente a `LiquiditySweepCondition` en la nueva arquitectura (`app/strategy/conditions.py`), sin cambiar la lógica original — solo el nombre y el encapsulamiento.
+
+### Bug real en el gate crítico IPDA original: vetaba también los SHORTs alineados con la tendencia
+
+`calc_strategy_score` (versión anterior a la migración) tenía este gate al principio:
+
+```python
+if context.trend == Trend.BEARISH and not equal:
+    return 0, structure
+```
+
+Esto se ejecuta **antes** de calcular `is_buy`, así que vetaba CUALQUIER entrada (BUY o SELL) en tendencia BEARISH sin sweep — incluyendo los SHORTs, que según `docs/Estrategia Luis.md` (sección 5: "En contexto bajista: Prioridad a ventas; Compras solo tras barridas de liquidez") son la dirección **prioritaria** y no deberían necesitar una barrida de liquidez obligatoria. Solo los LONG contra-tendencia (sección 7) exigen el sweep.
+
+**Fix aplicado**: `CounterTrendRequiresSweepCondition` (`app/strategy/conditions.py`), simétrica y consciente del lado — solo vetea `(BUY en BEARISH sin sweep)` o `(SELL en BULLISH sin sweep)`; si el lado está alineado con la tendencia, pasa automáticamente sin exigir sweep. Test de regresión: `test_strategy_conditions.py::TestIPDAScoreCalculator::test_aligned_sell_in_bearish_without_sweep_is_not_vetoed`.
+
+### Arquitectura nueva: `StrategyCondition` (ABC) en vez de funciones sueltas + dict `structure` armado a mano
+
+Decisión tomada con el usuario (estilo Django serializer fields — un field por regla, con su propio `evaluate`): cada condición de la estrategia de Luis es ahora una clase que hereda de `StrategyCondition` (`app/strategy/base.py`), con `key` (nombre estable para el dict de salida), `score`, `applies_to` (lado al que aplica, o `None` para ambos) y `required` (si falla, vetea el score total — usado solo por `CounterTrendRequiresSweepCondition`). `evaluate(market: MarketState) -> ConditionResult` recibe un objeto que empaqueta `tick`+`df`+`context` más los resultados ya calculados de condiciones anteriores en `market.results`, para que una condición pueda reusar el resultado de otra (p. ej. `OrderBlockConfluenceCondition` lee `market.results["equal"].detail` en vez de recalcular el sweep) — el orden de la lista en `build_ipda_conditions()` importa por esto.
+
+`IPDAScoreCalculator` (`app/strategy/scoring.py`) reemplaza a `calc_strategy_score`: agrega los `ConditionResult` de la lista en un score total y un dict `structure` con las mismas claves que antes (`equal`, `order_block`, `divergence`, `stochastic_in_over_sell`, `stochastic_in_over_buy`, `bb50_entry`, `side`, `ema_value`), verificado contra los consumidores reales (`trade_journal.py:101-110`, `strategies.py`).
+
+`strategy_conditions.py` (root) quedó solo con los helpers que no son condiciones de score: `calc_quantity`, `tick_broke_fractal`, `get_swings`, `create_entries`, `calc_take_proffit`, `calc_stop_loss`. `IPDAStrategy.__init__` (`strategies.py`) ahora recibe `conditions: List[StrategyCondition]` y construye `self.scorer = IPDAScoreCalculator(conditions)`; `backtester.py` pasa `conditions=build_ipda_conditions()` al instanciarla.
+
+**Nota de sesión**: a mitad de esta migración el usuario cambió de rama de git y se perdió una primera versión de estos cambios (nunca se habían commiteado) que además tenía dos bugs propios introducidos por esa sesión anterior (doble conteo de `bb50_entry`, +30 en vez de +15; el gate crítico comentado por completo) — esos bugs específicos **no existían** en el código base real de `deploy_indicators_smc` (el gate estaba activo, sin comentar, y sin duplicación de `bb50_entry`). Esta entrada documenta únicamente el bug que sí estaba presente en el código commiteado: el gate asimétrico de arriba.

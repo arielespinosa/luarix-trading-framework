@@ -102,6 +102,10 @@ class StrategyContext:
     entry_40: Entry | None = None
     entry_last_30: Entry | None = None
 
+    @property
+    def trend(self) -> Trend:
+        raise NotImplementedError("Must implement this property function")
+    
     def get_entry(self, exchange_order_id: str) -> Entry | None:
         for entry in self.entries:
             if str(entry.exchange_order_id) == str(exchange_order_id):
