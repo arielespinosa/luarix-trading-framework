@@ -6,6 +6,7 @@ from app.strategy.types import ConditionResult, MarketState
 from app.tradingview.bbands import bb50
 from app.tradingview.stochastic_oscillator import stochastic_oscillator
 from app.tradingview.types import EqualLevel, OrderBlock, Trend
+from pandas_luarix._core.divergence import detect_divergence
 
 
 class LiquiditySweepCondition(StrategyCondition):
@@ -85,21 +86,20 @@ class StochasticDivergenceCondition(StrategyCondition):
         divergence: Trend | None = None
 
         if len(df) >= 20:
-            stoch = stochastic_oscillator(df)
+            recent = df.tail(60).reset_index(drop=True)
+            stoch = stochastic_oscillator(recent)
             k = stoch["slow_k"].dropna()
-            close = df["close"].iloc[-len(k):]
 
-            if len(k) >= 20:
-                mid = len(k) // 2
-                close_low_first, close_low_second = close.iloc[:mid].min(), close.iloc[mid:].min()
-                k_low_first, k_low_second = k.iloc[:mid].min(), k.iloc[mid:].min()
-                close_high_first, close_high_second = close.iloc[:mid].max(), close.iloc[mid:].max()
-                k_high_first, k_high_second = k.iloc[:mid].max(), k.iloc[mid:].max()
+            if len(k) >= 12:
+                high = recent["high"].iloc[-len(k):].reset_index(drop=True)
+                low = recent["low"].iloc[-len(k):].reset_index(drop=True)
+                k = k.reset_index(drop=True)
 
-                if close_low_second < close_low_first and k_low_second > k_low_first:
-                    divergence = Trend.BULLISH
-                elif close_high_second > close_high_first and k_high_second < k_high_first:
-                    divergence = Trend.BEARISH
+                events = detect_divergence(high, low, k, length=5)
+
+                if not events.empty:
+                    last = events.iloc[-1]
+                    divergence = Trend.BULLISH if last["direction"] == 1 else Trend.BEARISH
 
         return ConditionResult(passed=divergence is not None, score=self.score if divergence else 0, detail=divergence)
 

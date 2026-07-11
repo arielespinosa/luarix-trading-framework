@@ -58,41 +58,31 @@ def get_swings(df: pd.DataFrame, window=2):
     return pivots
 
 
-def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000):
+def create_entries(broker: Broker, context: StrategyContext, symbol: str, side: Side, order_block: OrderBlock, capital=1000, score: int | None = None):
     start = datetime.now()
     is_buy = side == Side.BUY
 
     # BUY:  E1=top (agresivo), E2=mid, E3=bottom (conservador)
     # SELL: E1=bottom (agresivo), E2=mid, E3=top (conservador)
-    e1_price = order_block.top if is_buy else order_block.bottom # Alto o bajo del Order Block según la dirección de la operación
-    mid_price = (order_block.top + order_block.bottom) / 2       # Middle del Order Block
-    e3_price = order_block.bottom if is_buy else order_block.top # Alto o bajo del Order Block según la dirección de la operación
+    e1_price = order_block.top if is_buy else order_block.bottom
+    mid_price = (order_block.top + order_block.bottom) / 2
+    e3_price = order_block.bottom if is_buy else order_block.top
 
-    # Primera entrada del 30% del capital
-    price = e1_price
-    quantity = calc_quantity(price, capital, 0.3)
-    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
-    entry_ack, fills = broker.place_order(entry)
-    entry_first_30 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)
-    context.entry_first_30 = entry_first_30
+    def _make_entry(price, qty_pct):
+        quantity = calc_quantity(price, capital, qty_pct)
+        entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
+        entry_ack, fills = broker.place_order(entry)
+        return Entry(symbol=symbol, side=side, price=price, quantity=quantity,
+                     start=start, ack=entry_ack, fills=fills, score=score,
+                     client_order_id=entry.client_order_id,
+                     exchange_order_id=entry_ack.exchange_order_id)
 
-    """
-    # Segunda entrada del 40% del capital — midpoint del Order Block
-    price = mid_price
-    quantity = calc_quantity(price, capital, 0.4)
-    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
-    entry_ack, fills = broker.place_order(entry)
-    entry_40 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)
-    context.entry_40 = entry_40
+    context.entry_first_30 = _make_entry(e1_price, 0.3)
+    # context.entry_40 = _make_entry(mid_price, 0.4)
+    # context.entry_last_30 = _make_entry(e3_price, 0.3)
 
-    # Tercera entrada del 30% del capital
-    price = e3_price
-    quantity = calc_quantity(price, capital, 0.3)
-    entry = OrderRequest(symbol=symbol, side=side, quantity=quantity, price=price)
-    entry_ack, fills = broker.place_order(entry)
-    entry_last_30 = Entry(symbol=symbol, side=side, price=price, quantity=quantity, start=start, ack=entry_ack, fills=fills, client_order_id=entry.client_order_id, exchange_order_id=entry_ack.exchange_order_id)
-    context.entry_last_30 = entry_last_30
-    """
+    print(f"  >> ENTRIES PLACED side={side.value} score={score} "
+          f"e1={e1_price:.2f} mid={mid_price:.2f} e3={e3_price:.2f}")
 
 
 def calc_take_proffit(entry:Entry, candle_df: pd.DataFrame) -> float:

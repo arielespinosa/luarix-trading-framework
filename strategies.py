@@ -119,21 +119,49 @@ class IPDAStrategy(TradingStrategy):
         if tick.open_time == self.context.last_daily_candle_datetime:
             self._run_daily_analysis()
 
-        # 3. Si no tengo ninguna entrada, valoro si poner las 3 entradas NEW
-        #    Estas son las iniciales, no se ha hecho ninguna compra.
+        # 3. Evaluar mercado y decidir entradas
+        market = MarketState(tick=tick, df=self.context.hourly_4_candle_df, context=self.context)
+        score, structure = self.scorer.calculate(market)
+
+        # 3a. Sin entradas → crear si el score lo justifica
         if self.context.amount_of_entries == 0:
-            
-            # Calcular el score y decidir si crear entradas o no
-            market = MarketState(tick=tick, df=self.context.hourly_4_candle_df, context=self.context)
-            score, structure = self.scorer.calculate(market)
             if score >= 50 and structure.get("order_block") is not None:
                 try:
-                    create_entries(broker=self.broker, context=self.context, symbol=self.context.symbol, side=self.context.side, order_block=structure["order_block"], capital=self.context.capital)
-                    for slot, entry in [("first_30", self.context.entry_first_30), ("entry_40", self.context.entry_40), ("last_30", self.context.entry_last_30)]:
+                    create_entries(broker=self.broker, context=self.context,
+                                  symbol=self.context.symbol, side=self.context.side,
+                                  order_block=structure["order_block"],
+                                  capital=self.context.capital, score=score)
+                    for slot, entry in [
+                        ("first_30", self.context.entry_first_30),
+                        ("entry_40", self.context.entry_40),
+                        ("last_30", self.context.entry_last_30)]:
                         if entry:
                             self.journal.log_entry_placed(entry, slot, tick, score, structure)
                 except Exception as e:
-                    print("Exceptiion: ", e)
+                    print("Exception: ", e)
+
+        # 3b. Entradas pendientes sin llenar → reemplazar si llega mejor score
+        elif self.context.amount_waiting_entries > 0 and self.context.amount_filled_entries == 0:
+            current_score = max((e.score for e in self.context.entries if e and e.score is not None), default=0)
+            if score > current_score and score >= 50 and structure.get("order_block") is not None:
+                self.context.cancel_pending_entries(self.broker)
+                self.context.entry_first_30 = None
+                self.context.entry_40 = None
+                self.context.entry_last_30 = None
+                try:
+                    create_entries(broker=self.broker, context=self.context,
+                                  symbol=self.context.symbol, side=self.context.side,
+                                  order_block=structure["order_block"],
+                                  capital=self.context.capital, score=score)
+                    for slot, entry in [
+                        ("first_30", self.context.entry_first_30),
+                        ("entry_40", self.context.entry_40),
+                        ("last_30", self.context.entry_last_30)]:
+                        if entry:
+                            self.journal.log_entry_placed(entry, slot, tick, score, structure)
+                    print(f"  >> REPLACED entries: old_score={current_score} new_score={score}")
+                except Exception as e:
+                    print("Exception: ", e)
 
         # 3. Si tengo al menos una entrada marcada actualizo el takeprofit y el stoploss para cada una porque es dinámico
         for entry in self.context.entries:

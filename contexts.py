@@ -35,6 +35,7 @@ class Entry:
     ack: OrderAck | None = None
     fills: List[Fill] = field(default_factory=list)
     status: EntryStatus = EntryStatus.NEW
+    score: int | None = None
 
     # --- Identificadores ---
     client_order_id: str | None = None

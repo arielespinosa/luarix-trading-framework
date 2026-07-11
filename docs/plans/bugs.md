@@ -299,3 +299,21 @@ Decisión tomada con el usuario (estilo Django serializer fields — un field po
 `strategy_conditions.py` (root) quedó solo con los helpers que no son condiciones de score: `calc_quantity`, `tick_broke_fractal`, `get_swings`, `create_entries`, `calc_take_proffit`, `calc_stop_loss`. `IPDAStrategy.__init__` (`strategies.py`) ahora recibe `conditions: List[StrategyCondition]` y construye `self.scorer = IPDAScoreCalculator(conditions)`; `backtester.py` pasa `conditions=build_ipda_conditions()` al instanciarla.
 
 **Nota de sesión**: a mitad de esta migración el usuario cambió de rama de git y se perdió una primera versión de estos cambios (nunca se habían commiteado) que además tenía dos bugs propios introducidos por esa sesión anterior (doble conteo de `bb50_entry`, +30 en vez de +15; el gate crítico comentado por completo) — esos bugs específicos **no existían** en el código base real de `deploy_indicators_smc` (el gate estaba activo, sin comentar, y sin duplicación de `bb50_entry`). Esta entrada documenta únicamente el bug que sí estaba presente en el código commiteado: el gate asimétrico de arriba.
+
+---
+
+### BUG #10 (CORREGIDO): `StochasticDivergenceCondition` partía el array por la mitad — no era divergencia real
+
+**Archivo**: `app/strategy/conditions.py:StochasticDivergenceCondition.evaluate`
+
+**Síntoma**: la condición comparaba `min/max` de la primera mitad del buffer contra la segunda mitad. Esto no detecta divergencias reales, solo diferencias arbitrarias entre dos segmentos.
+
+**Causa raíz**: `mid = len(k) // 2` seguido de `close.iloc[:mid].min()` vs `close.iloc[mid:].min()` — el código asumía que partir por la mitad capturaba "primer pivote" vs "segundo pivote", pero no detectaba pivotes en absoluto.
+
+**Fix aplicado**:
+- Se reemplazó por detección real de pivotes usando `pandas_luarix._core.divergence.detect_divergence(high, low, indicator, length=5)`.
+- El detector identifica swing highs/lows sobre el Stochastic K con el algoritmo leg-based (`find_pivots`), luego compara pares consecutivos de pivotes del mismo tipo (low→low, high→high) contra el precio en esas mismas barras para clasificar las 4 divergencias (regular/hidden × bullish/bearish).
+- Se limita a las últimas 60 velas 4h (`df.tail(60)`) para mantener relevancia reciente.
+- Se eliminó la importación de `numpy` que habría sido necesaria para la implementación manual — se usa `detect_divergence` directamente.
+
+**Verificación**: probado con datos sintéticos que contienen divergencia real (price LL + indicator HL → regular_bullish) y con datos sin divergencia (price LL + indicator LL → sin evento). También probado que el backtest end-to-end sigue funcionando.
