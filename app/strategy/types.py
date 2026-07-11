@@ -1,10 +1,8 @@
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 import pandas as pd
 from app.core.models.market import Candle
-
-if TYPE_CHECKING:
-    from contexts import StrategyContext
+from contexts import StrategyContext
 
 
 @dataclass
