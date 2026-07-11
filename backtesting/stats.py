@@ -375,7 +375,7 @@ class BacktestStats:
             "avg_loss":              round(self.avg_loss, 2),
             "largest_win":           round(self.largest_win, 2),
             "largest_loss":          round(self.largest_loss, 2),
-            "profit_factor":         round(self.profit_factor, 2),
+            "profit_factor":         round(self.profit_factor, 2) if self.profit_factor != float("inf") else None,
             "expectancy":            round(self.expectancy, 2),
             "avg_trade":             round(self.avg_trade, 2),
             "max_consecutive_wins":  self.max_consecutive_wins,

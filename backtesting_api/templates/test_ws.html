@@ -2,181 +2,88 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <title>Test WebSocket Backtest</title>
+  <title>Backtest Tester</title>
   <style>
-    body { font-family: monospace; max-width: 900px; margin: 20px auto; background: #111; color: #0f0; }
-    #result { background: #1a1a1a; padding: 12px; border-radius: 4px; white-space: pre-wrap; min-height: 100px; }
-    label { display: block; margin-top: 8px; }
-    input { font-family: monospace; width: 300px; }
+    body { font-family: monospace; max-width: 700px; margin: 20px auto; background: #111; color: #0f0; }
+    pre { background: #1a1a1a; padding: 12px; border-radius: 4px; white-space: pre-wrap; min-height: 80px; }
+    input { font-family: monospace; width: 100%; box-sizing: border-box; margin-bottom: 6px; }
     button { background: #0f0; color: #000; border: none; padding: 8px 16px; font-weight: bold; cursor: pointer; }
     button:disabled { background: #555; cursor: not-allowed; }
-    .connected { color: #0f0; }
-    .disconnected { color: #f00; }
-    .waiting { color: #ff0; }
+    .ok { color: #0f0; }
+    .err { color: #f00; }
   </style>
 </head>
 <body>
-  <h2>Backtest WebSocket Tester</h2>
-
-  <p>
-    Status: <span id="statusMsg">Initializing...</span><br>
-    Mode:
-    <label><input type="radio" name="mode" value="async" checked> Async (WebSocket)</label>
-    <label><input type="radio" name="mode" value="sync"> Sync (REST)</label>
-  </p>
-
+  <h2>Backtest Tester</h2>
+  <p>Status: <span id="status">Conectando...</span></p>
   <form id="form">
-    <label>Start <input id="start" value="2026-05-01T00:00:00"></label>
-    <label>Symbol <input id="symbol" value="BTCUSDT"></label>
-    <label>Fractal High <input id="fractalHigh" value="100000"></label>
-    <label>Fractal Low <input id="fractalLow" value="50000"></label>
-    <label>Initial Capital <input id="capital" value="10000"></label>
+    Start <input id="start" value="2024-08-01T00:00:00">
+    Symbol <input id="symbol" value="BTCUSDT">
+    Fractal High <input id="fractalHigh" value="100000">
+    Fractal Low <input id="fractalLow" value="50000">
+    Capital <input id="capital" value="10000">
     <button id="runBtn" disabled>Run Backtest</button>
   </form>
-
   <h3>Result:</h3>
-  <div id="result">Waiting...</div>
+  <pre id="result">Waiting...</pre>
 
   <script>
-    // --- Generate a unique client id for WebSocket mode ---
-    const CLIENT_ID = 'client_123';
+    const statusEl = document.getElementById('status');
+    const resultEl = document.getElementById('result');
+    const runBtn = document.getElementById('runBtn');
 
-    // --- DOM references ---
-    const statusMsg  = document.getElementById('statusMsg');
-    const resultDiv  = document.getElementById('result');
-    const runBtn     = document.getElementById('runBtn');
-    const modeRadios = document.querySelectorAll('input[name="mode"]');
+    const ws = new WebSocket(
+      (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws/test'
+    );
 
-    // --- WebSocket connection (used only in async mode) ---
-    let ws = null;
+    ws.onopen = function () {
+      statusEl.textContent = 'Connected';
+      statusEl.className = 'ok';
+      runBtn.disabled = false;
+    };
 
-    function connectWebSocket() {
-      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(proto + '//' + location.host + '/ws/' + CLIENT_ID);
+    ws.onclose = function () {
+      statusEl.textContent = 'Disconnected';
+      statusEl.className = 'err';
+      runBtn.disabled = true;
+    };
 
-      ws.onopen = function() {
-        statusMsg.textContent = 'Connected (WebSocket ready)';
-        statusMsg.className = 'connected';
-        runBtn.disabled = false;
-      };
+    ws.onmessage = function (e) {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'result') {
+        resultEl.textContent = JSON.stringify(msg.stats, null, 2);
+      } else if (msg.type === 'error') {
+        resultEl.textContent = 'ERROR: ' + msg.detail;
+      }
+      runBtn.disabled = false;
+    };
 
-      ws.onclose = function() {
-        statusMsg.textContent = 'Disconnected';
-        statusMsg.className = 'disconnected';
-        if (document.querySelector('input[name="mode"]:checked').value === 'async') {
-          runBtn.disabled = true;
-        }
-      };
-
-      ws.onerror = function() {
-        statusMsg.textContent = 'WebSocket error';
-        statusMsg.className = 'disconnected';
-      };
-
-      ws.onmessage = function(event) {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'result') {
-          resultDiv.textContent = JSON.stringify(msg.stats, null, 2);
-          runBtn.disabled = false;
-          statusMsg.textContent = 'Result received via WebSocket';
-          statusMsg.className = 'connected';
-        } else if (msg.type === 'error') {
-          resultDiv.textContent = 'ERROR: ' + msg.detail;
-          runBtn.disabled = false;
-          statusMsg.textContent = 'Error received';
-          statusMsg.className = 'disconnected';
-        }
-      };
-    }
-
-    // --- Connect WebSocket immediately ---
-    connectWebSocket();
-
-    // --- Handle mode switch ---
-    modeRadios.forEach(function(radio) {
-      radio.addEventListener('change', function() {
-        if (this.value === 'async') {
-          // Re-enable button if WebSocket is connected
-          runBtn.disabled = (ws && ws.readyState === WebSocket.OPEN) ? false : true;
-          if (ws && ws.readyState !== WebSocket.OPEN) {
-            statusMsg.textContent = 'WebSocket not connected, reconnecting...';
-            connectWebSocket();
-          }
-        } else {
-          // Sync mode: no WebSocket needed
-          runBtn.disabled = false;
-        }
-      });
-    });
-
-    // --- Run button ---
-    runBtn.onclick = function() {
-      const mode = document.querySelector('input[name="mode"]:checked').value;
+    runBtn.onclick = function () {
       const body = JSON.stringify({
-        start:           document.getElementById('start').value,
-        symbol:          document.getElementById('symbol').value,
-        fractal_high:    parseFloat(document.getElementById('fractalHigh').value),
-        fractal_low:     parseFloat(document.getElementById('fractalLow').value),
+        start: document.getElementById('start').value,
+        symbol: document.getElementById('symbol').value,
+        fractal_high: parseFloat(document.getElementById('fractalHigh').value),
+        fractal_low: parseFloat(document.getElementById('fractalLow').value),
         initial_capital: parseFloat(document.getElementById('capital').value),
       });
+      resultEl.textContent = 'Processing...';
+      runBtn.disabled = true;
 
-      if (mode === 'async') {
-        // Async: POST returns immediately, result comes via WebSocket
-        const payload = JSON.parse(body);
-        payload.ws_client_id = CLIENT_ID;
-
-        resultDiv.textContent = 'Backtest launched in background, waiting for WebSocket result...';
-        resultDiv.className = 'waiting';
-        statusMsg.textContent = 'Processing (async)...';
-        runBtn.disabled = true;
-
-        fetch('/backtest', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-          if (data.status === 'processing') {
-            statusMsg.textContent = 'Processing... result will arrive via WebSocket';
-            statusMsg.className = 'waiting';
+      fetch('/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body,
+      })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d.status === 'processing') {
+            statusEl.textContent = 'Processing...';
           }
         })
-        .catch(function(err) {
-          resultDiv.textContent = 'POST error: ' + err;
+        .catch(function (e) {
+          resultEl.textContent = 'Error: ' + e;
           runBtn.disabled = false;
         });
-
-      } else {
-        // Sync: POST blocks until the backtest finishes
-        resultDiv.textContent = 'Running backtest (sync), please wait...';
-        resultDiv.className = 'waiting';
-        statusMsg.textContent = 'Processing (sync)...';
-        runBtn.disabled = true;
-
-        fetch('/backtest', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: body,
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-          if (data.stats) {
-            resultDiv.textContent = JSON.stringify(data.stats, null, 2);
-            resultDiv.className = '';
-            statusMsg.textContent = 'Result received (sync)';
-            statusMsg.className = 'connected';
-          } else if (data.detail) {
-            resultDiv.textContent = 'ERROR: ' + data.detail;
-            resultDiv.className = 'disconnected';
-          }
-          runBtn.disabled = false;
-        })
-        .catch(function(err) {
-          resultDiv.textContent = 'Request failed: ' + err;
-          runBtn.disabled = false;
-        });
-      }
     };
   </script>
 </body>
