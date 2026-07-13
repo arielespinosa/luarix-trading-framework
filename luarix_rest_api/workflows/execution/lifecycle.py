@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from workflows.execution.engine import WorkflowEngine
+from workflows.execution.validation import validate_for_deploy
+from workflows.models import (
+    WorkflowDeployment,
+    WorkflowDeploymentAction,
+    WorkflowGraphSnapshot,
+    WorkflowGraphSnapshotReason,
+    WorkflowGraphStatus,
+    WorkflowRunMode,
+)
+
+if TYPE_CHECKING:
+    from workflows.models import WorkflowGraph
+
+
+def _record_deployment(graph, action, performed_by, validation_errors, resulting_run=None, snapshot=None):
+    WorkflowDeployment.objects.create(
+        graph=graph, action=action, performed_by=performed_by,
+        validation_errors=validation_errors, resulting_run=resulting_run, snapshot=snapshot,
+    )
+
+
+def _deploy_or_resume(graph: "WorkflowGraph", action: str, performed_by=None) -> list[str]:
+    """Núcleo compartido de deploy()/resume() — misma transición de estado
+    en ambos casos (validar, crear active_run si falta, pasar a LIVE), la
+    única diferencia real es qué `action` queda auditado en
+    WorkflowDeployment. Idempotente en `active_run`: no arranca uno nuevo si
+    ya existe (así resume() no pierde el contexto acumulado)."""
+    errors = validate_for_deploy(graph)
+    if errors:
+        _record_deployment(graph, action, performed_by, errors)
+        return errors
+
+    if graph.active_run_id is None:
+        graph.active_run = WorkflowEngine(graph).start_run(WorkflowRunMode.ON_CANDLE)
+    graph.status = WorkflowGraphStatus.LIVE
+    graph.save(update_fields=["status", "active_run"])
+
+    snapshot = WorkflowGraphSnapshot.objects.create_from_graph(
+        graph, reason=WorkflowGraphSnapshotReason.DEPLOY, created_by=performed_by
+    )
+    _record_deployment(graph, action, performed_by, [], resulting_run=graph.active_run, snapshot=snapshot)
+    return []
+
+
+def deploy(graph: "WorkflowGraph", performed_by=None) -> list[str]:
+    """Pasa el grafo a LIVE si pasa la validación mínima; si no, lo deja
+    donde estaba y devuelve los errores encontrados."""
+    return _deploy_or_resume(graph, WorkflowDeploymentAction.DEPLOY, performed_by)
+
+
+def pause(graph: "WorkflowGraph", performed_by=None) -> None:
+    """Deja de procesar velas nuevas (dispatch_candle ya no lo encuentra) —
+    `active_run` se queda vivo, no se pierde el contexto acumulado."""
+    graph.status = WorkflowGraphStatus.PAUSED
+    graph.save(update_fields=["status"])
+    _record_deployment(graph, WorkflowDeploymentAction.PAUSE, performed_by, [], resulting_run=graph.active_run)
+
+
+def resume(graph: "WorkflowGraph", performed_by=None) -> list[str]:
+    """Vuelve a LIVE — re-valida por si el grafo cambió mientras estaba
+    pausado. `active_run` ya existe (deploy() es idempotente), así que el
+    contexto acumulado antes de pausar sigue disponible."""
+    return _deploy_or_resume(graph, WorkflowDeploymentAction.RESUME, performed_by)
+
+
+def stop(graph: "WorkflowGraph", performed_by=None) -> None:
+    """Vuelve a DRAFT y cierra `active_run` (SUCCESS) — a diferencia de
+    `pause`, esto sí termina la corrida: un `deploy()` posterior arranca un
+    `active_run` nuevo, con contexto vacío."""
+    if graph.active_run_id is not None:
+        WorkflowEngine(graph).finish_run(graph.active_run)
+        graph.active_run = None
+    graph.status = WorkflowGraphStatus.DRAFT
+    graph.save(update_fields=["status", "active_run"])
+    _record_deployment(graph, WorkflowDeploymentAction.STOP, performed_by, [])

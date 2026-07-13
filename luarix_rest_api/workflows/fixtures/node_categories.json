@@ -1,0 +1,173 @@
+[
+  {
+    "model": "workflows.nodecategory",
+    "pk": "events",
+    "fields": {
+      "label": "Events",
+      "icon": "ZapIcon",
+      "color_var": "var(--chart-2)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "flow-control",
+    "fields": {
+      "label": "Flow Control",
+      "icon": "GitBranchIcon",
+      "color_var": "var(--chart-3)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "market-data",
+    "fields": {
+      "label": "Market Data",
+      "icon": "ChartCandlestickIcon",
+      "color_var": "var(--chart-3)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "indicators",
+    "fields": {
+      "label": "Indicators",
+      "icon": "Activity01Icon",
+      "color_var": "var(--chart-1)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "market-structure",
+    "fields": {
+      "label": "Market Structure",
+      "icon": "WaveIcon",
+      "color_var": "var(--chart-4)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "smart-money",
+    "fields": {
+      "label": "Smart Money",
+      "icon": "EyeIcon",
+      "color_var": "var(--chart-5)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "strategy",
+    "fields": {
+      "label": "Strategy",
+      "icon": "FunctionSquareIcon",
+      "color_var": "var(--chart-4)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "execution",
+    "fields": {
+      "label": "Execution",
+      "icon": "ShoppingCart01Icon",
+      "color_var": "var(--chart-2)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "risk",
+    "fields": {
+      "label": "Risk Management",
+      "icon": "Shield01Icon",
+      "color_var": "var(--loss)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "data",
+    "fields": {
+      "label": "Data",
+      "icon": "Database02Icon",
+      "color_var": "var(--profit)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "processing",
+    "fields": {
+      "label": "Processing",
+      "icon": "CalculateIcon",
+      "color_var": "var(--loss)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "ai",
+    "fields": {
+      "label": "AI",
+      "icon": "AiBrainIcon",
+      "color_var": "var(--chart-1)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "apis",
+    "fields": {
+      "label": "APIs",
+      "icon": "ApiIcon",
+      "color_var": "var(--chart-2)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "backtesting",
+    "fields": {
+      "label": "Backtesting",
+      "icon": "ChartHighLowIcon",
+      "color_var": "var(--chart-3)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "optimization",
+    "fields": {
+      "label": "Optimization",
+      "icon": "CompassIcon",
+      "color_var": "var(--chart-4)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "code",
+    "fields": {
+      "label": "Code",
+      "icon": "SourceCodeIcon",
+      "color_var": "var(--chart-5)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "debug",
+    "fields": {
+      "label": "Debug",
+      "icon": "Bug01Icon",
+      "color_var": "var(--profit)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "visualization",
+    "fields": {
+      "label": "Visualization",
+      "icon": "ChartBubbleIcon",
+      "color_var": "var(--loss)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "notifications",
+    "fields": {
+      "label": "Notifications",
+      "icon": "TelegramIcon",
+      "color_var": "var(--profit)"
+    }
+  }
+]

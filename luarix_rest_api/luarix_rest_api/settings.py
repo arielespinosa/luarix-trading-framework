@@ -12,10 +12,27 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 
 from datetime import timedelta
 import os
+import sys
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Raíz de nexora-trading-framework (padre de luarix_rest_api) en sys.path para
+# poder importar app.*/pandas_luarix directo desde workflows/execution/ — el
+# motor de ejecución de nodos reusa esos módulos en vez de reimplementarlos.
+# Se AGREGA AL FINAL (no insert(0, ...)): la raíz del repo tiene módulos con
+# nombres que chocan con apps Django de este proyecto (backtesting/, y el
+# archivo strategies.py) — deben perder siempre contra el paquete local.
+REPO_ROOT = BASE_DIR.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+# Busca .env hacia arriba desde este archivo — encuentra el de la raíz del
+# repo (nexora-trading-framework/.env) aunque manage.py corra desde luarix_rest_api/.
+load_dotenv()
 
 
 # Quick-start development settings - unsuitable for production
@@ -48,15 +65,18 @@ INSTALLED_APPS = [
     'corsheaders',
     'django_filters',
     'django_celery_beat',
-    'notifications',
+    'psql_partition',
+    'storages',
 
     # Local Apps
     "core",
     "backtesting",
     "brokers",
     "indicators",
+    "marketdata",
     "security",
     "strategies",
+    "workflows",
 ]
 
 AUTH_USER_MODEL = "security.User"
@@ -96,10 +116,27 @@ WSGI_APPLICATION = "luarix_rest_api.wsgi.application"
 
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
-    }
+        "ENGINE": "psql_partition.backend",
+        "NAME": os.environ["LUARIX_BACKEND_SERVER_DATABASE"],
+        "USER": os.environ["LUARIX_BACKEND_SERVER_USER"],
+        "PASSWORD": os.environ["LUARIX_BACKEND_SERVER_PASSWORD"],
+        "HOST": os.environ["LUARIX_BACKEND_SERVER_HOST"],
+        "PORT": os.environ["LUARIX_BACKEND_SERVER_PORT"],
+    },
+    # marketdata (Candle) — mismo proyecto/BD que "default" por decisión
+    # explícita del usuario (no un segundo Supabase separado), ver
+    # docs/plans/bugs.md.
+    "backtesting": {
+        "ENGINE": "psql_partition.backend",
+        "NAME": os.environ["LUARIX_BACKTESTING_SERVER_DATABASE"],
+        "USER": os.environ["LUARIX_BACKTESTING_SERVER_USER"],
+        "PASSWORD": os.environ["LUARIX_BACKTESTING_SERVER_PASSWORD"],
+        "HOST": os.environ["LUARIX_BACKTESTING_SERVER_HOST"],
+        "PORT": os.environ["LUARIX_BACKTESTING_SERVER_PORT"],
+    },
 }
+
+DATABASE_ROUTERS = ["luarix_rest_api.db_router.BacktestingRouter"]
 
 
 # Password validation
@@ -212,7 +249,12 @@ CHANNEL_LAYERS = {
 
 
 REST_FRAMEWORK = {
-    'EXCEPTION_HANDLER': 'apps.security.exceptions.exception_404_handler',
+    # Antes apuntaba a 'apps.security.exceptions.exception_404_handler', un
+    # módulo que nunca existió en este repo ('apps' no es un paquete real acá
+    # — la app real es 'security') — cualquier excepción manejada por DRF
+    # (Http404, ValidationError, etc.) crasheaba con un 500 al intentar
+    # importarlo, en vez de devolver el status code correcto. Sin override
+    # usa el exception_handler default de DRF, que sí funciona.
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.LimitOffsetPagination',
     'PAGE_SIZE': 10,
     'DEFAULT_FILTER_BACKENDS': [
@@ -229,3 +271,25 @@ REST_FRAMEWORK = {
 }
 
 STRING_DATETIME_FORMAT = '%d-%m-%Y %H:%M'
+
+
+PSQLEXTRA_PARTITIONING_MANAGER = 'luarix_rest_api.partitioning.manager'
+
+
+STORAGES = {
+    "default": {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "access_key": os.getenv("AWS_ACCESS_KEY_ID"),
+            "secret_key": os.getenv("AWS_SECRET_ACCESS_KEY"),
+            "bucket_name": "luarix-backend-server",
+            "endpoint_url": "https://eekzoconbnecgwafxron.storage.supabase.co/storage/v1/s3",
+            "region_name": "eu-central-1",
+            "querystring_auth": False,
+            "file_overwrite": False
+        },
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+}

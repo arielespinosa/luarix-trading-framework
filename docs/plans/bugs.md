@@ -317,3 +317,307 @@ Decisión tomada con el usuario (estilo Django serializer fields — un field po
 - Se eliminó la importación de `numpy` que habría sido necesaria para la implementación manual — se usa `detect_divergence` directamente.
 
 **Verificación**: probado con datos sintéticos que contienen divergencia real (price LL + indicator HL → regular_bullish) y con datos sin divergencia (price LL + indicator LL → sin evento). También probado que el backtest end-to-end sigue funcionando.
+
+---
+
+## `luarix_rest_api` — motor de backtesting (brokers, ejecución de órdenes, pausa/resume, websocket, endpoints)
+
+Implementado según `docs/plans` (plan aprobado por el usuario, ver historial de plan mode) — `marketdata/services.py`, campos nuevos en `BacktestRun`, `ExecutionState.broker`, `workflows/execution/nodes/execution.py` (Market/Limit Order, Stop Loss, Take Profit), `backtesting/execution/paper_runner.py`, `backtesting/tasks.py`, `backtesting/consumer.py` + `routing.py`, endpoints REST de `brokers`/`backtesting`. Verificado de punta a punta contra sqlite (ver más abajo) con un grafo sintético `on-candle → detector → market-order → stop-loss → take-profit`: `BacktestRun` termina `COMPLETED`, 1 `Trade` con TP real, métricas no nulas, 10 mensajes `backtest_progress` + 1 `backtest_complete` por `InMemoryChannelLayer`, y pausa/resume real verificado con un hilo.
+
+### Colisión de nombres `backtesting` (app Django) vs `backtesting/` (framework Python en la raíz) — `import backtesting.stats` es imposible
+
+`luarix_rest_api/backtesting/` (app Django) y `nexora-trading-framework/backtesting/` (framework Python con `stats.py`/`BacktestStats`) son dos paquetes con el mismo nombre en `sys.path` (el segundo se agrega al final vía `REPO_ROOT` en `settings.py`, ver arriba). Python resuelve `import backtesting` SIEMPRE contra el primer path que tenga un paquete regular con ese nombre — como `BASE_DIR` (`luarix_rest_api/`, con la app Django) está antes que `REPO_ROOT` en `sys.path`, `import backtesting.stats` NUNCA puede llegar al framework Python; no hay merge de namespace packages posible porque ambos tienen `__init__.py` (paquetes regulares, no namespace).
+
+**Fix**: `backtesting/execution/paper_runner.py::_load_root_module()` carga `backtesting/stats.py` por **ruta de archivo explícita** vía `importlib.util.spec_from_file_location` + `module_from_spec` + `exec_module`, con un nombre de módulo sintético (`_framework_backtesting_stats`) que no choca con nada. **Detalle no obvio**: hay que registrar el módulo en `sys.modules[name]` ANTES de `exec_module()` — si no, cualquier `@dataclass` dentro de ese archivo rompe con `AttributeError: 'NoneType' object has no attribute '__dict__'` porque `dataclasses._is_type` busca `sys.modules.get(cls.__module__)` y lo encuentra `None`. `strategy_conditions.py`/`strategies.py` (módulos sueltos en la raíz, sin equivalente Django) no tienen este problema — se importan normal vía el `sys.path.append`.
+
+### `psql_partition.PostgresManager` exige el string "psql_partition" en ALGÚN `DATABASES[...].ENGINE`, no una conexión real
+
+Al armar settings desechables con sqlite para verificar migraciones/lógica sin Postgres real, `marketdata.models.Candle` (hereda `PostgresPartitionedModel`) rompe al importarse (`ImproperlyConfigured: Could not locate the 'psqlextra.backend'`) apenas `settings.DATABASES` no tiene ninguna entrada con `"psql_partition"` en el `ENGINE` — el chequeo (`psql_partition/manager/manager.py::PostgresManager.__init__`) solo mira el string, nunca intenta conectar. Fix para settings desechables: agregar una entrada extra en `DATABASES` (ningún modelo enruta ahí) con `"ENGINE": "psql_partition.backend"` para pasar el check, sin necesidad de credenciales reales.
+
+**La app `marketdata` en sí NO puede migrarse contra sqlite** — su migración usa `psql_partition`'s `create_partitioned_model` (partición RANGE nativa de Postgres), y el `DatabaseSchemaEditor` de sqlite no tiene ese método (`AttributeError: 'DatabaseSchemaEditor' object has no attribute 'create_partitioned_model'`). Para verificar otras apps (`backtesting`, etc.) contra sqlite: dejar `marketdata` en `INSTALLED_APPS` (si no, `RuntimeError: doesn't declare an explicit app_label` al importar `Candle` transitivamente) pero migrar app por app (`migrate <app>`, nunca `migrate` a secas) salteando `marketdata`. Para probar `ensure_coverage`/`get_history`/`PaperBacktestRunner` de verdad, hace falta mockear `ensure_coverage`/`get_history` a nivel del módulo que las importó (`backtesting.execution.paper_runner.ensure_coverage = ...`), no a nivel de `marketdata.services` (el binding ya quedó fijado en el namespace de `paper_runner` al hacer `from marketdata.services import ...`).
+
+### `DATABASES["backtesting"]` (BD real para `marketdata`) sigue sin configurar — no es un bug, es deliberado
+
+`luarix_rest_api/db_router.py::BacktestingRouter` enruta la app `marketdata` a un alias `"backtesting"` en `DATABASES` que **no existe** en `settings.py` (solo existe `"default"`) — las variables `LUARIX_BACKTESTING_SERVER_*` están comentadas en `.env`. Esto es intencional (el usuario aún no tiene ese segundo Supabase/Postgres configurado), NO restaurar esa entrada sin credenciales reales — reventaría `settings.py` con `KeyError` al leer `os.environ[...]`. Mientras tanto, `marketdata` (y por tanto backtests reales contra Binance) no puede funcionar en producción hasta que esas variables se descomenten con credenciales válidas.
+
+### Diseño: dónde se coloca el OCO (Stop Loss/Take Profit) — reacciona al FILL de la entrada, no al mismo pase que la señal
+
+`StopLossExecutor`/`TakeProfitExecutor` (`workflows/execution/nodes/execution.py`) **no llaman `broker.place_oco_order()`** — solo calculan el nivel y lo guardan en `state.run.context_data["_pending_stop_loss"/"_pending_take_profit"]`. El OCO real se coloca en `PaperBacktestRunner._on_execution_report`, cuando llega el reporte `"TRADE"` de la orden de ENTRADA (no de una OCO leg) — recién ahí hay posición abierta de verdad. Motivo: si el OCO se colocara en el mismo pase que la señal (junto con la orden de entrada), quedaría como orden pendiente desde ANTES de que la entrada llenara, pudiendo "cerrar" una posición que técnicamente aún no existe. Implica: solo tiene sentido una entrada con SL/TP pendiente a la vez (no hay tranching ni múltiples posiciones concurrentes esta sesión — mismo alcance ya acordado en el plan).
+
+`_on_execution_report` traduce los execution reports estilo Binance de `PaperBroker` (`report["g"]` = oco_list_id, `-1` si no es leg de OCO; `report["i"]` = order_id, ambos **int**, no string — `_fmt()` en `paper.py` no los toca) a los eventos de `BacktestStats` (`on_signal`/`on_fill`/`on_tp_hit`/`on_sl_hit`). Distingue TP vs SL de una leg OCO por `order_type == "LIMIT"` (TP) vs `"STOP_LOSS_LIMIT"` (SL) — correlaciona `oco_list_id → entry_id` vía `context_data["_oco_entry_map"]`, poblado en el momento en que se coloca el OCO.
+
+### `PaperBroker.get_balance()` siempre devuelve `{"USDT": balance}` — asume quote currency fija
+
+Usado por `PaperBacktestRunner` para actualizar `BacktestStats.update_capital()` en cada vela — funciona para pares `*USDT`, pero si algún día se backtestea un símbolo con otra quote currency, `get_balance()["USDT"]` seguiría siendo el balance real (el atributo interno `_balance` no distingue moneda), solo la KEY del dict está hardcodeada. No es una limitación introducida esta sesión, ya existía en `PaperBroker`.
+
+---
+
+## `luarix_rest_api` — conectar la ejecución del workflow con el gráfico de velas (sesión actual)
+
+Auditoría completa del motor de workflow hecha antes de esta tarea — **282 de 294 tipos de nodo del catálogo no tienen `NodeExecutor`** (solo se cerró el subconjunto necesario para esta tarea: `on-candle`/`manual-trigger` + `swing-high`/`swing-low`/`bos`/`choch`/`liquidity-sweep`/`fvg-bullish`/`fvg-bearish`, todos wrappers delgados sobre `pandas_luarix.smc`, mismo patrón que `equal-high`/`bullish-ob` ya existentes). También confirmado: el motor **no tiene poda condicional real** (`if`/`switch` no existen, el sub-grafo alcanzable se ejecuta siempre completo — los nodos de ejecución ya tenían su propio `_upstream_triggered()` como workaround), y un `WorkflowGraph` en estado `LIVE` **no tiene ningún disparador real** (`dispatch_candle`/`dispatch_manual` no tienen ningún caller — ni Celery beat, ni listener de un feed). Ninguno de los dos se tocó esta sesión (fuera de alcance explícito).
+
+### `swing-high`/`swing-low` tienen un param `lookback` en el catálogo que casi se ignora
+
+El catálogo (`node_definitions.json`) expone `lookback` (default 5) como param configurable de estos dos nodos — la primera versión de `SwingHighExecutor`/`SwingLowExecutor` llamaba `state.df.smc.swing_high()`/`swing_low()` sin argumentos, usando el default de `pandas_luarix` (`length=50`), ignorando por completo lo que el usuario configura en el nodo. Fix: leer `node.config.get("lookback", 50)` y pasarlo como `length=`. Lección: al escribir un wrapper delgado sobre una función con params, siempre cruzar el fixture del catálogo (`params` de esa `NodeDefinition`) contra la firma real de la función que se envuelve — no asumir que "wrapper delgado" significa "sin params".
+
+### `swings()`/`bos_choch()`/`liquidity_sweep()` exigen un mínimo de velas (`require_min_rows`) — los primeros `NodeExecutionLog` de una corrida son `FAILED`, y es correcto
+
+Con `length` default de 50 (o el `lookback` configurado), estas funciones de `pandas_luarix` necesitan `length*2+1` filas antes de poder calcular nada — en un backtest de 140 velas con `length=50`, las primeras 100 pasadas de `bos`/`choch`/`liquidity-sweep` quedan `NodeExecutionLogStatus.FAILED` (excepción atrapada por `engine.execute()`, no crashea el backtest) hasta acumular suficiente historia, recién ahí empiezan a `SUCCESS`. **No es un bug** — es exactamente el comportamiento esperado del *warm-up* de estos indicadores. Cualquier verificación futura de estos executors debe medir "¿tuvo éxito alguna vez pasado el warm-up?", no "¿tuvo cero fallos en total?".
+
+### `bos_choch()` devuelve ambos eventos mezclados — se filtra por columna `structure_type`
+
+Un solo `df.smc.bos_choch()` devuelve filas con columna `structure_type` en `{"BOS", "CHOCH"}` — `BosExecutor`/`ChochExecutor` son la MISMA llamada, filtrada distinto (`df[df["structure_type"] == "BOS"]` / `"CHOCH"`). De igual forma, `fair_value_gaps()` devuelve ambas direcciones mezcladas con columna `direction` (`1`/`-1`) — `FvgBullishExecutor`/`FvgBearishExecutor` filtran por eso. Esto significa que si un grafo conecta AMBOS nodos (`bos` y `choch`) al mismo trigger, `bos_choch()` se recalcula dos veces por vela (una por cada executor) — redundante pero no incorrecto; no se optimizó (memoización por-pase) esta sesión.
+
+### Endpoint de streaming (`GET runs/{id}/stream/`) — sondeo de `NodeExecutionLog`, no push real
+
+Implementado como generador Python (`StreamingHttpResponse`, `content_type="application/x-ndjson"`) que sondea `NodeExecutionLog.objects.filter(run_id=..., id__gt=last_log_id)` cada 300ms — decisión explícita de la sesión (ver plan): se prefirió esto sobre WebSocket/Channels porque `redis`/`channels_redis` no están instalados y este mismo patrón (fetch-stream + aplicar eventos a un store) ya está probado en el frontend para el AI Copilot. El `BacktestConsumer`/WebSocket de la fase anterior queda intacto pero sin usar. Verificado con un test real: `APIClient` lanza el backtest (que corre en un hilo daemon, no Celery — ver siguiente hallazgo) y lee `stream_resp.streaming_content` mientras el hilo corre en paralelo — con 140 velas × 2 nodos llegaron 280 eventos `type=node` más un `type=complete` final, todo correcto.
+
+### `perform_create` lanza el backtest en un `threading.Thread`, no `run_backtest_task.delay()` — decisión temporal, documentada en el propio código
+
+No hay worker Celery ni Redis corriendo en este entorno — encolar con `.delay()` nunca ejecutaría nada. `backtesting/viewsets/run.py::perform_create()` lanza `PaperBacktestRunner(run).run()` en un hilo daemon en su lugar. `backtesting/tasks.py::run_backtest_task` sigue existiendo intacto (código correcto para producción) — el cambio es de una sola línea cuando haya Redis/Celery real. **Importante para debugging futuro**: si el hilo lanza una excepción (p. ej. `marketdata.Candle` no existe porque la BD `backtesting` no está configurada — ver hallazgo de arriba sobre `DATABASES["backtesting"]`), la excepción se pierde silenciosamente (comportamiento por defecto de un `daemon=True` thread sin manejo de excepción) y `BacktestRun.status` se queda pegado en `PENDING` para siempre, sin ningún error visible salvo el traceback en stderr del proceso servidor. Vale la pena, cuando se pase a producción con Celery real, no perder esta ruta de "silencioso si truena" — Celery al menos guarda el traceback en el resultado de la tarea.
+
+### El frontend no tenía login/JWT en ningún lado — usuario dev fijo + endpoint de token
+
+`luarix-web-client` no maneja auth en absoluto (confirmado por grep en todo el repo). Los endpoints nuevos de esta sesión (`strategies`, `workflows` graph sync, `backtesting` runs, `brokers`) usan `IsAuthenticated` + `owner=request.user` — sin login real, se agregó un usuario fijo (`security/migrations/0003_create_dev_user.py`, username `luarix-dev`, password `luarix-dev-2026`, credenciales intencionalmente simples/públicas — SOLO entorno de desarrollo) y se cablearon las vistas estándar de `rest_framework_simplejwt` (`POST /api/v1/auth/token/`, `/api/v1/auth/token/refresh/`) en `luarix_rest_api/urls.py`. El frontend pide un token una vez (login "silencioso" con esas credenciales fijas) y lo manda en cada request — ver `lib/luarix-workflow-api/auth.ts`. Reemplazar por auth real es trabajo aparte, fuera de esta sesión.
+
+### Endpoint mínimo de `strategies` (`StrategyViewSet`) — agregado porque el frontend no tiene ningún Strategy real
+
+Las estrategias del builder (`lib/strategies-data.ts`) son 100% mock — ids tipo string sin relación a ninguna base de datos, y su `config` (`baseOrderSize`/`safetyOrders`/etc.) no tiene nada que ver con lo que `backtesting.BacktestRun.strategy` necesita (FK a un `Strategy` real con symbol/capital/start/side). Se agregó un CRUD mínimo (`strategies/serializers|viewsets/strategy.py`, mismo patrón `ModelViewSet` que `brokers`) — el frontend crea (o reusa, guardado en localStorage) un `Strategy` real la primera vez que se lanza un backtest, vía un diálogo que pide esos 4 campos.
+
+### Frontend: `lib/backtest/simulator.ts` sigue vivo — solo se reemplazó el de la Strategy Builder, no el de `/backtesting` workspace
+
+Hay DOS simuladores/ejecutores distintos en `luarix-web-client` que no se descubrieron hasta editar el frontend: `hooks/useStrategyRunner.ts` (narración falsa nodo-por-nodo con timer, SOLO usado por `strategy-builder.tsx` — ESTE se retiró, reemplazado por `hooks/useBacktestRun.ts` contra el backend real) y `lib/backtest/simulator.ts` + `lib/backtest/repository.ts` (un backtest histórico completo, simulado 100% en el cliente, usado por una página SEPARADA — `components/builder/workspace/backtesting-workspace.tsx`/`backtest-summary.tsx`/`node-properties-dialog.tsx`/`builder-info-panel.tsx`). Esta sesión solo tocó el primero — la página `/backtesting` (o como se llame esa ruta) sigue mostrando resultados 100% simulados en el cliente, no conectados al backend real. Reemplazarla también es trabajo aparte, no cubierto por el plan de esta sesión (que era específicamente sobre la vista Workflow/Candles del builder).
+
+### Frontend: geometría degenerada para BOS/CHoCH/Liquidity Sweep/FVG en vivo — falta el punto de origen
+
+`workflows/execution/nodes/smc.py`'s `bos_choch()`/`liquidity_sweep()`/`fair_value_gaps()` solo exponen la fila del bar de RUPTURA/evento, no el bar de ORIGEN (el pivot que se rompió) — a diferencia de `lib/luarix-api/structure-shapes.ts` (lado FastAPI/`/markets/chart`), que sí tiene ambos puntos. `lib/live-chart-shapes.ts` dibuja estos 3 tipos como una `EqualLevelsShape` con `time1 === time2` (segmento de longitud cero) en vez de una línea real origen→ruptura — visualmente marca el punto correcto, pero no la línea completa que el indicador nativo SMC dibuja. Para una línea real haría falta que los executors expongan también el bar de origen (requiere tocar `pandas_luarix.smc.bos_choch`/`liquidity_sweep`, que hoy no lo calculan como columna de salida) — no se hizo esta sesión.
+
+### Frontend: Market/Limit Order en vivo siempre se dibuja como "buy" — no hay side en el evento
+
+`MarketOrderExecutor`/`LimitOrderExecutor` (backend) solo devuelven `{"exchange_order_id", "quantity"}` en su `NodeExecutionLog.output` — no incluyen el lado (`strategy.side` vive en el backend, no viaja en el evento de stream). `lib/live-chart-shapes.ts` dibuja todo entry marker como `side: "buy"` — simplificación documentada, mismo criterio que ya usaba `deriveTradingShapes` (asume posición larga) para Stop Loss/Take Profit estáticos.
+
+---
+
+## Carga real de `backtests_data/` a `marketdata.Candle` (sesión actual)
+
+Decisiones confirmadas con el usuario: `marketdata` reusa la MISMA BD/proyecto Supabase que el backend principal (no un segundo proyecto separado — `LUARIX_BACKTESTING_SERVER_*` en `.env` ahora son copia literal de `LUARIX_BACKEND_SERVER_*`, `DATABASES["backtesting"]` restaurado en `settings.py`); los ficheros `6M.csv`/`12M.csv` (no son intervalos reales de Binance, no están en `TimeframeChoices`) se omiten al cargar.
+
+### Bug real en `partitioning.py`: importaba el `Candle` equivocado Y el manager configurado se descartaba
+
+`luarix_rest_api/partitioning.py` tenía DOS problemas simultáneos, nunca ejercidos hasta ahora porque `marketdata` nunca se había migrado contra Postgres real:
+1. `from app.core.models.market import Candle` — importaba el dataclass plano del framework Python de la raíz (usado en `paper_runner.py` como `FrameworkCandle`), NO el modelo Django real (`marketdata.models.Candle`). `PostgresPartitioningConfig(model=Candle, ...)` con ese `Candle` nunca podría haber funcionado.
+2. Última línea del fichero: `manager = PostgresPartitioningManager()` — sin argumentos, SOBRESCRIBÍA la variable `manager` (la que sí tenía la config con `PostgresPartitioningConfig(...)`) con un manager vacío. `PSQLEXTRA_PARTITIONING_MANAGER` apuntaba efectivamente a un manager sin ninguna configuración.
+
+**Fix**: import corregido a `from marketdata.models import Candle`, línea duplicada eliminada.
+
+### La estrategia de particionado original era para datos rodantes, no para histórico permanente
+
+`PostgresCurrentTimePartitioningStrategy(size=months(1), count=3, max_age=relativedelta(months=6))` — creaba solo 3 particiones alrededor de la fecha ACTUAL y borraba automáticamente las de más de 6 meses (pensado para logs/eventos recientes). Con velas históricas reales desde 2017, esto: (a) no tendría partición donde insertar filas de 2017-2025 (el insert fallaría, Postgres exige partición para el rango de la fila), y (b) de haber podido insertar, `pgpartition` corrido más adelante habría BORRADO esas particiones viejas automáticamente.
+
+**Fix**: `PostgresTimePartitioningStrategy(start_datetime=datetime(2017,1,1), size=years(1), count=15)`, SIN `max_age` (nunca borra particiones automáticamente) — 15 particiones anuales, 2017 a 2031.
+
+### Bug de la librería `django-postgres-partition` (o incompatibilidad con Django 6.0.6): el motor de migraciones no reconstruye `PartitioningMeta` en el modelo "state"
+
+Al correr `manage.py migrate marketdata` normal (contra Postgres real por primera vez), Django reportaba `Applying marketdata.0001_initial... OK` — pero la tabla `marketdata_candle` NUNCA se creaba (confirmado con `pg_class`/`information_schema` directo, no solo `django_migrations`). Además, `django_migrations` YA tenía ambas migraciones marcadas como aplicadas desde antes de esta sesión (posible `--fake` accidental o un intento anterior que falló a medias) — sin que la tabla existiera. Al forzar el error real (`call_command` directo en vez de `manage.py`, para ver el traceback completo en vez del mensaje genérico "OK"), apareció: `django.core.exceptions.ImproperlyConfigured: Model 'Candle' is not properly configured to be partitioned. Create the PartitioningMeta class as a child of 'Candle'.` — pero el modelo REAL (`from marketdata.models import Candle`) sí tiene `_partitioning_meta` seteado correctamente (confirmado por inspección directa). El problema es específico del modelo "state" que el framework de migraciones reconstruye dinámicamente (`to_state.apps.get_model(app_label, self.name)`) durante `database_forwards` — `PostgresPartitionedModelState._pre_render` sí arma un `PartitioningMeta` a partir de `partitioning_options` (que el `.py` de la migración sí serializa bien), pero por algún motivo (no identificado con certeza — sospecha: `bases`/la metaclase de `PostgresPartitionedModel` no termina de procesar el `PartitioningMeta` reconstruido dinámicamente en este combo Django 6.0.6 + versión instalada de `psql_partition`) el modelo reconstruido nunca termina con `_partitioning_meta` seteado.
+
+**Workaround aplicado** (sin tocar los ficheros de migración, que están correctos y servirían tal cual con una versión de la librería compatible): se creó la tabla partitioned DIRECTO con el modelo REAL, bypaseando el executor de migraciones:
+```python
+from django.db import connections
+from marketdata.models import Candle
+with connections["backtesting"].schema_editor() as se:
+    se.create_partitioned_model(Candle)
+```
+Luego `manage.py migrate marketdata --fake --database=backtesting` para que el bookkeeping de `django_migrations` quede consistente con el estado real, y `manage.py pgpartition --yes` para crear las 15 particiones hijas reales. **Lección para la próxima vez que se toque `marketdata`**: si se agrega un campo nuevo a `Candle` y hace falta una migración nueva, probablemente haga falta el mismo workaround (crear/alterar la tabla a mano vía `schema_editor` + modelo real, luego `--fake`) en vez de confiar en que `manage.py migrate` sola alcance — no se investigó a fondo la causa raíz en `psql_partition` por tiempo, pero el síntoma (```ImproperlyConfigured``` en la migración, modelo real bien configurado) es reproducible y ahora está documentado.
+
+### `pd.to_datetime` con formato fijo falla en `close_time` — filas mezclan con/sin microsegundos
+
+Los CSV de `backtests_data/<symbol>/<interval>.csv` (`date,open,high,low,close,volume,close_time`) tienen `close_time` con microsegundos en casi todas las filas (`...23:59:59.999000+00:00`) pero NO en todas (`...16:00:00+00:00` sin fracción, en algunas filas de intervalos largos) — `pd.to_datetime(..., utc=True)` sin `format` explícito infiere un formato fijo del primer valor y truena en la primera fila que no calza. Fix: `format="ISO8601"` (pandas 2+), que tolera precisión variable dentro de ISO8601 válido.
+
+### Comando `load_backtests_data` (`marketdata/management/commands/`)
+
+Recorre `backtests_data/<symbol>/<interval>.csv`, `provider="binance"` fijo, usa `Candle.objects.bulk_create(..., update_conflicts=True, unique_fields=[provider,symbol,interval_code,time], update_fields=[...])` — upsert real (correr de nuevo no duplica filas), respeta la PK compuesta. Omite cualquier fichero cuyo nombre (sin `.csv`) no esté en `TimeframeChoices` con datos reales de Binance (hoy: `4h`, `1d`, `1M` — `6M`/`12M` se saltan). Resultado real cargado: **295,382 velas, 19 símbolos** (42,029 en `1d`, 1,404 en `1M`, 251,949 en `4h`).
+
+### Sync de grafo (`PUT/GET workflows/strategies/{id}/graph/`) hace reemplazo TOTAL, no diff
+
+`WorkflowGraphSyncSerializer.save()` borra TODOS los `WorkflowNode`/`WorkflowEdge` existentes del grafo antes de recrearlos — decisión explícita del plan (coincide con cómo el frontend ya trata el grafo como un blob único). Efecto colateral real: como `WorkflowNode` tiene `NodeExecutionLog` en cascada (`on_delete=CASCADE`), sincronizar el grafo de una Strategy que ya tiene backtests corridos **borra el historial de logs de ejecución de esos backtests** (no los `BacktestRun`/`Trade` en sí, esos no dependen de `WorkflowNode` — pero sí el detalle nodo-por-nodo). Aceptado conscientemente para esta sesión; si en el futuro se necesita conservar el historial de ejecución al reeditar el grafo, haría falta un diff incremental en vez de borrar-y-recrear.
+
+---
+
+## Cache de velas real para `/markets/chart` (sesión actual)
+
+Se expuso `marketdata.services.ensure_coverage()`/`get_history()` (ya construidos para el motor de backtesting) como un endpoint DRF real (`GET /api/v1/marketdata/candles/`, `CandleViewSet` con solo `ListModelMixin` — sin `retrieve`, la PK compuesta de `Candle` no tiene un "detail by pk" con sentido). Se seedeó una `BrokerAccount(broker=BINANCE, owner=luarix-dev, testnet=False)` vía data migration (`brokers/migrations/0003_seed_system_binance_account.py`, mismo patrón que `security/migrations/0003_create_dev_user.py`) — solo por comodidad/testing, un usuario real crea la suya propia (el endpoint ya filtra `broker_account` por `owner=request.user`).
+
+**Verificado de punta a punta contra la BD real y Binance real** (no un sandbox sqlite esta vez, ya había 295k velas reales cargadas): un rango ya cubierto se sirve sin insertar nada nuevo; un rango que se extiende más allá de lo cargado dispara `ensure_coverage()`, trae 65 velas reales de Binance (2026-07-01 a 2026-07-12, BTCUSDT 4h) y las persiste sin duplicados (`unique_together` compuesto respetado); repetir el mismo request no vuelve a insertar nada.
+
+### Bug preexistente encontrado (no introducido esta sesión, no arreglado): `REST_FRAMEWORK.EXCEPTION_HANDLER` apunta a un módulo que no existe
+
+`settings.py`: `'EXCEPTION_HANDLER': 'apps.security.exceptions.exception_404_handler'` — el paquete `apps` no existe en este proyecto (ni en `luarix_rest_api/` ni en la raíz). Mientras ningún endpoint necesite el exception handler custom (el camino feliz), nunca se nota. En cuanto CUALQUIER vista de CUALQUIER app levanta una excepción que DRF necesita manejar (ej. `get_object_or_404` fallando, un `Http404`, un `ValidationError` no atrapado a mano) — DRF intenta importar ese handler y explota con `ImportError: Could not import 'apps.security.exceptions.exception_404_handler'`, devolviendo un 500 en vez del código de error que debería. Se encontró probando el `broker_account` inválido de `CandleViewSet` (esperaba 404, la vista entera revienta). **No es un bug de esta sesión ni de `marketdata`** — es un problema global de configuración de DRF que afecta cualquier endpoint del proyecto que dependa de manejo de excepciones estándar. No se arregló (fuera de alcance de esta tarea), pero vale la pena saberlo antes de asumir que un 500 inesperado en cualquier endpoint es un bug de la lógica de esa vista en particular.
+
+---
+
+## Repartición de `Candle` por (broker, símbolo) en vez de por año (sesión actual)
+
+El usuario señaló correctamente que particionar `Candle` por RANGE de fecha (`PostgresTimePartitioningStrategy`, 15 particiones anuales fijas 2017-2031) era un muro arbitrario: cualquier vela con `time` fuera de ese rango pre-creado rompe el INSERT ("no partition of relation... found for row") hasta correr `pgpartition` a mano. Se cambió a particionado LIST sobre una columna nueva `provider_symbol` (`f"{provider}_{symbol}".lower()`, calculada en Python, NO con `GeneratedField` — ver razón abajo) — una partición por símbolo (`marketdata_candle_binance_btcusdt`, etc.), sin ningún límite de fecha dentro de cada una. `marketdata/partition_utils.py::ensure_partition_exists()` crea la partición de un símbolo la primera vez que aparece (antes de cualquier insert, en `_bulk_upsert_candles`/`load_backtests_data`) — sin `pgpartition`, sin mantenimiento programado; `luarix_rest_api/partitioning.py` ya no tiene ninguna `PostgresPartitioningConfig` para `Candle`.
+
+### Descubrimiento clave: `makemigrations` normal NO detecta modelos particionados de `psql_partition` — hace falta `pgmakemigrations`
+
+Al regenerar las migraciones de `marketdata` para el nuevo esquema, `manage.py makemigrations marketdata` (el comando estándar de Django) escribió un `CreateModel` PLANO, sin `partitioning_options` ni `PostgresCreatePartitionedModel` — como si `Candle` fuera un modelo cualquiera. Pasó lo mismo contra sqlite desechable Y contra las settings reales (no es un problema de qué BD está configurada).
+
+**Causa raíz**: `psql_partition` parchea `MigrationAutodetector.add_operation` (`psql_partition/backend/migrations/patched_autodetector.py::patched_autodetector()`, un context manager) para poder emitir `PostgresCreatePartitionedModel` en vez de `CreateModel` cuando el modelo es un `PostgresPartitionedModel` — pero ese parche NUNCA se aplica automáticamente (no está en `AppConfig.ready()`, no se activa por tener `psql_partition` en `INSTALLED_APPS`). La única forma de activarlo es el comando **`python manage.py pgmakemigrations`** (`psql_partition/management/commands/pgmakemigrations.py`), que envuelve el `makemigrations` real dentro de `with postgres_patched_migrations(): ...`. Usar `makemigrations` a secas para cualquier app con un `PostgresPartitionedModel`/`PostgresViewModel`/`PostgresMaterializedViewModel` silenciosamente genera una migración INCORRECTA (parece funcionar — no tira error — pero pierde toda la config de particionado).
+
+**Lección para cualquier cambio futuro al modelo `Candle` (o cualquier otro modelo particionado)**: SIEMPRE `python manage.py pgmakemigrations <app>`, nunca `python manage.py makemigrations <app>` a secas. Si por error ya se generó con el comando equivocado, se nota mirando el `.py` de la migración: si dice `migrations.CreateModel` en vez de `psql_partition...PostgresCreatePartitionedModel`, o si no tiene `partitioning_options`, está mal — hay que borrarla y regenerar con `pgmakemigrations`.
+
+### El bug de `migrate` normal (`ImproperlyConfigured`, ver sección de la sesión pasada) sigue apareciendo igual con la migración bien escrita
+
+Confirmado esta sesión: incluso con la migración generada CORRECTAMENTE (`pgmakemigrations`, con `PostgresCreatePartitionedModel`/`partitioning_options` completos), `manage.py migrate marketdata` normal contra Postgres real sigue sin crear la tabla (reporta "OK" pero no pasa nada) — el bug de reconstrucción de estado (`model._partitioning_meta` no seteado en el modelo "state" dinámico) es independiente de qué comando escribió el archivo. **Se sigue necesitando el mismo workaround**: `schema_editor.create_partitioned_model(Candle)` + `schema_editor.add_default_partition(Candle, "default")` directo con el modelo REAL (no vía `migrate`), luego `migrate --fake` para dejar `django_migrations` consistente.
+
+### `PostgresAddDefaultPartition` — un extra útil que trae LIST partitioning y RANGE no tiene
+
+`pgmakemigrations` agregó sola una segunda operación, `PostgresAddDefaultPartition(model_name="Candle", name="default")` — crea una partición `marketdata_candle_default` que captura cualquier fila cuyo valor de partición no matchee ninguna partición explícita, en vez de que el INSERT falle. Es una red de seguridad real: si `ensure_partition_exists()` tuviera un bug o hubiera una condición de carrera, la fila cae en `default` en vez de perderse/tronar — verificado que queda en 0 filas en operación normal (todo se rutea a su partición de símbolo correcta). RANGE partitioning no tiene un equivalente directo (habría que definir un rango explícito tipo MAXVALUE).
+
+### Migración de datos real: DROP + recreate + reload, no ALTER
+
+Postgres no permite cambiar la estrategia de particionado de una tabla existente (RANGE→LIST) in situ. Se hizo `DROP TABLE marketdata_candle CASCADE` (se lleva las 15 particiones anuales), se recreó con el nuevo esquema (workaround de arriba), y se re-corrió `load_backtests_data` completo — reprodujo exactamente las mismas 295,382 filas (verificado símbolo por símbolo contra los CSV, igual que la sesión pasada) y creó solo 19 particiones (`marketdata_candle_binance_<symbol>`, una por símbolo real encontrado) en vez de las 15 fijas por año. Las 65 velas extra de BTCUSDT 4h (2026-07-01→07-12, traídas en vivo en la sesión anterior, no estaban en los CSV) no se resembraron — se auto-sanan solas la próxima vez que alguien pida ese rango.
+
+**Verificado el problema original ya no existe**: se pidió un símbolo nunca visto (`ADAUSDT`, no estaba entre los 19) vía el endpoint real — la partición `marketdata_candle_binance_adausdt` se creó sola, sin ningún paso manual, y trajo velas reales de Binance. Se insertó (directo, sin pasar por Binance) una vela de BTCUSDT en 2010 y otra en 2035 — ambas fuera del viejo rango 2017-2031 — y ambas se insertaron sin ningún error de partición, confirmando que el muro de fechas arbitrario desapareció.
+
+---
+
+## Log persistente y legible de la ejecución de un backtest (`BacktestRun.logs`, sesión actual)
+
+Se agregó `BacktestRun.logs` (JSONField) — narrativa curada (solo `NodeExecutionLog` con `status=success` y `output` truthy, mismo criterio que `_upstream_triggered()`) construida UNA sola vez al final de `PaperBacktestRunner.run()` (sin escrituras extra durante la corrida), y las filas de `NodeExecutionLog` de esa corrida se borran justo después — la tabla nunca acumula más allá de la(s) corrida(s) activa(s), pero el streaming en vivo (que sí lee `NodeExecutionLog` mientras la corrida está corriendo) no se tocó. Se construye/guarda tanto en el camino normal/cancelado como en el `except Exception` (para que una corrida que falla a mitad de camino tampoco deje `NodeExecutionLog` creciendo).
+
+### Hallazgo grande: `workflows` y `backtesting` tampoco estaban realmente migrados contra la BD real — mismo síntoma que `marketdata`, mucho más extendido de lo que parecía
+
+Al intentar correr un backtest real por primera vez contra Postgres real (no sqlite desechable) para esta verificación, aparecieron DOS problemas en cadena, ninguno relacionado con esta tarea en sí:
+
+1. **`workflows_workflowrun`/`workflows_nodeexecutionlog` no existían** — `workflows.0001_initial` estaba marcada aplicada en `django_migrations` pero solo había creado `NodeCategory`/`NodeDefinition`/`WorkflowGraph`/`WorkflowNode`/`WorkflowEdge`; las otras 2 tablas (definidas en el MISMO fichero de migración) nunca se crearon. Además, las 5 tablas que sí existían estaban desactualizadas respecto al modelo actual (`workflows_workflowgraph` tenía una columna `is_active` que ya no existe en el modelo, y le faltaban `status`/`active_run_id`) — ninguna tenía datos reales (`0` filas en las 5, y `nodedefinition` en particular tenía 0 filas — los fixtures del catálogo tampoco se habían cargado nunca contra la BD real). Se resolvió igual que `marketdata`: se confirmó que no había datos reales, se hizo `DROP TABLE ... CASCADE` de las 5 existentes, se limpió `django_migrations` para `workflows`, y se corrió `migrate workflows` de verdad — esta vez sin el bug de reconstrucción de estado de `psql_partition` (workflows no usa particionado, es un `migrate` normal). Se cargaron también los fixtures (`node_categories`/`node_definitions`, 313 objetos) que nunca habían llegado a la BD real.
+2. **`backtesting_backtestrun` también estaba desactualizada** — le faltaban `workflow_run_id`, `data_source_account_id`, `timeframe` (campos agregados al modelo en una sesión anterior, cuyas migraciones nunca se aplicaron de verdad contra Postgres real). Mismo fix: confirmar 0 filas reales, `DROP TABLE ... CASCADE` de `backtestrun`/`trade`/`tradeevent`, limpiar `django_migrations` para `backtesting`, `migrate backtesting` de verdad.
+
+**Lección importante**: hasta esta sesión, prácticamente ningún trabajo de backend de las sesiones anteriores (motor de workflow, motor de backtesting) había sido verificado alguna vez contra la BD real de Postgres — todo el testing previo usó sqlite desechable, y en algún punto alguien (o algún intento anterior) marcó migraciones como aplicadas (`--fake` o similar) sin que las tablas realmente reflejaran el modelo. **Antes de asumir que una app está "lista" en producción, conviene comparar columnas reales (`information_schema.columns`) contra `Model._meta.get_fields()`**, no confiar en que `django_migrations` diga la verdad.
+
+### Bug real encontrado y arreglado: `PaperBacktestRunner` rompía el camino de backtest más común (`PAPER` como fuente de datos)
+
+`get_history()` ganó un parámetro `provider` opcional en la tarea de reparticionado (para podar a la partición correcta) — `PaperBacktestRunner.run()` lo llamaba con `provider=run.data_source_account.broker.lower()` sin excepción. Cuando `data_source_account.broker == PAPER` (el camino más común — `ensurePaperBrokerAccount()` en el frontend, backtests que reusan datos ya cacheados), esto pasaba `provider="paper"`, filtrando por una partición `paper_<symbol>` que **nunca existe** (los datos reales siempre están cacheados bajo el provider real, ej. `binance_<symbol>`) — `history_df` quedaba vacío, el loop de velas nunca corría, `BacktestStats._last_candle_time` nunca se seteaba, y `stats.finish()` caía al fallback `datetime.now()` (naive) mientras `start_time` seguía aware, rompiendo con `TypeError: can't subtract offset-naive and offset-aware datetimes`.
+
+**Fix**: si `data_source_account.broker == PAPER`, se pasa `provider=None` a `get_history()` (mismo criterio que `ensure_coverage()` ya usaba — PAPER es agnóstico a la fuente real, lee lo que ya esté cacheado sin importar qué broker lo trajo).
+
+### Efecto secundario descubierto (no arreglado, es del framework Python raíz, no de esta sesión): `BacktestStats.avg_monthly_return`/`apr` pueden devolver un número complejo
+
+Si `final_capital` termina siendo negativo (posible con un grafo de prueba sin gating de "ya tengo posición abierta" — cada disparo del trigger abre una entrada nueva sin límite), `ratio = final_capital / initial_capital` es negativo, y `ratio ** (1/months)` en Python devuelve un **complejo** cuando la base es negativa y el exponente no es entero — `Field 'avg_monthly_return' expected a number but got (826.16-2798.97j)`. No se tocó (es `backtesting/stats.py`, framework Python de la raíz, ya establecido como "no se modifica" en sesiones anteriores) — se evitó en la verificación usando un grafo con un único disparo de entrada en vez de dejar que un detector ruidoso (swing-high con lookback corto) dispare una entrada nueva en cada vela.
+
+---
+
+## Log persistente de la estrategia en vivo (`Strategy.logs`) + limpieza diaria por Celery (sesión actual)
+
+Mismo espíritu que `BacktestRun.logs`, pero para `dispatch_manual`/`dispatch_candle` (`workflows/execution/dispatch.py`) — la ejecución en vivo/manual de un grafo desplegado, que a diferencia de un backtest **no tiene un final natural** (`WorkflowGraph.active_run` vive mientras el grafo esté LIVE/PAUSED, recibiendo una pasada de `engine.execute()` por cada vela o disparo manual, potencialmente para siempre). Por eso el diseño es incremental en vez de "una vez al final":
+
+- La lógica de curado (`NodeExecutionLog` con `status=SUCCESS` y `output` truthy → narrativa legible) se extrajo a `workflows/execution/log_utils.py` (`summarize_log_entry()` + `curate_and_append_logs(run, target, field_name)`), reusada tanto por `PaperBacktestRunner._build_and_save_logs()` (una sola llamada, al final) como por `dispatch.py` (una llamada después de CADA `engine.execute()`, tanto en `dispatch_manual` como en `dispatch_candle`).
+- A diferencia de `BacktestRun.logs` (que se asigna una vez), `curate_and_append_logs` **agrega** (`target.<field> + new_entries`) — necesario porque `Strategy.logs` se alimenta de muchas pasadas separadas a lo largo de toda la vida del despliegue, no de una corrida acotada.
+- `NodeExecutionLog` se limpia después de cada pasada igual que en el backtest — nunca acumula más allá de la pasada en curso, ni siquiera en el caso en vivo.
+- Nuevo campo `Strategy.logs` (JSONField, `strategies/migrations/0002_add_strategy_logs.py`) — vive en `Strategy` (no en `WorkflowGraph`/`WorkflowRun`) porque sobrevive a ciclos de stop/redeploy, a diferencia de `active_run`.
+- Tarea Celery `strategies.tasks.trim_strategy_logs` (`LOG_RETENTION_DAYS = 7`) recorre `Strategy.objects.exclude(logs=[])` y filtra cada lista de logs por `entry["tick_time"] >= cutoff` (comparación directa de strings ISO8601, sin parsear — ya vienen normalizados así). Registrada como `PeriodicTask`/`CrontabSchedule` diario (03:00 UTC) vía migración de datos (`strategies/migrations/0003_seed_trim_strategy_logs_periodic_task.py`), mismo patrón `RunPython` idempotente que `brokers/migrations/0003_seed_system_binance_account.py`. Sin worker/beat real corriendo en este entorno (sigue faltando Redis) — verificado llamando `trim_strategy_logs()` directo.
+
+### Verificado contra la BD real (grafo LIVE de verdad, vía `workflows.execution.lifecycle.deploy()`)
+
+- 3 pasadas de `dispatch_candle` sobre un grafo LIVE: `Strategy.logs` creció monótonamente (2, luego 3, luego 2 entradas nuevas — el nodo `on-candle` y un nodo de prueba siempre-truthy aportan 2 por pasada, un tercer nodo condicional aportó 1 extra en la pasada donde su output fue truthy), nunca se pisó lo acumulado antes, y `NodeExecutionLog` quedó en 0 filas para ese `run` después de cada pasada.
+- `dispatch_manual` sobre el mismo grafo LIVE reusa el mismo `active_run` (confirmado `run.pk == graph.active_run_id`) y agrega al mismo `Strategy.logs` (2 entradas nuevas: `manual-trigger` + el nodo alcanzable desde él).
+- Se insertaron entradas sintéticas con `tick_time` de hace 8 días y de hace 1 día, se llamó `trim_strategy_logs()` directo: sobrevivió solo la reciente.
+- Se re-confirmó (sanity check, no specific a esta tarea) que el `PaperBacktestRunner` refactorizado para usar `curate_and_append_logs()` en vez de su propia copia de la lógica sigue produciendo el mismo resultado que antes, y que un backtest **nunca** toca `Strategy.logs` (queda en `len == 0` tras una corrida completa) — la separación entre los dos mecanismos (`BacktestRun.logs` para corridas acotadas, `Strategy.logs` para despliegues en vivo sin final) es limpia, no se mezclan.
+- Toda la data sintética de esta verificación (2 `Strategy` de prueba, sus `WorkflowGraph`, 2 `BacktestRun`, 1 `BrokerAccount`, categoría/definiciones de nodo de prueba) se borró de la BD real al terminar — confirmado `0` filas restantes.
+
+---
+
+## Auditoría de modelado (MER): catálogos reales `Broker`/`Instrument` + limpieza (sesión actual)
+
+Auditoría a nivel de modelos (no de lógica de negocio) comparando 5 capacidades de producto contra el código real, con 3 agentes de exploración + 1 agente de planificación. Diseño completo documentado en fases (0 a 4); esta sesión ejecutó **Fase 0** (limpieza) + **Fase 1** (catálogos `Broker`/`Instrument` + `NodeDefinition.is_executable`). Fases 2-4 (lifecycle/versionado de `WorkflowGraph`, conectar la app `indicators` nunca poblada, trazabilidad `Trade`→señal) quedan como roadmap diseñado y aprobado, sin ejecutar.
+
+### Fase 0 — limpieza
+- `Strategy.is_active` eliminado (confirmado que ningún código lo leía — el lifecycle real vive en `WorkflowGraph.status`).
+- `ConditionType`/`Condition` (`strategies/models/conditions.py`) eliminados — confirmado 100% sin uso (ni serializer, ni viewset, ni motor de ejecución), predataban el modelo de grafo de nodos.
+- Timeframe unificado: `core/choices.py` ahora tiene `TIMEFRAME_PANDAS_FREQ` como única fuente (antes duplicado en `marketdata/services.py`), y el fixture `node_definitions.json` corrigió el casing de sus opciones de timeframe ("1D"/"1W" → "1d"/"1w", bug ya anotado antes en `workflows/execution/dispatch.py`).
+
+### Fase 1a — `Broker` reemplaza `AvailableBrokerChoices` (no lo duplica)
+
+Se eliminó `AvailableBrokerChoices` (Django `TextChoices`) por completo — antes duplicado como `Enum` plano en `app/brokers/factory.py::AvailableBrokers` (fuente que de verdad decide qué cliente HTTP instanciar, y que sigue existiendo — el usuario la adapta directamente, fuera de alcance de esta sesión). `BrokerAccount.broker` pasó de `CharField(choices=...)` a `ForeignKey(Broker, on_delete=PROTECT, db_column="broker")`, con `Broker.code` como PK (mismos valores que ya tenía la columna, migración sin backfill). Los 4 call sites que hacían `.broker.lower()`/`== AvailableBrokerChoices.PAPER` (`marketdata/services.py`, `marketdata/viewsets/candle.py`, `backtesting/execution/paper_runner.py`) pasaron a usar `.broker_id` (el string del PK sin seguir la FK) y el literal `"PAPER"`.
+
+También se corrigió el fixture `node_definitions.json`: el param `"exchange"` de `market-stream`/`ticker` tenía una lista TOTALMENTE inventada e inconsistente (Binance/Bybit/OKX/Coinbase/Kraken) — se reemplazó por los 5 códigos reales, y el nuevo endpoint `GET /workflows/node-catalog/` además sobreescribe esas opciones dinámicamente desde `Broker.objects.filter(is_active=True)` en cada request, para que nunca vuelva a desincronizarse si se agrega/desactiva un broker.
+
+### Fase 1b — `Instrument`, y el hallazgo grande de esta sesión: `marketdata` vive en OTRA base de datos física
+
+El plan original (agente de diseño) proponía crear `Instrument` dentro de la app `marketdata` — **esto era incorrecto y se descubrió recién al aplicar la migración contra la BD real**: `luarix_rest_api/db_router.py::BacktestingRouter` enruta TODA la app `marketdata` (incluido cualquier modelo nuevo agregado ahí) a la base de datos física `"backtesting"` (TimescaleDB, credenciales `LUARIX_BACKTESTING_SERVER_*`), mientras que `strategies`/`backtesting` (la app Django)/`brokers` viven en `"default"`. Un FK real de Postgres **no puede cruzar dos bases de datos físicas distintas** — al migrar, `strategies.0005` explotó con `relation "marketdata_instrument" does not exist` porque la tabla efectivamente existía en la BD `backtesting`, no en `default`, donde `strategies` intentaba crear el constraint.
+
+**Fix**: se revirtió la migración (`migrate marketdata 0001_initial`), se borró el modelo/migración de `marketdata`, y `Instrument` se recreó en la app `core` (ya compartida por todas las apps de `default`, sin modelos concretos previos — hogar natural para un catálogo transversal). `Candle.symbol`/`Candle.provider` de todos modos iban a quedar como string plano por diseño (particionado nativo), así que esta reubicación no pierde nada — `marketdata` nunca necesitó una FK real a `Instrument`.
+
+**Lección para el futuro**: antes de agregar un modelo nuevo a una app, revisar `db_router.py` — no todas las apps del proyecto comparten base de datos física, y `makemigrations`/`check` NO detectan este problema (ambos pasan limpio); solo se manifiesta al aplicar la migración contra Postgres real.
+
+Alcance final de la conversión a FK: **solo** `Strategy.symbol`, `Fractal.symbol`, `BacktestRun.symbol` (campos de configuración de baja frecuencia de escritura) — `Order.symbol`/`Fill.symbol`/`Position.symbol`/`IndicatorElementBase.symbol`/`DetectionRun.symbol` quedan como `CharField` (tablas transaccionales/generadas por el sistema, y `indicators` ni siquiera está conectada todavía). El seed (`core/migrations/0001_fase1b_instrument_catalog.py`) tomó `SELECT DISTINCT symbol` de `Candle` (cruzando el router automáticamente, sin `.using()` explícito — el ORM resuelve la conexión sola incluso dentro de una migración de otra app) ∪ `Strategy` ∪ `Fractal` ∪ `BacktestRun` — 20 símbolos reales, cobertura 100% confirmada contra la BD real de producción.
+
+Call sites corregidos para usar `.symbol_id` (el string plano) en vez de `.symbol` (ahora una instancia de `Instrument`): `backtesting/execution/paper_runner.py` (6 usos: `ensure_coverage`, `get_history`, `BacktestStats(symbol=...)`, `PaperBroker.on_candle`, `FrameworkCandle.from_dataframe_row`, `place_oco_order`), `workflows/execution/runner.py` (`WorkflowRunner.run_backtest`), `workflows/execution/nodes/execution.py` (`MarketOrderExecutor`/`LimitOrderExecutor`, `OrderRequest(symbol=...)`). `workflows/execution/dispatch.py::dispatch_candle` no necesitó cambios — `strategy__symbol=tick.symbol` ya resuelve correctamente contra el PK de la FK sin tocar código.
+
+### Fase 1c — `NodeDefinition.is_executable`
+
+Confirmado: de los 294 `NodeDefinition` del fixture, solo 21 tienen un `NodeExecutor` real registrado — el resto queda `SKIPPED` silenciosamente si se coloca en un grafo. Se agregó `is_executable` (BooleanField, default False), sembrado por migración con la lista exacta de 21 `type_id` verificados por grep contra `workflows/execution/nodes/*.py`. Nuevo endpoint de solo lectura `GET /workflows/node-catalog/` (antes **no existía ningún endpoint** que sirviera `NodeCategory`/`NodeDefinition` al frontend) — verificado por HTTP real: 19 categorías, 294 definiciones, exactamente 21 con `is_executable=true`. Se agregó `workflows.execution.registry.registered_type_keys()` (antes solo había `get_executor(key)`, sin forma pública de listar todo lo registrado) y el management command `check_node_catalog_consistency`, que compara ambas fuentes y reporta discrepancias — corrido contra la BD real, `0` discrepancias.
+
+### Verificación end-to-end contra Postgres real
+
+- Los 5 `Broker` sembrados coinciden con los códigos ya usados; `BrokerAccount` (`system-binance`) sigue apuntando a `BINANCE` tras la conversión a FK; `Broker.PROTECT` bloquea borrar un broker en uso (probado con un `BrokerAccount` real).
+- `Instrument`: 20 símbolos reales sembrados; crear una `Strategy` con un symbol inexistente falla con `IntegrityError` (antes aceptaba cualquier string); `Strategy.symbol` como FK real funciona de punta a punta.
+- Backtest real completo (camino PAPER, mismos datos cacheados de sesiones anteriores) sigue funcionando igual tras las 3 conversiones a FK (`Broker`, `Instrument`, `is_executable`) — `status=completed`, logs curados generados normalmente.
+- Toda la data sintética de esta verificación (1 `Strategy`, 1 `WorkflowGraph`, 1 `BacktestRun`, 1 `BrokerAccount` de prueba) se borró al terminar — los 5 `Broker` y 20 `Instrument` sembrados NO se tocaron (son catálogo real, no datos de prueba).
+
+---
+
+## Fase 2: lifecycle real (deploy/pause/resume/stop por API) + versionado/auditoría de WorkflowGraph (sesión actual)
+
+Se expuso `workflows/execution/lifecycle.py` (antes sin ningún endpoint) vía `POST /workflows/strategies/<id>/graph/lifecycle/` (`{"action": "deploy"|"pause"|"resume"|"stop"}`), y se agregó auditoría/versionado real:
+
+- **`WorkflowGraphSnapshot`** — foto de nodes/edges tomada antes de cada `deploy()`/`resume()` exitoso (`reason=DEPLOY`) y antes de cada PUT que reemplaza un grafo YA EXISTENTE (`reason=MANUAL_SAVE`; el primer PUT que crea el grafo no genera snapshot). Punto sutil manejado con cuidado: el snapshot se toma sobre el grafo obtenido ANTES de `update_or_create()` en `WorkflowGraphSyncSerializer.save()` — tomarlo después habría capturado los valores NUEVOS del payload en vez de los viejos que se están reemplazando.
+- **`WorkflowDeployment`** — una fila por cada llamada a `deploy/pause/resume/stop`, incluyendo intentos FALLIDOS de `deploy`/`resume` (con `validation_errors` poblado, `resulting_run`/`snapshot` en `None`) — auditoría completa, no solo de lo exitoso.
+- **`resume()` refactorizado** para no perder la auditoría: antes llamaba a `deploy()` tal cual (correcto en comportamiento) pero habría quedado mal-etiquetado como `action="deploy"` en `WorkflowDeployment`. Se extrajo `_deploy_or_resume(graph, action, performed_by)` compartido, y `deploy()`/`resume()` solo difieren en qué `action` pasan — verificado que un `resume()` real queda auditado como `RESUME`, no genera un `DEPLOY` extra, y reusa el mismo `active_run` (no pierde contexto).
+- **`workflows/models/graph_serialization.py`** (nuevo) — `nodes_to_json()`/`edges_to_json()` extraídas de `WorkflowGraphReadSerializer` para reusarlas también en el snapshot, sin crear un ciclo de import `serializers`↔`execution` (ninguno de los dos importaba al otro; la función compartida vive en `models/`, capa común a ambos).
+- **`Strategy.status`** — property de solo lectura (NO columna nueva) que devuelve `workflow_graph.status`, con import LOCAL de `WorkflowGraphStatus` dentro del método (no a nivel de módulo) para mantener `strategies` desacoplado de `workflows` — mismo criterio que ya usa `workflows/models/graph.py` con la FK string `"strategies.Strategy"` en la dirección opuesta.
+
+### CRUD/lectura faltantes, agregados en esta misma pasada (a pedido explícito)
+
+- **`Broker`** (`brokers/viewsets/broker.py`) y **`Instrument`** (`core/viewsets/instrument.py`, con `core/urls.py` nuevo — la app `core` no tenía rutas) — `ModelViewSet` completo, `IsAuthenticated` (mismo criterio que el resto del proyecto, sin precedente admin-only). Ambos con `destroy()` sobrescrito (`core/viewsets/mixins.py::ProtectedDestroyMixin`) para devolver `409` en vez de un `500` crudo cuando se intenta borrar uno en uso (`on_delete=PROTECT`) — verificado con HTTP real contra `BINANCE`/`BTCUSDT` (ambos en uso).
+- **`WorkflowGraphSnapshot`/`WorkflowDeployment`** — de solo lectura (`ListModelMixin`+`RetrieveModelMixin`, sin `POST`/`PATCH`/`DELETE` — verificado `405`), filtrables por `?graph=<id>`.
+
+### Hallazgo grande, no planeado, descubierto durante esta verificación: `strategies.Fractal` estaba modelado en el lugar equivocado
+
+Al ir a agregarle CRUD a `strategies.Fractal` (el fractal institucional/IPDA marcado manualmente), se identificó que el modelo estaba mal ubicado desde su creación en una sesión anterior: conceptualmente es un elemento SMC como `EqualLevel`/`OrderBlock`/`FairValueGap` (todos en la app `indicators`, heredando `IndicatorElementBase` con `source=MANUAL|DETECTED`), no un concepto propio de `strategies`. La app `indicators` YA tenía un modelo similar pero DISTINTO (`SwingFractal`, un patrón técnico automático de 1 barra) — `Fractal` (el institucional, un rango macro high/low/trend) es un elemento diferente, no un duplicado.
+
+**Fix**: se movió el modelo completo a `indicators/models/smc.py::Fractal(IndicatorElementBase)`, con `high/low/trend/start_time/high_index/low_index` — deliberadamente SIN un `*Config` emparejado (a diferencia de sus hermanos), porque no existe ningún algoritmo de detección real para este elemento todavía (es "un problema difícil", palabras del usuario) — se agregará el día que exista `source=DETECTED` real. `Strategy.fractal` ahora apunta a `"indicators.Fractal"` (FK string, mismo criterio de desacople que el resto de las cruces `strategies`↔`workflows`). CRUD nuevo en `indicators/viewsets/fractal.py`, con `source` de solo lectura en el serializer (siempre queda `MANUAL` al crear vía API — `DETECTED` solo lo pondría directo por ORM un futuro proceso de detección real, verificado con HTTP: un intento de `PATCH source=detected` se ignora silenciosamente, queda `manual`).
+
+Se agregó también la entrada `fractal` al catálogo de nodos (`workflows/fixtures/node_definitions.json`, categoría `smart-money`, `is_executable=False` — no hay `NodeExecutor` real, coherente con que no hay detección automática) y se re-corrió `manage.py loaddata node_categories node_definitions` (314 objetos, 295 `NodeDefinition` ahora) para reflejarlo en la BD real, ya que este catálogo se carga a mano (no vía migración automática).
+
+Migración en 3 pasos por el orden de dependencias correcto: `indicators` (crear `Fractal`) → `strategies` (`AlterField Strategy.fractal` al nuevo destino + `DeleteModel` del `Fractal` viejo, en ese orden dentro del mismo archivo) → confirmado `0` filas reales en `strategies_fractal` antes de dropearla (mismo patrón de seguridad de toda la sesión).
+
+### Bug real, preexistente y NO introducido esta sesión, encontrado al verificar los status HTTP: `REST_FRAMEWORK['EXCEPTION_HANDLER']` apuntaba a un módulo que nunca existió
+
+`luarix_rest_api/settings.py` tenía `'EXCEPTION_HANDLER': 'apps.security.exceptions.exception_404_handler'` — `apps` no es un paquete real de este proyecto (la app real es `security`, sin el prefijo `apps.`). Esto significa que **cualquier excepción manejada por DRF** (`Http404`, `ValidationError`, etc., en CUALQUIER endpoint de la API, no solo los nuevos de esta sesión) crasheaba con un `500 ImportError` en vez de devolver el status code correcto (`404`, `400`, etc.) — confirmado en vivo: un `POST` a un `strategy_id` inexistente y una `action` inválida en el endpoint de lifecycle nuevo dieron `500` en vez de `404`/`400`. Probablemente nunca se había notado porque toda la verificación de esta sesión (y aparentemente de las anteriores) probaba caminos exitosos o revisaba errores vía llamadas directas a función, no vía HTTP real con inputs inválidos.
+
+**Fix**: se quitó la línea (comentario explicando por qué), dejando que DRF use su `exception_handler` default — que sí convierte `Http404`/`ValidationError`/etc. en el status code correcto. Verificado en vivo tras el fix: `404` para strategy inexistente, `400` para action inválida, `422` para deploy/resume rechazados por validación de negocio (estos SÍ ya funcionaban antes porque esa vista devuelve una `Response` explícita en vez de levantar una excepción).
+
+---
+
+## Fase 3 (arranque): primer nodo que ejecuta de verdad — Bollinger Bands (sesión actual)
+
+De los 295 `NodeDefinition` del catálogo, solo 21 tenían un `NodeExecutor` real (ver Fase 1c). Se agregó el primero de la categoría `indicators` (`bollinger-bands`, ahora 22 ejecutables) como caso piloto, para establecer el patrón que se repita con el resto.
+
+- **El cálculo ya existía, solo faltaba conectarlo**: `pandas_luarix/indicators/accessor.py::IndicatorsAccessor.bb50(length, std)` ya calcula Bollinger Bands real (usa `pandas_ta_classic` internamente) — no hubo que implementar matemática nueva. Nuevo `workflows/execution/nodes/classic.py::BollingerBandsExecutor` (mismo nombre que `indicators/models/classic.py`, mismo concepto — indicadores clásicos no-SMC), leyendo `period`/`stdDev` de `node.config` (ya definidos en el catálogo) y devolviendo el snapshot de la ÚLTIMA vela (`upper`/`middle`/`lower`/`close`), mismo criterio que `OnCandleExecutor`/`StopLossExecutor` (un valor por pasada, no la serie completa repetida).
+- **Ya estaba resuelta por código previo la pregunta de si esto debía persistir en la app `indicators`**: `indicators/models/classic.py::BB50Config` ya documentaba explícitamente *"Sin modelo de elemento: produce una serie densa (un valor por vela), no eventos discretos"* — a diferencia de Swing/OrderBlock/FVG. Se respetó esa decisión: sin tocar `indicators` en esta pasada, solo el mecanismo ya establecido (`NodeExecutionResult` → `NodeExecutionLog`/`context_data`, mismo que los 11 nodos SMC).
+- Se extrajeron `_json_safe`/`_records` (antes solo en `smc.py`) a `workflows/execution/nodes/_shared.py` (`json_safe`/`records`) para reusarlos en `classic.py` sin duplicar — `smc.py` ahora importa de ahí, comportamiento idéntico (confirmado por regresión).
+- Mismo patrón dual que Fase 1c para `is_executable`: migración de datos (`workflows/migrations/0005_fase3_bollinger_bands_executable.py`) + actualización del fixture JSON, para que un futuro `loaddata` no lo pierda.
+
+### Verificado contra la BD real (backtest real, mismos datos cacheados de sesiones anteriores)
+
+- Grafo real `on-candle` → `bollinger-bands` (+ `swing-high` en paralelo, para regresión SMC) → `context`, corrido con `PaperBacktestRunner` sobre ~110 velas reales de BTCUSDT 4h cacheadas: **91 ejecuciones exitosas** de `bollinger-bands` curadas en `BacktestRun.logs`, con valores reales y coherentes (`upper > middle > lower`, ej. `upper=67449.18 / middle=65438.53 / lower=63427.87`).
+- **Fallo gracioso confirmado**: las primeras ~19 velas (menos que `period=20`) hacen que `bb50()` levante `ValueError` (`require_min_rows`) — el motor (`engine.py`, ya existente) lo atrapa, loguea `FAILED` con el mensaje, y sigue con el resto del grafo sin tumbar la corrida — el backtest completo terminó `status=completed` de todos modos.
+- `context_data["indicators"]` se llenó correctamente (una entrada por pasada exitosa, con los valores reales) — solo porque el nodo `bollinger-bands` tiene un edge hacia un nodo `context`, mismo comportamiento ya establecido para los buckets de SMC.
+- Regresión confirmada: `swing-high` (SMC, ahora usando el helper compartido `_shared.py` en vez de su copia local) siguió funcionando igual — 92 entradas curadas en la misma corrida.
+- Toda la data sintética (1 `Strategy`, 1 `WorkflowGraph`, 1 `BacktestRun`, 1 `BrokerAccount` de prueba) se borró al terminar.
+
+### Roadmap natural para continuar (no ejecutado, documentado para la próxima pasada)
+
+`IndicatorsAccessor` ya expone `stochastic_oscillator()` además de `bb50()` — mismo tratamiento (`StochasticOscillatorExecutor` en `classic.py`) sería el siguiente paso más rápido. El resto de los ~27 nodos de `indicators` (EMA, SMA, RSI, MACD, ATR, ADX, etc.) necesitan primero exponer el método correspondiente en `IndicatorsAccessor` (la librería subyacente, `pandas_ta_classic`, ya los calcula — falta el wrapper) antes de poder repetir este mismo patrón de `NodeExecutor`.

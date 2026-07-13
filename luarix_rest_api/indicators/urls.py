@@ -1,3 +1,8 @@
-from django.urls import path
+from rest_framework.routers import DefaultRouter
 
-urlpatterns = []
+from indicators.viewsets import FractalViewSet
+
+router = DefaultRouter()
+router.register("indicators/fractals", FractalViewSet, basename="fractal")
+
+urlpatterns = router.urls

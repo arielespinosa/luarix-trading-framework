@@ -1,13 +1,16 @@
 from django.db import models
 
+from core.choices import TimeframeChoices
 from core.models import OwnedModel, TimestampedModel
 
 
 class BacktestRunStatus(models.TextChoices):
     PENDING = "pending", "Pending"
     RUNNING = "running", "Running"
+    PAUSED = "paused", "Paused"
     COMPLETED = "completed", "Completed"
     FAILED = "failed", "Failed"
+    CANCELLED = "cancelled", "Cancelled"
 
 
 class BacktestRun(OwnedModel, TimestampedModel):
@@ -16,7 +19,16 @@ class BacktestRun(OwnedModel, TimestampedModel):
     null/blank hasta status=COMPLETED."""
 
     strategy = models.ForeignKey("strategies.Strategy", on_delete=models.PROTECT, related_name="backtest_runs")
-    symbol = models.CharField(max_length=20)
+    workflow_run = models.ForeignKey(
+        "workflows.WorkflowRun", null=True, blank=True, on_delete=models.SET_NULL, related_name="backtest_runs"
+    )
+    data_source_account = models.ForeignKey(
+        "brokers.BrokerAccount", on_delete=models.PROTECT, related_name="backtest_runs"
+    )
+    symbol = models.ForeignKey(
+        "core.Instrument", on_delete=models.PROTECT, related_name="backtest_runs", db_column="symbol"
+    )
+    timeframe = models.CharField(max_length=4, choices=TimeframeChoices.choices)
     initial_capital = models.FloatField()
     final_capital = models.FloatField(null=True, blank=True)
     start_time = models.DateTimeField()
@@ -25,6 +37,7 @@ class BacktestRun(OwnedModel, TimestampedModel):
     processing_time_seconds = models.FloatField(null=True, blank=True)
     config_snapshot = models.JSONField(default=dict, blank=True)
     equity_curve = models.JSONField(default=list, blank=True)  # lista de [timestamp, capital]
+    logs = models.JSONField(default=list, blank=True)  # narrativa curada de la corrida, ver paper_runner.py
 
     # --- Métricas resumen, mirror 1:1 de BacktestStats.to_dict() ---
     total_pnl = models.FloatField(null=True, blank=True)

@@ -9,6 +9,7 @@ from indicators.models import (
     EqualLevelConfig,
     FairValueGap,
     FairValueGapConfig,
+    Fractal,
     LiquiditySweep,
     LiquiditySweepConfig,
     OrderBlock,
@@ -39,5 +40,6 @@ admin.site.register(EqualLevelConfig)
 admin.site.register(EqualLevel)
 admin.site.register(SwingFractalConfig)
 admin.site.register(SwingFractal)
+admin.site.register(Fractal)
 admin.site.register(DivergenceConfig)
 admin.site.register(Divergence)

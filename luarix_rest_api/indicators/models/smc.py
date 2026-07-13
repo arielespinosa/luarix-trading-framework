@@ -214,8 +214,8 @@ class SwingFractalConfig(OwnedModel, TimestampedModel):
 
 
 class SwingFractal(IndicatorElementBase):
-    """Caja de fractal técnico (df.smc.fractal) — NO confundir con
-    strategies.Fractal (el fractal institucional marcado manualmente por Luis)."""
+    """Caja de fractal técnico (df.smc.fractal) — NO confundir con Fractal
+    (el fractal institucional/IPDA, un rango macro, no una caja de 1 barra)."""
 
     top = models.FloatField()
     bottom = models.FloatField()
@@ -227,3 +227,27 @@ class SwingFractal(IndicatorElementBase):
 
     def __str__(self):
         return f"SwingFractal({self.top}/{self.bottom})"
+
+
+class Fractal(IndicatorElementBase):
+    """Fractal institucional/IPDA — un rango MACRO (high/low/trend), a
+    diferencia de SwingFractal (patrón técnico automático de 1 barra,
+    df.smc.fractal). Movido acá desde `strategies` (donde vivía como modelo
+    propio, desconectado del resto de los elementos SMC) porque
+    conceptualmente es un elemento de este mismo tipo (como EqualLevel/
+    OrderBlock/FVG), solo que hoy SIEMPRE se crea con source=MANUAL — el
+    algoritmo de detección automática todavía no existe (es un problema
+    difícil), así que el usuario lo marca a mano para las estrategias que lo
+    necesiten. Sin *Config emparejado a propósito: no hay parámetros de
+    detección que configurar mientras no exista el algoritmo — se agrega el
+    día que se implemente source=DETECTED para este elemento."""
+
+    high = models.FloatField()
+    low = models.FloatField()
+    trend = models.IntegerField(choices=DirectionChoices.choices)
+    start_time = models.DateTimeField()
+    high_index = models.IntegerField(null=True, blank=True)
+    low_index = models.IntegerField(null=True, blank=True)
+
+    def __str__(self):
+        return f"Fractal({self.high}/{self.low})"

@@ -5,6 +5,7 @@ from indicators.models.smc import (
     EqualLevelConfig,
     FairValueGap,
     FairValueGapConfig,
+    Fractal,
     LiquiditySweep,
     LiquiditySweepConfig,
     OrderBlock,
@@ -38,6 +39,7 @@ __all__ = [
     "EqualLevel",
     "SwingFractalConfig",
     "SwingFractal",
+    "Fractal",
     "DivergenceConfig",
     "Divergence",
 ]

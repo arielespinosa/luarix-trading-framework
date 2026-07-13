@@ -1,0 +1,20 @@
+import json
+
+from channels.generic.websocket import AsyncWebsocketConsumer
+
+
+class BacktestConsumer(AsyncWebsocketConsumer):
+    async def connect(self):
+        self.run_id = self.scope["url_route"]["kwargs"]["run_id"]
+        self.group_name = f"backtest_{self.run_id}"
+        await self.channel_layer.group_add(self.group_name, self.channel_name)
+        await self.accept()
+
+    async def disconnect(self, close_code):
+        await self.channel_layer.group_discard(self.group_name, self.channel_name)
+
+    async def backtest_progress(self, event):
+        await self.send(text_data=json.dumps({"type": "progress", **event["data"]}))
+
+    async def backtest_complete(self, event):
+        await self.send(text_data=json.dumps({"type": "complete", **event["data"]}))

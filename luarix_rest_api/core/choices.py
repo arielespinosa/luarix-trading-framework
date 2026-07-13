@@ -20,6 +20,19 @@ class TimeframeChoices(models.TextChoices):
     MONTH1 = "1M", "1M"
 
 
+# pandas no entiende "1m"/"1h" tal cual (offset aliases distintos) — mapeo
+# explícito a los alias que sí acepta pd.date_range/pd.Timedelta. Única fuente
+# de verdad para esto (antes duplicado en marketdata/services.py).
+TIMEFRAME_PANDAS_FREQ = {
+    TimeframeChoices.S1: "1s", TimeframeChoices.M1: "1min", TimeframeChoices.M3: "3min",
+    TimeframeChoices.M5: "5min", TimeframeChoices.M15: "15min", TimeframeChoices.M30: "30min",
+    TimeframeChoices.H1: "1h", TimeframeChoices.H2: "2h", TimeframeChoices.H4: "4h",
+    TimeframeChoices.H6: "6h", TimeframeChoices.H8: "8h", TimeframeChoices.H12: "12h",
+    TimeframeChoices.D1: "1D", TimeframeChoices.D3: "3D", TimeframeChoices.W1: "1W",
+    TimeframeChoices.MONTH1: "1MS",
+}
+
+
 class SideChoices(models.TextChoices):
     BUY = "BUY", "Buy"
     SELL = "SELL", "Sell"
