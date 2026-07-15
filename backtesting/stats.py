@@ -341,6 +341,13 @@ class BacktestStats:
         if months <= 0 or self.initial_capital == 0:
             return 0.0
         ratio = self.final_capital / self.initial_capital
+        # `final_capital` puede ser negativo (es cash crudo, no equity a
+        # mercado -- ver docs/plans/bugs.md, Fase 7) -- una potencia
+        # fraccionaria de una base negativa da un `complex` en Python, que
+        # revienta al guardarse en un FloatField. Sentinel -100.0 (peor
+        # retorno posible, capital destruido) en vez de intentar la potencia.
+        if ratio <= 0:
+            return -100.0
         return (ratio ** (1 / months) - 1) * 100
 
     @property
@@ -350,6 +357,8 @@ class BacktestStats:
         if years <= 0 or self.initial_capital == 0:
             return 0.0
         ratio = self.final_capital / self.initial_capital
+        if ratio <= 0:
+            return -100.0
         return (ratio ** (1 / years) - 1) * 100
 
     # --- Salida -------------------------------------------------------------

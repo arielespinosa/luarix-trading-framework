@@ -48,6 +48,17 @@ BacktestStats = _load_root_module("_framework_backtesting_stats", "backtesting/s
 PAUSE_POLL_SECONDS = 0.2
 
 
+def _r(value):
+    """Redondea a 2 decimales cualquier métrica numérica antes de
+    persistir/enviar por WebSocket -- ver docs/plans/bugs.md. `None`/bool/
+    no-numéricos pasan intactos."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return round(value, 2)
+    return value
+
+
 class PaperBacktestRunner:
     """Conecta WorkflowEngine (detección + contexto + ejecución) con
     PaperBroker (importado tal cual, sin tocarlo) y BacktestStats (framework
@@ -117,8 +128,13 @@ class PaperBacktestRunner:
         run.save(update_fields=["status", "workflow_run"])
 
         cancelled = False
+        total_ticks = len(history_df)
+        # ~100 mensajes de progreso por corrida sin importar cuántas velas
+        # tenga -- evita saturar el WebSocket en backtests largos (ver
+        # docs/plans/bugs.md).
+        progress_every = max(1, total_ticks // 100)
         try:
-            for i in range(len(history_df)):
+            for i in range(total_ticks):
                 self._wait_while_paused()
                 if self._is_cancelled():
                     cancelled = True
@@ -132,9 +148,17 @@ class PaperBacktestRunner:
                 for trigger in trigger_nodes:
                     state = engine.execute(self.workflow_run, trigger, tick, window, broker=self.broker)
                     self._track_entry_nodes(state)
+                    # Mismo throttle que `_send_progress` (~100 mensajes por
+                    # corrida, no uno por vela/nodo) -- sin esto, un backtest
+                    # de miles de velas manda miles de eventos "node" por
+                    # WebSocket.
+                    if i % progress_every == 0:
+                        self._send_node_events(state, tick)
 
                 self.stats.update_capital(self.broker.get_balance()["USDT"], timestamp=tick.open_time)
-                self._send_progress(tick)
+                if i % progress_every == 0:
+                    progress_pct = round(i / total_ticks * 100, 2)
+                    self._send_progress(tick, progress_pct)
 
             self.stats.finish()
             engine.finish_run(self.workflow_run)
@@ -268,6 +292,7 @@ class PaperBacktestRunner:
                     "event_type": TradeEventType.SL_HIT, "timestamp": event_time,
                     "payload": {"exit_price": fill_price},
                 })
+            self._send_trade(entry_id)
             # Cancelar hermanas + reset (docs/Estrategia Luis.md sección 9,
             # `cancel_pending_entries`/`context.reset()` del framework legacy)
             # -- en cuanto UN tramo cierra (TP O SL, no solo TP: si no se
@@ -288,16 +313,150 @@ class PaperBacktestRunner:
 
     # --- WebSocket -------------------------------------------------------------
 
-    def _send_progress(self, tick) -> None:
+    def _metrics_snapshot(self, as_of: datetime) -> dict:
+        """Todas las métricas de `BacktestStats` "como si la corrida
+        terminara ahora mismo" -- para el WebSocket de progreso (el usuario
+        pidió ver en vivo los mismos ~24 campos que `/admin/.../BacktestRun`
+        muestra al final, no solo un subconjunto). Setea `end_time`
+        directo (NO llama a `stats.finish()`, que tiene efectos
+        secundarios sobre `_exposure_start`/`total_exposure` que no deben
+        dispararse antes de tiempo) -- `trades_per_day`/`avg_monthly_return`/
+        `apr`/`backtest_duration` de `BacktestStats` (raíz del repo, no se
+        toca) dependen de `end_time`, que es `None` hasta el final.
+        No reusa `stats.to_dict()` porque ese redondea win_rate/
+        long_win_rate/short_win_rate a 1 decimal, no 2 (inconsistente con
+        `_r()`, ya usado en `_persist_results`)."""
+        stats = self.stats
+        stats.end_time = as_of
+        return {
+            "final_capital": _r(stats.capital),
+            "total_pnl": _r(stats.total_pnl),
+            "total_pnl_pct": _r(stats.total_pnl_pct),
+            "trade_pnl": _r(stats._trade_pnl_sum),
+            "total_fees": _r(stats.total_fees_abs),
+            "n_trades": stats.n_trades,
+            "n_tp": stats.n_tp,
+            "n_sl": stats.n_sl,
+            "win_rate": _r(stats.win_rate),
+            "long_trades": stats.long_trades,
+            "short_trades": stats.short_trades,
+            "long_win_rate": _r(stats.long_win_rate),
+            "short_win_rate": _r(stats.short_win_rate),
+            "avg_win": _r(stats.avg_win),
+            "avg_loss": _r(stats.avg_loss),
+            "largest_win": _r(stats.largest_win),
+            "largest_loss": _r(stats.largest_loss),
+            "profit_factor": _r(stats.profit_factor) if stats.profit_factor != float("inf") else None,
+            "expectancy": _r(stats.expectancy),
+            "avg_trade": _r(stats.avg_trade),
+            "max_consecutive_wins": stats.max_consecutive_wins,
+            "max_consecutive_losses": stats.max_consecutive_losses,
+            "best_run": _r(stats.best_run),
+            "worst_run": _r(stats.worst_run),
+            "longest_trade_duration": stats.longest_trade_duration.total_seconds(),
+            "trades_per_day": _r(stats.trades_per_day),
+            "avg_monthly_return": _r(stats.avg_monthly_return),
+            "apr": _r(stats.apr),
+            "max_drawdown": _r(stats.max_drawdown),
+            "max_drawdown_pct": _r(stats.max_drawdown_pct),
+        }
+
+    def _open_positions_snapshot(self, current_price: float) -> list[dict]:
+        """Posiciones YA LLENAS que siguen esperando su TP/SL -- `on_fill`
+        las agrega a `stats._active`, `_close` (llamado por `on_tp_hit`/
+        `on_sl_hit`) las saca, así que esto es exactamente "lo que está
+        abierto ahora mismo" (puede haber más de una con `tranche-entry`,
+        hasta que cancelar-hermanas cierre el ciclo). PnL no realizado
+        calculado contra el precio actual del tick -- info que un trader
+        real necesita ver mientras espera el cierre, y que hoy no se manda
+        en ningún lado (el evento `"trade"` solo dispara al CERRAR)."""
+        positions = []
+        for entry_id, rec in self.stats._active.items():
+            if rec.direction == "LONG":
+                unrealized_pnl = (current_price - rec.fill_price) * rec.quantity
+            else:
+                unrealized_pnl = (rec.fill_price - current_price) * rec.quantity
+            cost = rec.fill_price * rec.quantity
+            positions.append({
+                "entry_id": entry_id,
+                "direction": rec.direction,
+                "fill_price": _r(rec.fill_price),
+                "quantity": rec.quantity,
+                "tp_price": _r(rec.tp_price),
+                "sl_price": _r(rec.sl_price),
+                "unrealized_pnl": _r(unrealized_pnl),
+                "unrealized_pnl_pct": _r(unrealized_pnl / cost * 100) if cost else 0.0,
+                "fill_time": rec.fill_time.isoformat() if rec.fill_time else None,
+            })
+        return positions
+
+    def _send_node_events(self, state, tick) -> None:
+        """Manda un evento por WebSocket por cada nodo que se ejecutó con
+        éxito en esta pasada de `engine.execute()` — sin esto, el frontend
+        no tiene forma de saber "qué nodo está corriendo ahora" (el pulso
+        visual del canvas, ver flow-node.tsx) porque el stream NDJSON
+        (`GET .../stream/`) no fluye de verdad bajo Daphne (confirmado:
+        `StreamingHttpResponse` se queda en silencio 30+s aunque el backend
+        sí esté escribiendo NodeExecutionLog en tiempo real). Mismo shape que
+        el evento "node" del NDJSON (ver `run.py::_event_stream`) para que el
+        frontend reutilice el mismo `applyNodeEvent`/`describeEvent`."""
         if not self.channel_layer:
             return
+        for node in state.executed_nodes.values():
+            result = state.node_outputs.get(node.client_id)
+            raw_output = result.output if result else None
+            output = raw_output if isinstance(raw_output, (dict, list, str, int, float, bool, type(None))) else str(raw_output)
+            async_to_sync(self.channel_layer.group_send)(self.group_name, {
+                "type": "backtest_node",
+                "data": {
+                    "node_client_id": node.client_id,
+                    "node_type_id": node.type_id,
+                    "status": "success",
+                    "output": output,
+                    "tick_time": tick.open_time.isoformat(),
+                },
+            })
+
+    def _send_progress(self, tick, progress_pct: float) -> None:
+        if not self.channel_layer:
+            return
+        data = {
+            "time": tick.open_time.isoformat(),
+            "close": tick.close,
+            "progress_pct": progress_pct,
+            **self._metrics_snapshot(tick.open_time),
+            "open_positions": self._open_positions_snapshot(tick.close),
+        }
         async_to_sync(self.channel_layer.group_send)(self.group_name, {
             "type": "backtest_progress",
+            "data": data,
+        })
+
+    def _send_trade(self, entry_id: str) -> None:
+        """Manda una entrada CERRADA (TP o SL) por WebSocket apenas ocurre,
+        para una tabla de entradas en vivo en el cliente -- sin persistir
+        nada antes de tiempo (el `Trade` real recién se crea en
+        `_persist_results`, al final, como ya estaba decidido)."""
+        if not self.channel_layer:
+            return
+        rec = self.stats.trades.get(entry_id)
+        if rec is None:
+            return
+        async_to_sync(self.channel_layer.group_send)(self.group_name, {
+            "type": "backtest_trade",
             "data": {
-                "time": tick.open_time.isoformat(),
-                "close": tick.close,
-                "capital": self.stats.capital,
-                "n_trades": self.stats.n_trades,
+                "entry_id": entry_id,
+                "direction": rec.direction,
+                "fill_price": _r(rec.fill_price),
+                "tp_price": _r(rec.tp_price),
+                "sl_price": _r(rec.sl_price),
+                "quantity": rec.quantity,
+                "exit_price": _r(rec.exit_price),
+                "exit_reason": rec.exit_reason,
+                "pnl": _r(rec.pnl),
+                "pnl_pct": _r(rec.pnl_pct),
+                "fill_time": rec.fill_time.isoformat() if rec.fill_time else None,
+                "exit_time": rec.exit_time.isoformat() if rec.exit_time else None,
             },
         })
 
@@ -326,39 +485,39 @@ class PaperBacktestRunner:
         run = self.backtest_run
         stats = self.stats
 
-        run.final_capital = stats.final_capital
+        run.final_capital = _r(stats.final_capital)
         run.end_time = stats.end_time
-        run.processing_time_seconds = stats.processing_time_seconds
-        run.equity_curve = [[ts.isoformat(), cap] for ts, cap in stats.equity_curve]
-        run.total_pnl = stats.total_pnl
-        run.total_pnl_pct = stats.total_pnl_pct
-        run.trade_pnl = stats._trade_pnl_sum
-        run.total_fees = stats.total_fees_abs
+        run.processing_time_seconds = _r(stats.processing_time_seconds)
+        run.equity_curve = [[ts.isoformat(), _r(cap)] for ts, cap in stats.equity_curve]
+        run.total_pnl = _r(stats.total_pnl)
+        run.total_pnl_pct = _r(stats.total_pnl_pct)
+        run.trade_pnl = _r(stats._trade_pnl_sum)
+        run.total_fees = _r(stats.total_fees_abs)
         run.n_trades = stats.n_trades
         run.n_tp = stats.n_tp
         run.n_sl = stats.n_sl
-        run.win_rate = stats.win_rate
+        run.win_rate = _r(stats.win_rate)
         run.long_trades = stats.long_trades
         run.short_trades = stats.short_trades
-        run.long_win_rate = stats.long_win_rate
-        run.short_win_rate = stats.short_win_rate
-        run.avg_win = stats.avg_win
-        run.avg_loss = stats.avg_loss
-        run.largest_win = stats.largest_win
-        run.largest_loss = stats.largest_loss
-        run.profit_factor = stats.profit_factor if stats.profit_factor != float("inf") else None
-        run.expectancy = stats.expectancy
-        run.avg_trade = stats.avg_trade
+        run.long_win_rate = _r(stats.long_win_rate)
+        run.short_win_rate = _r(stats.short_win_rate)
+        run.avg_win = _r(stats.avg_win)
+        run.avg_loss = _r(stats.avg_loss)
+        run.largest_win = _r(stats.largest_win)
+        run.largest_loss = _r(stats.largest_loss)
+        run.profit_factor = _r(stats.profit_factor) if stats.profit_factor != float("inf") else None
+        run.expectancy = _r(stats.expectancy)
+        run.avg_trade = _r(stats.avg_trade)
         run.max_consecutive_wins = stats.max_consecutive_wins
         run.max_consecutive_losses = stats.max_consecutive_losses
-        run.best_run = stats.best_run
-        run.worst_run = stats.worst_run
+        run.best_run = _r(stats.best_run)
+        run.worst_run = _r(stats.worst_run)
         run.longest_trade_duration = stats.longest_trade_duration
-        run.trades_per_day = stats.trades_per_day
-        run.avg_monthly_return = stats.avg_monthly_return
-        run.apr = stats.apr
-        run.max_drawdown = stats.max_drawdown
-        run.max_drawdown_pct = stats.max_drawdown_pct
+        run.trades_per_day = _r(stats.trades_per_day)
+        run.avg_monthly_return = _r(stats.avg_monthly_return)
+        run.apr = _r(stats.apr)
+        run.max_drawdown = _r(stats.max_drawdown)
+        run.max_drawdown_pct = _r(stats.max_drawdown_pct)
         run.status = BacktestRunStatus.CANCELLED if cancelled else BacktestRunStatus.COMPLETED
         run.save()
 
@@ -369,18 +528,22 @@ class PaperBacktestRunner:
                     direction=TradeDirectionChoices.LONG if rec.direction == "LONG" else TradeDirectionChoices.SHORT,
                     signal_time=rec.signal_time,
                     fill_time=rec.fill_time,
-                    fill_price=rec.fill_price,
-                    tp_price=rec.tp_price,
-                    sl_price=rec.sl_price,
+                    fill_price=_r(rec.fill_price),
+                    tp_price=_r(rec.tp_price),
+                    sl_price=_r(rec.sl_price),
+                    # quantity NO se redondea a 2 decimales -- una cantidad
+                    # de BTC como 0.0367 perdería ~9% de precisión real
+                    # (0.04), a diferencia de precios/PnL en USD donde 2
+                    # decimales es la precisión natural.
                     quantity=rec.quantity,
                     exit_time=rec.exit_time,
-                    exit_price=rec.exit_price,
+                    exit_price=_r(rec.exit_price),
                     exit_reason=(
                         TradeExitReasonChoices.TP if rec.exit_reason == "TP"
                         else TradeExitReasonChoices.SL if rec.exit_reason == "SL" else None
                     ),
-                    pnl=rec.pnl,
-                    pnl_pct=rec.pnl_pct,
+                    pnl=_r(rec.pnl),
+                    pnl_pct=_r(rec.pnl_pct),
                     hold_duration=rec.hold_duration,
                     entry_node=self._entry_node_by_order_id.get(entry_id),
                     signal_snapshot=self._signal_snapshot_by_order_id.get(entry_id, {}),

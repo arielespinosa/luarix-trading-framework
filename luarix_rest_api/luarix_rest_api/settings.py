@@ -49,14 +49,22 @@ SECRET_KEY = os.environ.get(
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get("DJANGO_DEBUG", "True") == "True"
 
-ALLOWED_HOSTS = os.environ.get(
-    "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"
-).split(",")
+ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
 
 
 # Application definition
 
 INSTALLED_APPS = [
+    # `daphne` PRIMERO (antes de `staticfiles`) -- reemplaza el `runserver`
+    # de Django por uno ASGI-aware, condición de Channels para que
+    # `manage.py runserver` sirva las rutas de `luarix_rest_api/routing.py`
+    # (ej. `ws/backtest/<run_id>/`). Sin esto, `runserver` corre WSGI puro y
+    # cualquier conexión WebSocket da 404 aunque `asgi.py`/`routing.py`/
+    # `CHANNEL_LAYERS` estén bien configurados -- confirmado real durante la
+    # verificación del streaming en vivo de progreso de backtest (ver
+    # docs/plans/bugs.md). Requiere reiniciar el servidor para tomar efecto.
+    "daphne",
+    "channels",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -122,7 +130,7 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "luarix_rest_api.wsgi.application"
-
+ASGI_APPLICATION = "luarix_rest_api.asgi.application"
 
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases

@@ -16,5 +16,11 @@ class BacktestConsumer(AsyncWebsocketConsumer):
     async def backtest_progress(self, event):
         await self.send(text_data=json.dumps({"type": "progress", **event["data"]}))
 
+    async def backtest_trade(self, event):
+        await self.send(text_data=json.dumps({"type": "trade", **event["data"]}))
+
+    async def backtest_node(self, event):
+        await self.send(text_data=json.dumps({"type": "node", **event["data"]}))
+
     async def backtest_complete(self, event):
         await self.send(text_data=json.dumps({"type": "complete", **event["data"]}))

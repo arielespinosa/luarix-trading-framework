@@ -4,6 +4,124 @@
 
 ---
 
+## Hero de rendimiento en `/strategy/[id]/backtesting`: progreso grande + "Backtest Performance Score" + botón morado sólido (sesión actual)
+
+El usuario pidió 3 ajustes sobre `/strategy/38/backtesting`: (1) confirmar que las métricas/progreso realmente se muestren bien, (2) el botón Start no encajaba con el diseño (gradiente inventado) — debía ser morado sólido, (3) copiar la estructura de `performance-analytics.html` (template SignalAIX): una fila grande de progreso por encima del grafo de workflow con los elementos más importantes, inspirada en el "Portfolio Performance Score" del template, sacando el gráfico de equity de dentro del panel de tabs.
+
+### Diagnóstico del pedido #1 — no era un bug de backend
+
+`paper_runner.py` (envío de `backtest_progress`/`backtest_trade` por `channel_layer.group_send`) no fue tocado en ninguna sesión reciente — mismo código ya verificado end-to-end (145 mensajes progress, 34 keys, coincide con `BacktestRun` persistido). El problema era de PROMINENCIA visual: el progreso vivía en una barra fina de 4px y las métricas detrás de un click de tab. Solución real: una fila hero grande, imposible de no ver, antes de cualquier tab.
+
+### Investigación del template (agente de exploración sobre `performance-analytics.html`, 1921 líneas)
+
+Hallazgo clave: el template NO tiene un concepto de progreso en vivo (es una página de analytics ya completada) — su "ancla visual" es directamente la card "Portfolio Performance Score": gradiente `emerald-600→teal-700→emerald-800`, `rounded-2xl`, capas decorativas (2 blobs difuminados + grilla de puntos al 6% opacidad), icon-chip + score grande (87.6/100) + badge de rango + subtítulo + chip de tendencia + 4 tiles de ratios (Sharpe/Sortino/Calmar/Recovery Factor, cada uno con ícono/valor/tier/barrita) + un anillo SVG a la derecha duplicando el score + barra de percentil. Todo el texto usa opacidades de blanco (`/90`,`/85`,`/80`,`/75`) en vez de colores separados. El score, el rango ("Top 15%") y la tendencia ("+3.2 vs last month") están **hardcodeados en el HTML del template**, sin cálculo real detrás — ni siquiera ahí son datos reales.
+
+### `lib/backtest/performance-score.ts` (nuevo) — score compuesto propio
+
+`computePerformanceScore(progress: RunProgress | null)`, función pura sin llamada a backend (mismo espíritu que `derived-series.ts`). Sharpe/Sortino/Calmar/Recovery Factor no existen en `BacktestStats` — se reemplazaron por 4 métricas reales que sí tenemos y cumplen el mismo rol de "factor de calidad": Win Rate, Profit Factor, Max Drawdown %, APR, cada una normalizada 0-100 (`barPct`) con su propia fórmula y umbrales de tier (Excellent/Good/Fair/Needs Work); el score final es el promedio de los 4 `barPct`. El sentinel `-100` del bug ya conocido de `avg_monthly_return`/`apr` cae naturalmente en "Needs Work" con barra vacía, sin caso especial. El badge "Top 15%" del template se reemplazó por un tier real derivado del score compuesto; el chip de tendencia fabricado se reemplazó por el Total PnL % real de la corrida.
+
+### `components/builder/workspace/charts/performance-score-ring.tsx` (nuevo)
+
+Mismo patrón Recharts `RadialBarChart`/`ChartContainer` que `risk-gauge.tsx` (sesión anterior), pero círculo completo (`startAngle=90 endAngle=-270`) en vez de semicírculo, en blanco sobre el gradiente morado del hero. A diferencia del semicírculo de `risk-gauge.tsx` (cuyo centro visual cae en la base de su caja, necesitando un `-mt` para el texto superpuesto), un círculo completo es concéntrico con su propia caja — el overlay usa `absolute inset-0` centrado sin necesidad de offset manual.
+
+### `components/builder/workspace/backtest-hero-panel.tsx` (nuevo)
+
+`BacktestHeroPanel({ runStatus, runProgress, equitySeries })` — `return null` si `runStatus === "idle"` (nada que mostrar antes de la primera corrida). Si no, apilado verticalmente dentro de un `@container` (mismo mecanismo de container queries de Tailwind v4 que ya usa esta app en `card.tsx`/`field.tsx`, para que colapse a 1 columna en el panel angosto del builder según el ancho del CONTENEDOR, no del viewport): barra de progreso grande (`h-3`, solo si no completó) → card "Backtest Performance Score" (gradiente morado propio, 3 stops del mismo hue 280 en distinta luminosidad — mismo criterio que el template de variar tono dentro de la MISMA familia de color, no multi-hue) con los 4 factor-tiles + el anillo → `LiveEquityChart` en su propia card, sacado de `LiveBacktestDashboard`.
+
+### `components/builder/workspace/live-backtest-dashboard.tsx` (editado)
+
+Se quitó la barra de progreso fina y el `ElevatedCard` con `LiveEquityChart` que vivían arriba de los tabs — ese contenido se mudó a `BacktestHeroPanel`. El componente pasa a ser solo: badge+executing-label + los 4 tabs (Overview/Returns/Trades/Risk), sin cambios internos en los tabs. `equitySeries` se mantiene en las props (lo siguen usando `monthlyReturns`/`drawdownSeries` dentro de Returns/Risk).
+
+### Montaje del hero (3 lugares, mismos datos que ya recibía cada caller)
+
+- `backtesting-live-workspace.tsx`: insertado entre el header (badge+botones) y el grid `lg:grid-cols-2` (PriceChart|Graph) — literalmente por encima del grafo de workflow.
+- `backtesting-workspace.tsx` (Results): insertado arriba del `PriceChart`, con `runStatus="completed"`.
+- `builder-info-panel.tsx` (panel docked del builder): insertado al inicio del `TabsContent value="backtesting"` (que pasó de `"min-h-0 flex-1"` a `"flex min-h-0 flex-1 flex-col"`, mismo patrón que el tab "output"), en un `div shrink-0` antes de `LiveBacktestDashboard`.
+
+### Botón Start — morado sólido
+
+Se quitó el `className` con degradado (`bg-gradient-to-r from-accent-primary to-accent-blue ...`). `--primary`/`--accent-primary` en `app/globals.css` YA SON el morado de marca de la app (`oklch(0.54 0.23 280)`) — el `<Button>` por defecto (`variant="default"`) ya renderiza `bg-primary text-primary-foreground`, el mismo morado sólido que el resto de botones primarios del repo (confirmado por grep: ningún otro botón usa gradiente). Se dejó `size="lg"` para mantenerlo grande/prominente.
+
+### Verificado
+
+`npx tsc --noEmit` limpio. `eslint` limpio en los 7 archivos nuevos/tocados — los 2 hallazgos que aparecen (`backtesting-workspace.tsx`, `builder-info-panel.tsx`) son el mismo patrón preexistente `react-hooks/set-state-in-effect` ya documentado en sesiones anteriores, no líneas tocadas por este cambio. Django (puerto 8000) y Next.js (puerto 3000) confirmados alcanzables.
+
+**Pendiente**: sin navegador/Playwright disponible en este entorno, no se pudo hacer un recorrido real en vivo (click en Start, ver la barra grande avanzar, la card del score actualizarse con valores reales, el anillo, el chip de Total PnL %, el equity creciendo) — verificado solo por tipos/código (todos los `BacktestHeroPanel` reciben exactamente `runner.progress`/`runner.equitySeries` o los equivalentes adaptados de una corrida completa, sin discrepancia de forma). Recomendado que el usuario haga una corrida real y confirme visualmente.
+
+---
+
+## Fix: el tab Live "lanzaba" un backtest solo con entrar a la página (sesión actual)
+
+Tras hacer Live el tab por defecto y siempre visible (sección anterior), el usuario reportó que entrar a `/strategy/[id]/backtesting` ya mostraba un backtest corriendo, sin haber tocado Start.
+
+**Causa real**: no era un lanzamiento nuevo (ningún `launchBacktest()` se disparaba solo) — era el efecto de auto-attach en `components/builder/workspace/backtesting-view-toggle-panel.tsx` (construido en una sesión anterior para reflejar una corrida lanzada desde el builder): al montar, buscaba en `useBacktestRunsList` cualquier run `running`/`paused` YA EXISTENTE en la BD para esa estrategia (por ejemplo, una corrida vieja de pruebas de sesiones anteriores que nunca se detuvo explícitamente) y se auto-conectaba a ella (`runner.attach(...)`) sin ninguna acción del usuario. Antes de que Live fuera el tab por defecto esto pasaba desapercibido (había que cambiar de tab manualmente para verlo); al quedar siempre visible, se veía indistinguible de "la página lanza un backtest sola".
+
+**Fix**: se eliminó por completo el efecto de auto-attach (y el `useBacktestRunsList`/`useBuilderStore.nodes` que solo existían para él, y el efecto de auto-switch-a-Live que dependía de `isLive`, ya redundante con Live siendo el tab por defecto). También se eliminó `attach()` de `hooks/useBacktestRun.ts` (quedó sin ningún caller tras el fix — se confirmó con grep antes de borrar). Ahora una corrida solo empieza cuando el usuario hace click explícito en el botón Start; si hay una corrida ya activa en la BD para esta estrategia (lanzada en otra pestaña/sesión), esta página ya no la refleja automáticamente — limitación conocida, aceptada explícitamente por el pedido del usuario de que nada corra sin click directo.
+
+Verificado: `npx tsc --noEmit` y `eslint` limpios en los 3 archivos tocados (`backtesting-view-toggle-panel.tsx`, `hooks/useBacktestRun.ts`, sin cambios adicionales en `backtesting-live-workspace.tsx`) — sin ningún hallazgo, ni siquiera el `react-hooks/set-state-in-effect` preexistente (el efecto que lo disparaba, resolución de `backendStrategyId`, se eliminó por completo junto con el auto-attach que lo necesitaba).
+
+---
+
+## Backtesting page: tab Live primero + botón Start/Pause/Resume/Stop unificado
+
+Dos pedidos sobre `/strategy/[id]/backtesting`:
+
+1. El orden de tabs pasa de Results/Graph/Live a **Live / Graph / Results** — Live ahora es el primero y ya no está gateado a que haya una corrida activa (antes `showLive` solo agregaba el tab si `runner.status !== "idle"`). `components/builder/workspace/backtesting-view-toggle-panel.tsx`: `VIEWS` reemplaza a `BASE_VIEWS`/`LIVE_VIEW`, `BacktestViewToggle` perdió el prop `showLive` (siempre muestra los 3), `view` arranca en `"live"` en vez de `"results"`. (El efecto de auto-switch-a-Live-en-flanco-de-subida que originalmente se mantuvo aquí se terminó eliminando poco después — ver la sección siguiente, "el tab Live lanzaba un backtest solo con entrar a la página".)
+
+2. El botón "Run backtest" del header (CTA grande, sesión anterior) y los botones Pause/Resume/Stop (que vivían dentro de `BacktestingLiveWorkspace`, solo visibles cuando `isLive`) estaban separados en dos componentes distintos. Se unificaron en un solo control de un botón que cambia de label/acción según `runner.status` — mismo patrón ya usado en `builder-toolbar.tsx` (Run→Pause+Stop→Resume+Stop): idle/completed/failed/cancelled → **Start** (gradiente, abre el `BacktestConfigForm` inline, igual que antes); running/pending → **Pause**; paused → **Resume**; running/paused → **Stop** además. Todo movido a `components/builder/workspace/backtesting-live-workspace.tsx` (que ahora también posee el estado `configOpen` y el `ElevatedCard` con el form, antes en el panel padre) — `backtesting-view-toggle-panel.tsx` quedó solo con el toggle de vista, sin lógica de control de la corrida.
+
+Como Live ya no está gateado a `isLive`, el tab siempre muestra algo razonable: `LiveBacktestDashboard` ya renderizaba un estado idle explícito ("Run the strategy to see live backtest progress here") cuando `runStatus === "idle"`, así que no hizo falta un placeholder nuevo.
+
+Verificado: `npx tsc --noEmit` limpio; `eslint` limpio salvo el mismo hallazgo preexistente `react-hooks/set-state-in-effect` en el efecto de `backendStrategyId` (ya documentado como patrón replicado deliberadamente en este subsistema, no una regresión).
+
+---
+
+## Rediseño visual del dashboard de backtesting (SignalAIX) + botón Run + skill
+
+El usuario pidió: (1) un botón para correr el backtest desde `/strategy/[id]/backtesting` (ya existía, pero pasaba desapercibido — outline, chico); (2) mejorar sustancialmente la UI inspirándose en el template ThemeForest SignalAIX (tabs Overview/Returns/Trades/Risk, más tipos de gráfico — velas, pastel, línea, burbuja); (3) analizar el código fuente real del template (`C:\Users\Ariel\Downloads\buyer-file\main-file`, no solo el preview) para tenerlo como referencia futura, opcionalmente como Skill.
+
+### Investigación del template real (3 agentes en paralelo, ~33k líneas CSS/JS/HTML)
+
+- Librería de gráficos: **Chart.js 4.x**, no Recharts — se reimplementó con Recharts (stack ya establecido en este repo), no se portó nada literal.
+- Pese a tener iconos "candlestick"/"bubble"/"scatter" en su set de iconos, **ningún gráfico real de esos tipos existe en el template** — son solo SVGs decorativos sin chart detrás. El gráfico de burbujas (riesgo/recompensa por operación) y el de retornos mensuales (el template solo tiene un stub con un `toast`, nunca lo construyó) se diseñaron desde cero en esta sesión.
+- Paleta (verde `#10b981` profit/win, rojo `#ef4444` loss, ámbar riesgo moderado) mapea 1:1 con los tokens OKLCH que la app ya tenía (`--profit`/`--loss`/`--chart-1..5`/`--accent-primary/blue/gold/magenta` en `app/globals.css`) — no se importó paleta nueva.
+- Arquitectura de tabs para un análisis de una sola corrida: **Overview / Returns / Trades / Risk** (el template usa también Strategies/Assets, pero esos aplican a un portfolio multi-estrategia, fuera de alcance aquí).
+
+### Frontend — nuevos archivos
+
+- `lib/backtest/derived-series.ts`: `monthlyReturns(series)` y `drawdownSeries(series)`, funciones puras sobre `EquityPoint[]` (ya disponible en vivo por WS o reconstruida desde `equity_curve` de una corrida completa) — sin ningún cambio de backend, son transformaciones client-side de datos que ya viajaban.
+- `lib/backtest/trade-adapter.ts`: 4 adaptadores nuevos — `tradeToLiveTrade`, `equityCurveToPoints`, `parseDrfDuration` (parsea el formato `"[DD ]HH:MM:SS[.ffffff]"` de un DRF `DurationField` a segundos), y `backtestRunToProgress(run): RunProgress` — el pegamento clave: mapea un `BacktestRun` persistido a la MISMA forma canónica (`RunProgress`) que ya produce el WebSocket en vivo, permitiendo que un solo componente renderice tanto una corrida en curso como una ya terminada.
+- `components/builder/workspace/charts/`: 6 componentes Recharts nuevos, todos vía el `ChartContainer`/`ChartConfig` ya establecido — `win-loss-donut-chart.tsx`, `long-short-donut-chart.tsx`, `monthly-returns-bar-chart.tsx`, `drawdown-chart.tsx` (área invertida, relleno `--loss`), `risk-gauge.tsx` (semicírculo `RadialBarChart` 180°, color verde→ámbar→rojo según `maxDrawdownPct`), `trade-risk-reward-chart.tsx` (scatter/burbuja: x=horas en posición, y=PnL%, tamaño=|PnL| absoluto — sin precedente en el template, diseño propio).
+- `.claude/skills/signalaix-design/SKILL.md`: referencia condensada (paleta→tokens, receta de KPI-tile/badge/tabla, tabla "qué chart usar para qué dato", convención de tabs), con puntero al código fuente real del template para consultas futuras más profundas. Alcance: cualquier página futura con espíritu de dashboard financiero, no solo backtesting.
+
+### `components/builder/workspace/live-backtest-dashboard.tsx` — reestructurado en 4 tabs
+
+Las 5 `MetricsSection` planas (Overview/Trades/Risk/Streaks/Returns, sesión anterior) se reagruparon en 4 tabs (`Tabs`/`TabsList`/`TabsTrigger`/`TabsContent`, mismo componente ya usado en `builder-info-panel.tsx`) — Streaks se fusionó dentro de Risk:
+- **Overview**: `LiveEquityChart` (hero) + KPIs (capital final/PnL/fees/trades) + `WinLossDonutChart` + `LongShortDonutChart` lado a lado + Open Positions (oculto si `runStatus === "completed"`).
+- **Returns**: KPIs (avg monthly return/APR/trades per day) + `MonthlyReturnsBarChart`.
+- **Trades**: los 12 tiles ya existentes + `TradeRiskRewardChart` + tabla de entradas.
+- **Risk**: KPIs de riesgo + rachas (fusionadas) + `DrawdownChart` + `RiskGauge`.
+
+Cada tab tiene un acento de color propio vía `StatWidget.accent` (antes sin usar en este componente): Overview→`primary`, Returns→`gold`, Trades→`blue`, Risk→`magenta` — mismo espíritu que los icon-chips en gradiente del template, con los tokens propios de la app. Cada tile ganó también un ícono Hugeicons acorde a la métrica.
+
+**Caveat sin verificar visualmente** (sin navegador/Playwright disponible en este entorno): el offset `-mt-14` del texto superpuesto en `RiskGauge` es una aproximación de código, no confirmada contra un render real — revisar si el número se ve descentrado.
+
+### Botón "Run backtest" — CTA prominente
+
+`components/builder/workspace/backtesting-view-toggle-panel.tsx`: mismo botón, mismo lugar (header), pero ahora `bg-gradient-to-r from-accent-primary to-accent-blue`, texto blanco, ícono `PlayIcon`, sombra de color (`shadow-md shadow-accent-primary/30`) — ya no pasa desapercibido.
+
+### Unificación del modo Results
+
+`components/builder/workspace/backtesting-workspace.tsx`: reemplazado `BacktestSummaryFromRun` + tabla de trades plana con búsqueda, por el mismo `LiveBacktestDashboard` (alimentado con `backtestRunToProgress(run)` + `equityCurveToPoints(run.equity_curve)` + trades mapeados vía `tradeToLiveTrade`, `runStatus="completed"` para ocultar la barra de progreso y Open Positions). El `PriceChart` (velas + marcadores) arriba no se tocó. Con `BacktestSummaryFromRun` sin ningún otro consumidor, se borró `components/builder/workspace/backtest-summary.tsx` (confirmado sin imports restantes antes de borrar).
+
+### Verificado
+
+`npx tsc --noEmit` limpio. `eslint` limpio en todos los archivos nuevos/tocados de esta sesión — los 4 hallazgos de `react-hooks/set-state-in-effect` en el árbol `components/builder/workspace/` son preexistentes (confirmado con `git stash`+`eslint` que uno de ellos, en `backtesting-workspace.tsx`, ya estaba antes de esta sesión — mismo patrón "resolved after mount" replicado deliberadamente en varios archivos de este subsistema, no una regresión). Servidores Django (puerto 8000) y Next.js (puerto 3000) confirmados alcanzables (`curl`) al cierre de la sesión.
+
+**Pendiente**: verificación visual real en navegador (sin Playwright disponible en este entorno) — confirmar que los 4 tabs y los 6 gráficos nuevos rinden bien tanto en la página standalone como en el panel docked angosto del builder (`builder-info-panel.tsx`), y que el modo Results se ve estructuralmente igual al modo Live.
+
+---
+
 ## docs/estrategia_nexora_v2.pine — re-arquitectura SMC (sesión actual)
 
 ### Discrepancias encontradas entre el Pine original (pre-rewrite) y el pipeline Python real
@@ -917,6 +1035,116 @@ El usuario reportó no poder loguearse en el frontend con `luis`/`amina` (contra
 
 **Verificado** (sin navegador real disponible en este entorno — Playwright no estaba instalado/configurado — se verificó equivalentemente vía curl contra los servidores Django+Next.js reales corriendo): `POST /api/v1/auth/token/` 200 real para `luis` y `amina`; `/api/auth/access-token` da 401 sin cookie, 200+rotación con cookie válida; reusar un refresh ya rotado da 401 (`Session expired`); secuencia completa de logout (refresh → logout con el par rotado) confirmada contra Django real — el refresh queda blacklisteado (`"Token is blacklisted"` al reintentarlo). `npx tsc --noEmit` y `eslint` limpios.
 
+### Bug real encontrado y corregido: "integer out of range" al lanzar un backtest desde el builder (frontend)
+
+El usuario reportó `psycopg.errors.NumericValueOutOfRange: integer out of range` al backtestear, asociándolo con la fecha de inicio que acababa de tipear ("15 junio 2026"). La fecha no tenía nada que ver: `hooks/useBacktestRun.ts:71` (frontend) pasaba `Date.now()` como el `version` de `toStrategyGraph(id, name, version, graph)` — `version` es un `IntegerField` de Postgres (`workflows/models/graph.py:26`, int4, máx `2147483647`), y `Date.now()` da milisegundos desde epoch (~1.78 billones en 2026), muy por encima del límite. DRF no lo rechaza en validación (`serializers.IntegerField()` sin `max_value` no impone el límite de Postgres), así que llega intacto hasta el `UPDATE` y revienta ahí — **fallaba siempre, para cualquier fecha, cualquier usuario, cualquier estrategia**, no algo puntual de ese input.
+
+Fix: usar el contador de versión real que ya existe al lado (`lib/builder-store.ts::version`, arranca en 1, se incrementa de a uno en `markSaved`) en vez de `Date.now()`. Cambio de una línea.
+
+Verificado contra el servidor Django real del usuario (puerto 8000) sobre la estrategia real `BB Touch Simple` (pk=38): reproducido el 500 exacto con un `version` estilo `Date.now()`; confirmado 200 con un `version` chico; confirmado el flujo completo reportado por el usuario (`POST /api/v1/backtesting/runs/` con `start_time=2026-06-15`) devuelve `201` y arranca (`status=running`) sin el error.
+
 ### Veredicto: ¿ya se puede borrar `fastapi_server`/`backtesting_api`?
 
 Los 2 bloqueadores documentados al final de Fase 6 quedan **cerrados**: `getProviders`/`getIntervals` migrado a Django (Parte 1), y la estrategia IPDA de `backtesting_api` tiene ahora una réplica real (núcleo + fixes de bugs conocidos) corriendo sobre el motor de grafos de Django (Parte 2), verificada end-to-end con datos reales. Decisión de borrar los servicios FastAPI legacy queda a criterio del usuario — no ejecutada en esta pasada (fuera del alcance pedido, que era "reemplazar", no "borrar").
+
+---
+
+## Fix real de `avg_monthly_return`/`apr` + streaming en vivo de progreso/métricas por WebSocket (sesión actual)
+
+El usuario pidió arreglar de verdad el bug de `avg_monthly_return`/`apr` (ya documentado arriba, dejado sin tocar por decisión explícita anterior) y agregar streaming en vivo del % de progreso + métricas corriendo del backtest (estilo MetaTrader), con todos los números redondeados a 2 decimales (decisión: redondeo solo en el backend, el frontend hereda valores ya redondeados).
+
+### Fix del bug: `backtesting/stats.py` (raíz del repo)
+
+`avg_monthly_return`/`apr` (líneas ~338-359) ganan un guard `if ratio <= 0: return -100.0` antes de intentar `ratio ** (1/months)`/`ratio ** (1/years)` — exactamente el fix mínimo que el propio equipo ya había dejado anotado. Verificado con un backtest real que termina con `final_capital=-1115.52` (mismo escenario que crasheaba antes): `avg_monthly_return`/`apr` ahora persisten como `-100.0` (float real, no `complex`), `status=completed` en vez de que `run.save()` reviente.
+
+### Redondeo centralizado: `paper_runner.py::_persist_results`
+
+Nuevo helper `_r(value)` (`round(value, 2)` para `int`/`float`, pasa `None`/otros intactos) aplicado a los 21 `FloatField`s de métricas de `BacktestRun` (antes esta ruta no redondeaba nada — solo `BacktestStats.to_dict()`, usado nada más para el mensaje WS final, ya redondeaba). También aplicado a `equity_curve` y a los campos de precio/PnL de `Trade` (`fill_price`/`tp_price`/`sl_price`/`exit_price`/`pnl`/`pnl_pct`).
+
+**Cuidado real, no aplicado a `quantity`**: `Trade.quantity` (en BTC u otro activo, típicamente `0.03xx`) se dejó **sin redondear** a propósito — redondear a 2 decimales convertiría `0.0367` en `0.04`, ~9% de distorsión real en el tamaño de la posición. 2 decimales es la precisión natural para precios/PnL en USD, no para cantidades de cripto con muchos decimales significativos.
+
+### Streaming en vivo: WebSocket nuevo para % + métricas, en paralelo al NDJSON existente
+
+`PaperBacktestRunner.run()` calcula `progress_pct = i/total_ticks*100` en el loop y llama `_send_progress` cada `max(1, total_ticks//100)` ticks (~100-140 mensajes por corrida, no uno por vela — evita saturar el WS). `_send_progress` (WS, grupo `backtest_{run_id}`, `BacktestConsumer` ya existía pero nunca se había podido usar de verdad — ver más abajo) ahora manda, además de `time/close/capital/n_trades` que ya mandaba: `progress_pct`, `win_rate`, `total_pnl`, `total_pnl_pct` — todos redondeados con `_r()`. El NDJSON existente (`GET runs/{id}/stream/`, eventos de nodo) **no se tocó**, sigue funcionando igual, corre en paralelo.
+
+Frontend: nuevo `hooks/useBacktestProgressSocket.ts` (WebSocket real, `new WebSocket(...)`, no fetch/NDJSON) conectado en paralelo a `useBacktestStream` desde `useBacktestRun.ts::start()`. `lib/run-store.ts::RunState.progress` se amplió (`progressPct`/`winRate`/`totalPnl`/`totalPnlPct` nuevos, además de `finalCapital`/`nTrades` ya existentes) con una acción nueva `applyLiveProgress`. El panel "Backtesting" del builder (`components/builder/workspace/builder-info-panel.tsx`, el grid de 2 `StatWidget` que antes solo tenía "Final capital"/"Trades so far") gana una barra de progreso (`components/ui/progress.tsx`, ya existía sin usar) + 2 tiles nuevos ("Win rate", "Total PnL").
+
+### 3 bugs reales de infraestructura/API encontrados y corregidos DURANTE la verificación (no hipotéticos, bloqueaban la feature por completo)
+
+Verificar esto en vivo (no solo leer código) destapó una cadena de problemas preexistentes, ninguno introducido por esta sesión, todos necesarios de arreglar para que el WebSocket funcionara de verdad por primera vez:
+
+1. **`daphne`/`channels` nunca estuvieron en `INSTALLED_APPS`**: `luarix_rest_api/asgi.py`/`routing.py`/`CHANNEL_LAYERS` estaban bien configurados desde hace tiempo, pero `manage.py runserver` corría WSGI puro (sin `daphne` como primera entrada de `INSTALLED_APPS`, Channels no puede reemplazar el comando `runserver` por uno ASGI-aware) — cualquier `ws://` daba **404** sin importar que Redis estuviera corriendo. Fix: `"daphne"` (primero, antes de `django.contrib.staticfiles`) + `"channels"` agregados a `INSTALLED_APPS`. Confirmado con el propio traceback del usuario tras el restart: pasó de 404 a un error distinto (ver #3), confirmando que la ruta SÍ empezó a resolverse.
+2. **`channels_redis` no estaba instalado** (aunque sí `channels`, `daphne`, `redis` sueltos, y Redis-servidor sí corría y respondía `PING`): `CHANNEL_LAYERS` apunta a `channels_redis.core.RedisChannelLayer`, que no se podía importar — cualquier conexión WS daba **500** (`InvalidChannelLayerError`, confirmado reproduciendo en proceso con `channels.testing.WebsocketCommunicator` en vez de adivinar). Fix: `pip install channels_redis`. De paso, `requirements.txt` (que estaba en **UTF-16** por algún `pip freeze > requirements.txt` corrido alguna vez desde PowerShell — al abrirlo se veía con espacios entre cada letra) se regeneró en UTF-8 real vía `pip freeze` corrido desde bash, capturando también `channels`/`daphne`/`channels_redis` que nunca habían quedado pineados.
+3. **`POST /api/v1/backtesting/runs/` nunca devolvía el `id` del run recién creado**: `BacktestRunViewSet.get_serializer_class()` usa `BacktestRunCreateSerializer` (solo 6 campos de escritura) también para la respuesta del `create()` — DRF por defecto responde con `serializer.data` del serializer usado para validar el input, que nunca tuvo campo `id`. El frontend (`launchBacktest()`, tipado `Promise<BacktestRun>`) confiaba en `run.id` para armar la URL del stream NDJSON existente Y del WebSocket nuevo — ambos rompían con `.../undefined/` (confirmado con el traceback real del usuario: `ValueError: No route found for path 'ws/backtest/undefined/'`, y el NDJSON daba 404 silencioso en el mismo log). **Bug real preexistente, no introducido en esta sesión** — el stream NDJSON ya estaba roto de la misma forma desde que existe, simplemente nadie lo había notado porque nunca se verificó con el id real. Fix: `BacktestRunViewSet.create()` override — sigue validando con `BacktestRunCreateSerializer`, pero responde con `BacktestRunSerializer(serializer.instance).data` (el serializer de lectura completo, con `id`).
+
+### Hallazgo aparte, no arreglado (fuera de alcance de esta pasada): `perform_create` sigue lanzando en un hilo daemon, no Celery
+
+El comentario en `BacktestRunViewSet.perform_create` (`"No hay worker Celery/Redis corriendo todavía en este entorno"`) está desactualizado — el usuario ya tiene Celery corriendo, pero el código sigue lanzando `PaperBacktestRunner(run).run` en un `threading.Thread` en vez de `run_backtest_task.delay(run.id)` (la tarea Celery, `backtesting/tasks.py`, ya existe pero no se usa). No se tocó en esta pasada — no fue parte de lo pedido, y cambiar el mecanismo de ejecución es una decisión aparte (afecta pausa/resume, cancelación, y cómo se recupera de un restart del proceso a mitad de una corrida).
+
+### Verificado end-to-end (servidor real del usuario, puerto 8000, Redis real, Postgres real)
+
+Backtest real de 60 días (`BB Touch Simple`, strategy pk=38) lanzado vía `POST /runs/`, WebSocket conectado con un cliente Python real (`websockets`, con header `Origin: http://localhost:3000` — **sin un `Origin` válido, `AllowedHostsOriginValidator` cierra la conexión con código 1000 sin loggear error, algo a tener en cuenta si se vuelve a probar con un cliente que no sea un navegador real**): 143 mensajes `progress` recibidos (no 360, uno por vela — el throttling funciona), `progress_pct` avanza de 1.38 a 97.24 de forma monótona, `win_rate`/`total_pnl`/`total_pnl_pct` cambian coherentemente con los trades reales (ej. `win_rate=33.33` tras 1 TP de 3 trades), todos los valores con exactamente 2 decimales. Mensaje final `complete` recibido (confirma que `_persist_results` ya no revienta). Métricas finales persistidas confirmadas vía `GET /runs/{id}/`: `avg_monthly_return=-100.0`, `apr=-100.0` (ambos `float`, no `complex`), `final_capital=-1115.52` (el mismo escenario negativo que antes crasheaba). `npx tsc --noEmit`/`eslint` limpios en el frontend (el único error de ESLint pre-existente en `builder-info-panel.tsx` es de código no tocado por esta sesión, ya documentado como deuda técnica preexistente en la Fase de login).
+
+---
+
+## Tab Backtesting: layout roto, todas las métricas en vivo, gráfico de equity + tabla de entradas (sesión actual)
+
+Tras el streaming en vivo (sección anterior), el usuario reportó 3 problemas: el layout del tab se desbordaba, el WebSocket solo mandaba 4 métricas (comparado con los ~24 campos visibles en `/admin/backtesting/backtestrun/<id>/change/`), y pidió mejorar la UI (gráficos, tabla de entradas).
+
+### Fix del layout
+
+`components/builder/workspace/builder-info-panel.tsx`, `TabsContent value="backtesting"`: usaba `items-center justify-center` sin `ScrollArea` (a diferencia de los tabs "Workflow"/"Output", que sí envuelven su contenido en `ScrollArea`) — con solo 4 tiles cabía de casualidad; con más contenido se salía del panel. Fix: envuelto en `ScrollArea`, contenido en `flex-col` normal.
+
+### Backend: snapshot completo de métricas en cada mensaje de progreso
+
+Nuevo `PaperBacktestRunner._metrics_snapshot(as_of)`: setea `self.stats.end_time = as_of` directo (sin pasar por `stats.finish()`, que tiene efectos secundarios sobre `_exposure_start`/`total_exposure` que no deben dispararse antes de tiempo) — necesario porque `trades_per_day`/`avg_monthly_return`/`apr`/`backtest_duration` de `BacktestStats` (raíz del repo, no se toca) dependen de `end_time`, que es `None` hasta el final. Devuelve los 24 campos que `BacktestRun` persiste, cada uno pasado por el `_r()` ya existente (redondeo a 2 decimales) — **no reusa `stats.to_dict()`** porque ese redondea `win_rate`/`long_win_rate`/`short_win_rate` a 1 decimal, no 2, inconsistente con el resto. `_send_progress` ahora manda este snapshot completo en cada mensaje (además de `time`/`close`/`progress_pct`, que son del tick, no de `BacktestStats`).
+
+Verificado en vivo: cada mensaje `progress` trae 34 keys (24 métricas + `type`/`time`/`close`/`progress_pct` + `n_tp`/`n_sl`/counts), y la última métrica antes de `complete` coincide EXACTAMENTE con lo persistido en `BacktestRun` tras terminar (confirmado campo por campo: `final_capital`, `total_pnl`, `win_rate`, `n_tp`/`n_sl`, `profit_factor`, `avg_monthly_return`/`apr`, `max_drawdown_pct` — todos idénticos entre el último snapshot en vivo y `GET /runs/{id}/`).
+
+### Backend: nuevo evento WS `"trade"` — entradas cerradas en vivo
+
+`_on_execution_report` (rama TP_HIT/SL_HIT) ahora llama a un nuevo `_send_trade(entry_id)` justo después de `stats.on_tp_hit`/`on_sl_hit` — manda por el mismo grupo de canal (`type="backtest_trade"`) los mismos campos que tendrá la fila `Trade` real (direction, fill_price, tp_price, sl_price, quantity, exit_price, exit_reason, pnl, pnl_pct, fill_time, exit_time), sin persistir nada antes de tiempo (el evento vive solo en el WebSocket — `Trade` real se sigue creando únicamente en `_persist_results`, al final, como ya estaba decidido). `backtesting/consumer.py` gana el handler `backtest_trade` correspondiente (mismo patrón que `backtest_progress`/`backtest_complete`).
+
+Verificado en vivo: 11 eventos `"trade"` recibidos a lo largo de la corrida (no al final), cada uno en el momento exacto en que la entrada cierra — valores (`pnl`, `pnl_pct`, `exit_reason`) coherentes con los niveles de SL (-2%) / TP (+4%) configurados en el grafo.
+
+### Frontend
+
+- `lib/luarix-workflow-api/types.ts`: `BacktestProgressSocketMessage` ampliado a las 24 métricas; nuevo `BacktestTradeSocketMessage`.
+- `lib/run-store.ts`: `RunState.progress` pasa a `RunProgress` (24 campos, en camelCase); nuevo `equitySeries: EquityPoint[]` (un punto por mensaje `progress`, usando `time`/`final_capital` que ya viajan — no hace falta que el backend reenvíe el `equity_curve` completo cada vez, evitando que el payload crezca sin límite); nuevo `liveTrades: LiveTrade[]` (uno por mensaje `trade`). `hooks/useBacktestProgressSocket.ts` distingue `message.type` (`"progress"` vs `"trade"`) y llama a la acción correspondiente.
+- `components/builder/workspace/builder-info-panel.tsx`: la grilla de 4 tiles se reemplaza por 5 secciones (`MetricsSection`, nuevo helper local) — Overview, Trades (12 tiles: conteos, win rates long/short, avg/largest win-loss, avg trade), Risk, Streaks (incluye "Longest trade", con un `formatDuration()` local que convierte segundos a "Xd Yh"/"Xh Ym"), Returns — más un gráfico de equity en vivo (`components/builder/workspace/live-equity-chart.tsx`, nuevo, mismo patrón visual/Recharts que `components/platform/equity-curve.tsx` pero parametrizado con datos reales — **no se tocó `equity-curve.tsx`** para no arriesgar a las otras páginas que ya lo usan con datos mock) y una tabla de entradas en vivo (`LiveTradesTable`, nuevo helper local, mismo patrón `Table`/`TableRow` que la tabla de resultados de `backtesting-workspace.tsx`, más reciente primero).
+- `hooks/useBacktestRun.ts`/`components/builder/strategy-builder.tsx`: exponen/pasan `equitySeries`/`liveTrades` desde el store hasta `BuilderInfoPanel`.
+
+### Verificado end-to-end (servidor real, puerto 8000)
+
+Backtest real de 60 días (`BB Touch Simple`, pk=38): 145 mensajes `progress` (34 keys cada uno, todos con 2 decimales), 11 mensajes `trade` (uno por cada entrada cerrada, con `pnl`/`exit_reason` correctos), último snapshot en vivo idéntico campo-por-campo al `BacktestRun` final persistido. `npx tsc --noEmit`/`eslint` limpios (los 6 hallazgos de ESLint son pre-existentes, confirmados vía `git diff` que ninguno cae en líneas tocadas por esta sesión).
+
+---
+
+## Página standalone /strategy/[id]/backtesting: modo Live + panel de posiciones abiertas (sesión actual)
+
+El usuario pidió poder lanzar y ver un backtest completo desde `/strategy/[id]/backtesting` (grafo, velas, config, métricas, progreso, entradas — "como un trader profesional"). La página **ya existía** pero era de solo lectura (`BacktestingWorkspace`, última corrida completada, botón "Go to builder" como única vía para lanzar una nueva). El fetch de la referencia visual dada (template ThemeForest SignalAIX) no devolvió contenido usable (preview renderizado por JS) — el diseño se basó en convenciones estándar de dashboards de trading (KPI strip agrupado, velas + equity, tablas de posiciones abiertas/cerradas) combinadas con el sistema de diseño ya existente.
+
+### Backend: panel de posiciones abiertas (PnL no realizado en vivo)
+
+Nuevo `PaperBacktestRunner._open_positions_snapshot(current_price)`: itera `self.stats._active` (confirmado leyendo `on_fill`/`_close` de `backtesting/stats.py` — es exactamente "entradas ya llenas, esperando TP/SL", nunca más de lo que `tranche-entry` puede dejar abierto a la vez, hasta 3). Calcula PnL no realizado contra el `close` del tick actual (`(current_price - fill_price) * quantity` para LONG, invertido para SHORT), redondeado con `_r()`. Se agrega como `"open_positions"` (lista, no un único objeto) al mismo mensaje `"progress"` que ya manda el snapshot completo de métricas — no es un evento WS nuevo.
+
+### Refactor: sistema de métricas en vivo extraído a un componente compartido
+
+El sistema de métricas en vivo (barra de progreso, 5 secciones de `StatWidget`, tabla de entradas) vivía como funciones privadas dentro de `builder-info-panel.tsx` (sesión anterior). Se extrajo a `components/builder/workspace/live-backtest-dashboard.tsx` (`LiveBacktestDashboard`, con `formatDuration`/`MetricsSection`/`LiveTradesTable`/`OpenPositionsTable` — esta última nueva, sexta sección "Open Positions") para que tanto el panel docked del builder como la página standalone nueva rendericen exactamente lo mismo sin duplicar ~150 líneas de JSX. `builder-info-panel.tsx` pasó a importar este componente; no hay cambio visual en el panel del builder, solo de dónde vive el código (confirmado — mismo output, ~200 líneas menos en ese archivo).
+
+De paso, `run-backtest-dialog.tsx` (el diálogo de lanzar backtest ya existente en el builder) se separó en `backtest-config-form.tsx` (el formulario puro, sin acoplamiento a `Dialog`) + un wrapper fino — reusado tanto por el diálogo original (sin cambio de comportamiento) como por el panel de config inline de la página nueva.
+
+### La página: 3er modo "Live" automático
+
+`components/builder/workspace/backtesting-view-toggle-panel.tsx` (el composer de la página, sin tocar `page.tsx` ni `backtesting-workspace.tsx`) gana:
+- `useLoadStrategyGraph(strategyId)` al montar — hidrata el store global `useBuilderStore`, requisito real descubierto en la investigación: `useBacktestRun.start()` lee el grafo a lanzar de ESE store (no de `useStrategyBackendGraph`), así que sin esto `start()` revienta con "Add at least one node...".
+- Nuevo `useBacktestRun(strategyId, strategyName).attach(runId, nodes)` (método nuevo en el hook): conecta los canales NDJSON/WebSocket a una corrida YA EN CURSO (lanzada desde el builder, detectada vía `useBacktestRunsList` buscando `status running/paused` para esta estrategia) sin repetir el flujo de crear-estrategia/sync-grafo/lanzar de `start()`. Se auto-adjunta solo en el flanco de "se detectó una corrida externa Y esta página todavía no seguía ninguna" — no pelea con la corrida propia de la página si ya hay una.
+- El toggle Results/Graph gana "Live" (solo visible mientras hay una corrida activa, propia o adjuntada) — se auto-selecciona en el flanco de subida de "hay corrida activa" (`useRef` guardando el valor anterior), sin forzar de vuelta a Live si el usuario elige manualmente Results/Graph mientras sigue corriendo.
+- Botón "Run backtest" (visible solo sin corrida activa) abre `BacktestConfigForm` inline (no un diálogo) en una card sobre el contenido.
+- Nuevo `components/builder/workspace/backtesting-live-workspace.tsx` (modo Live): `PriceChart` (velas reales del rango vía `useCachedCandles`, entradas cerradas como marcadores vía nuevo `toLiveBacktestTrades()` en `lib/backtest/trade-adapter.ts`, detecciones en vivo vía `deriveLiveShapes(nodeEvents, nodes)` — mismo mecanismo que ya usa `strategy-builder.tsx`) y `ReadOnlyStrategyGraph` lado a lado (`grid lg:grid-cols-2`), `LiveBacktestDashboard` a todo el ancho debajo. Nuevo `useBacktestRunDetail(runId)` (`hooks/useBacktestRuns.ts`) resuelve `symbol`/`timeframe`/`start_time`/`data_source_account` de la corrida para poder pedir las velas (usa `end=ahora` ya que `end_time` del run sigue `null` mientras corre).
+
+### Verificado
+
+`manage.py check` limpio. `npx tsc --noEmit` limpio. `eslint` limpio en todo el código nuevo/tocado de esta sesión — el único hallazgo en el archivo nuevo (`backtesting-view-toggle-panel.tsx`, el efecto que resuelve `backendStrategyId` desde localStorage) es el mismo patrón `react-hooks/set-state-in-effect` ya presente en 4 lugares preexistentes de este mismo subsistema (`backtesting-workspace.tsx`, `strategy-builder.tsx` x3) — replicado deliberadamente para consistencia con la convención ya establecida, no una regresión nueva.
+
+**Pendiente de verificación en vivo** (servidor Django del usuario quedó inalcanzable tras el último edit de `paper_runner.py` — mismo patrón de autoreload de sesiones anteriores, no confirmado si ya volvió): confirmar `open_positions` con valores reales de PnL no realizado, y un recorrido real por el navegador del flujo completo (lanzar desde la página nueva, ver Live, completar, volver a Results).

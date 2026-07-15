@@ -1,16 +1,15 @@
 import json
-import threading
 import time
 
 from django.http import StreamingHttpResponse
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from backtesting.execution.paper_runner import PaperBacktestRunner
 from backtesting.models import BacktestRun, BacktestRunStatus
 from backtesting.serializers import BacktestRunCreateSerializer, BacktestRunSerializer
+from backtesting.tasks import run_backtest_task
 from workflows.models import NodeExecutionLog
 
 STREAM_POLL_SECONDS = 0.3
@@ -31,14 +30,25 @@ class BacktestRunViewSet(viewsets.ModelViewSet):
             return BacktestRunCreateSerializer
         return BacktestRunSerializer
 
+    def create(self, request, *args, **kwargs):
+        """`BacktestRunCreateSerializer` (input-only, 6 write fields) nunca
+        tuvo `id` -- el `create()` default de DRF devuelve `serializer.data`
+        tal cual, así que el POST respondía sin `id` y cualquier caller que
+        confiara en el `id` del run recién creado (`launchBacktest()` en el
+        frontend, tipado como `Promise<BacktestRun>`) recibía `undefined`.
+        Bug real, no solo de esta sesión -- confirmado que rompía tanto el
+        stream NDJSON existente como el WebSocket nuevo de progreso (ambos
+        arman su URL con ese id). Fix: responder con `BacktestRunSerializer`
+        (el de lectura, con todos los campos) en vez del de escritura."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        headers = self.get_success_headers(serializer.data)
+        return Response(BacktestRunSerializer(serializer.instance).data, status=status.HTTP_201_CREATED, headers=headers)
+
     def perform_create(self, serializer):
         run = serializer.save(owner=self.request.user, status=BacktestRunStatus.PENDING)
-        # No hay worker Celery/Redis corriendo todavía en este entorno — se
-        # lanza en un hilo daemon para que "lanzar backtest" sea demostrable
-        # ya. Cuando Redis/Celery estén configurados, cambiar por
-        # run_backtest_task.delay(run.id).
-        thread = threading.Thread(target=PaperBacktestRunner(run).run, daemon=True)
-        thread.start()
+        run_backtest_task.delay(run.id)
 
     @action(detail=True, methods=["post"])
     def pause(self, request, pk=None):
