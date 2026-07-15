@@ -30,6 +30,35 @@ class IndicatorsAccessor:
         result["upper"] = bb.iloc[:, 2]
         return result
 
+    def ema(self, length: int = 20, source: str = "close") -> pd.DataFrame:
+        """Media Móvil Exponencial. Agrega columna `ema`. `source` es la
+        columna OHLC de entrada (catálogo NodeDefinition "ema" expone
+        close/open/high/low)."""
+        check_positive_int("length", length)
+        require_min_rows(self._df, length, context=f"ema(length={length})")
+        df = self._df
+        result = df.copy()
+        result["ema"] = ta.ema(df[source], length=length)
+        return result
+
+    def rsi(self, length: int = 14) -> pd.DataFrame:
+        """Relative Strength Index sobre el cierre. Agrega columna `rsi`."""
+        check_positive_int("length", length)
+        require_min_rows(self._df, length, context=f"rsi(length={length})")
+        df = self._df
+        result = df.copy()
+        result["rsi"] = ta.rsi(df["close"], length=length)
+        return result
+
+    def atr(self, length: int = 14) -> pd.DataFrame:
+        """Average True Range. Agrega columna `atr`."""
+        check_positive_int("length", length)
+        require_min_rows(self._df, length, context=f"atr(length={length})")
+        df = self._df
+        result = df.copy()
+        result["atr"] = ta.atr(df["high"], df["low"], df["close"], length=length)
+        return result
+
     def stochastic_oscillator(
         self,
         length: int = 14,

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth.hashers import make_password
 from django.db import migrations
 
@@ -10,6 +11,9 @@ DEV_PASSWORD = "luarix-dev-2026"
 
 
 def create_dev_user(apps, schema_editor):
+    if not settings.DEBUG:
+        # Nunca crear este usuario (ni su password conocido) fuera de dev.
+        return
     User = apps.get_model("security", "User")
     if User.objects.filter(username=DEV_USERNAME).exists():
         return

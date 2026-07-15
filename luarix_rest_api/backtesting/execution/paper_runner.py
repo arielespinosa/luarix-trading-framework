@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 import time
+from collections import defaultdict
 from datetime import datetime, timezone as dt_timezone
 
 from app.brokers.paper import PaperBroker
@@ -18,6 +19,8 @@ from backtesting.models import (
     BacktestRunStatus,
     Trade,
     TradeDirectionChoices,
+    TradeEvent,
+    TradeEventType,
     TradeExitReasonChoices,
 )
 from marketdata.services import ensure_coverage, get_history
@@ -56,11 +59,29 @@ class PaperBacktestRunner:
     def __init__(self, backtest_run: BacktestRun):
         self.backtest_run = backtest_run
         self.graph = backtest_run.strategy.workflow_graph
-        self.channel_layer = get_channel_layer()
+        # `get_channel_layer()` imports the configured CHANNEL_LAYERS backend
+        # (channels_redis) immediately, not lazily — if that package/Redis
+        # isn't available in this environment it raises instead of
+        # returning None, which would otherwise take down backtest creation
+        # entirely. The rest of this class already tolerates a falsy
+        # `channel_layer` (see `_send_progress`/`_send_final_metrics`), and
+        # the frontend doesn't consume this WS group at all today (it polls
+        # the NDJSON stream endpoint instead) — so degrade to "no live WS
+        # push" rather than fail the whole run.
+        try:
+            self.channel_layer = get_channel_layer()
+        except Exception:
+            self.channel_layer = None
         self.group_name = f"backtest_{backtest_run.pk}"
         self.stats = None
         self.broker: PaperBroker | None = None
         self.workflow_run = None
+        # Trazabilidad Trade -> señal (ver _track_entry_nodes/_on_execution_report/
+        # _persist_results) — tracking paralelo propio, BacktestStats (framework
+        # raíz) no lo tiene y no se toca.
+        self._entry_node_by_order_id: dict[str, object] = {}
+        self._pending_trade_events: dict[str, list[dict]] = defaultdict(list)
+        self._signal_snapshot_by_order_id: dict[str, dict] = {}
 
     def run(self) -> None:
         run = self.backtest_run
@@ -109,7 +130,8 @@ class PaperBacktestRunner:
                 window = history_df.iloc[: i + 1]
 
                 for trigger in trigger_nodes:
-                    engine.execute(self.workflow_run, trigger, tick, window, broker=self.broker)
+                    state = engine.execute(self.workflow_run, trigger, tick, window, broker=self.broker)
+                    self._track_entry_nodes(state)
 
                 self.stats.update_capital(self.broker.get_balance()["USDT"], timestamp=tick.open_time)
                 self._send_progress(tick)
@@ -137,6 +159,34 @@ class PaperBacktestRunner:
     def _is_cancelled(self) -> bool:
         return self._current_status() == BacktestRunStatus.CANCELLED
 
+    # --- Trazabilidad Trade -> señal --------------------------------------------
+
+    def _track_entry_nodes(self, state) -> None:
+        """market-order/limit-order (workflows/execution/nodes/execution.py)
+        ya devuelven {"exchange_order_id":..., "quantity":...} — el mismo
+        exchange_order_id que después llega en el execution report
+        (report["i"]) y se usa como entry_id. Genérico a propósito: no
+        hardcodea qué type_id lo produjo. tranche-entry devuelve varios
+        (`order_ids`) en vez de uno solo -- se registran todos contra el
+        mismo nodo."""
+        for node_pk, result in state.node_outputs.items():
+            if not isinstance(result.output, dict):
+                continue
+            if result.output.get("exchange_order_id"):
+                order_id = str(result.output["exchange_order_id"])
+                self._entry_node_by_order_id[order_id] = state.executed_nodes[node_pk]
+            for order_id in result.output.get("order_ids", []):
+                self._entry_node_by_order_id[str(order_id)] = state.executed_nodes[node_pk]
+
+    @staticmethod
+    def _find_tranche_group(context: dict, order_id: str) -> tuple[str | None, dict | None]:
+        """Busca a qué grupo de tramos (`TrancheEntryExecutor`) pertenece
+        `order_id`, si a alguno."""
+        for group_key, group in context.get("_tranche_groups", {}).items():
+            if order_id in group["order_ids"]:
+                return group_key, group
+        return None, None
+
     # --- Puente PaperBroker -> BacktestStats ----------------------------------
 
     def _on_execution_report(self, report: dict) -> None:
@@ -154,6 +204,11 @@ class PaperBacktestRunner:
         if exec_type == "NEW" and oco_list_id is None:
             direction = "LONG" if side == "BUY" else "SHORT"
             self.stats.on_signal(entry_id=order_id, direction=direction, signal_time=event_time)
+            self._signal_snapshot_by_order_id[order_id] = dict(self.workflow_run.context_data)
+            self._pending_trade_events[order_id].append({
+                "event_type": TradeEventType.SIGNAL, "timestamp": event_time,
+                "payload": {"direction": direction, "order_id": order_id},
+            })
             return
 
         if exec_type != "TRADE":
@@ -165,10 +220,26 @@ class PaperBacktestRunner:
         if oco_list_id is None:
             direction = "LONG" if side == "BUY" else "SHORT"
             context = self.workflow_run.context_data
-            sl_level = context.get("_pending_stop_loss")
-            tp_level = context.get("_pending_take_profit")
+            tranche_key, tranche_group = self._find_tranche_group(context, order_id)
+            if tranche_group is not None:
+                # Grupo de tramos (TrancheEntryExecutor) -- sl/tp propios del
+                # grupo, NO el singleton compartido (con 3 órdenes pendientes
+                # simultáneas, la 2da/3ra en llenar encontraría el singleton
+                # ya vaciado por la 1ra, ver execution.py::TrancheEntryExecutor).
+                sl_level = tranche_group.get("sl")
+                tp_level = tranche_group.get("tp")
+            else:
+                sl_level = context.get("_pending_stop_loss")
+                tp_level = context.get("_pending_take_profit")
             self.stats.on_fill(entry_id=order_id, fill_price=fill_price, tp_price=tp_level,
                                 sl_price=sl_level, fill_time=event_time, quantity=qty, direction=direction)
+            self._pending_trade_events[order_id].append({
+                "event_type": TradeEventType.FILL, "timestamp": event_time,
+                "payload": {"fill_price": fill_price, "quantity": qty, "tp_price": tp_level, "sl_price": sl_level},
+            })
+            # Contador leido por MaxOpenPositionsExecutor (workflows/execution/
+            # nodes/risk.py) -- solo backtesting, no hay equivalente en vivo.
+            context["_open_positions_count"] = context.get("_open_positions_count", 0) + 1
             if sl_level is not None and tp_level is not None:
                 closing_side = Side.SELL if side == "BUY" else Side.BUY
                 new_oco_list_id, _, _ = self.broker.place_oco_order(
@@ -176,17 +247,44 @@ class PaperBacktestRunner:
                     take_profit_price=tp_level, stop_price=sl_level, stop_limit_price=sl_level,
                 )
                 context.setdefault("_oco_entry_map", {})[str(new_oco_list_id)] = order_id
-                context.pop("_pending_stop_loss", None)
-                context.pop("_pending_take_profit", None)
-                self.workflow_run.save(update_fields=["context_data"])
+                if tranche_group is None:
+                    context.pop("_pending_stop_loss", None)
+                    context.pop("_pending_take_profit", None)
+            self.workflow_run.save(update_fields=["context_data"])
         else:
-            entry_id = self.workflow_run.context_data.get("_oco_entry_map", {}).get(oco_list_id)
+            context = self.workflow_run.context_data
+            entry_id = context.get("_oco_entry_map", {}).get(oco_list_id)
             if not entry_id:
                 return
             if order_type == "LIMIT":
                 self.stats.on_tp_hit(entry_id=entry_id, exit_price=fill_price, exit_time=event_time)
+                self._pending_trade_events[entry_id].append({
+                    "event_type": TradeEventType.TP_HIT, "timestamp": event_time,
+                    "payload": {"exit_price": fill_price},
+                })
             else:
                 self.stats.on_sl_hit(entry_id=entry_id, exit_price=fill_price, exit_time=event_time)
+                self._pending_trade_events[entry_id].append({
+                    "event_type": TradeEventType.SL_HIT, "timestamp": event_time,
+                    "payload": {"exit_price": fill_price},
+                })
+            # Cancelar hermanas + reset (docs/Estrategia Luis.md sección 9,
+            # `cancel_pending_entries`/`context.reset()` del framework legacy)
+            # -- en cuanto UN tramo cierra (TP O SL, no solo TP: si no se
+            # limpia acá también en SL, un ciclo que cierra por SL deja
+            # `_tranche_groups` vivo para siempre y `TrancheEntryExecutor`
+            # bloquea toda entrada futura -- bug real encontrado en
+            # verificación), se cancelan los tramos que sigan pendientes
+            # (LIMIT de entrada sin llenar) y se cierra el ciclo. Antes esto
+            # nunca corría porque solo se colocaba 1 de los 3 tramos.
+            tranche_key, tranche_group = self._find_tranche_group(context, entry_id)
+            if tranche_group is not None:
+                for sibling_id in tranche_group["order_ids"]:
+                    if sibling_id != entry_id:
+                        self.broker.cancel_order(self.backtest_run.symbol_id, sibling_id)
+                del context["_tranche_groups"][tranche_key]
+            context["_open_positions_count"] = max(0, context.get("_open_positions_count", 0) - 1)
+            self.workflow_run.save(update_fields=["context_data"])
 
     # --- WebSocket -------------------------------------------------------------
 
@@ -265,7 +363,7 @@ class PaperBacktestRunner:
         run.save()
 
         for entry_id, rec in stats.trades.items():
-            Trade.objects.update_or_create(
+            trade, _ = Trade.objects.update_or_create(
                 backtest_run=run, entry_id=entry_id,
                 defaults=dict(
                     direction=TradeDirectionChoices.LONG if rec.direction == "LONG" else TradeDirectionChoices.SHORT,
@@ -284,5 +382,10 @@ class PaperBacktestRunner:
                     pnl=rec.pnl,
                     pnl_pct=rec.pnl_pct,
                     hold_duration=rec.hold_duration,
+                    entry_node=self._entry_node_by_order_id.get(entry_id),
+                    signal_snapshot=self._signal_snapshot_by_order_id.get(entry_id, {}),
                 ),
             )
+            TradeEvent.objects.bulk_create([
+                TradeEvent(trade=trade, **event) for event in self._pending_trade_events.get(entry_id, [])
+            ])

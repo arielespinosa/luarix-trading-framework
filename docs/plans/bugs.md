@@ -621,3 +621,302 @@ De los 295 `NodeDefinition` del catálogo, solo 21 tenían un `NodeExecutor` rea
 ### Roadmap natural para continuar (no ejecutado, documentado para la próxima pasada)
 
 `IndicatorsAccessor` ya expone `stochastic_oscillator()` además de `bb50()` — mismo tratamiento (`StochasticOscillatorExecutor` en `classic.py`) sería el siguiente paso más rápido. El resto de los ~27 nodos de `indicators` (EMA, SMA, RSI, MACD, ATR, ADX, etc.) necesitan primero exponer el método correspondiente en `IndicatorsAccessor` (la librería subyacente, `pandas_ta_classic`, ya los calcula — falta el wrapper) antes de poder repetir este mismo patrón de `NodeExecutor`.
+
+---
+
+## Fase 3 (continuación): persistencia real de los 11 elementos SMC detectados en vivo (sesión actual)
+
+Los 11 `NodeExecutor` de `workflows/execution/nodes/smc.py` ya detectaban de verdad (llaman a `pandas_luarix`) pero el resultado se perdía — solo vivía en `NodeExecutionLog` (se borra al terminar cada corrida) y en `WorkflowRun.context_data` (JSON sin estructura ni dedup). Se conectó la app `indicators` (existía diseñada, nunca poblada) para que estos 11 nodos persistan filas reales y consultables — **solo para estrategias en vivo, nunca para backtesting** (pedido explícito del usuario).
+
+### Hallazgo grande antes de implementar: los modelos de `indicators/models/smc.py` mirroreaban el motor EQUIVOCADO
+
+Confirmado leyendo el código fuente real de `pandas_luarix` (no asumido): `Swing`, `StructureEvent`, `OrderBlock`, `LiquiditySweep`, `FairValueGap`, `EqualLevel` fueron diseñados como "mirror de X (`app/tradingview/types.py`)" — el motor LEGACY stateful (Engine B, usado solo por el pipeline/backtester viejo), no `pandas_luarix` (Engine A), que es el que de verdad corre en los `NodeExecutor` de `workflows`. Sus campos no calzaban 1:1 — resuelto campo por campo:
+
+- **`Swing.previous_level`** (requerido, sin default, SIN fuente en Engine A — Engine A no clasifica HH/HL/LH/LL) — se volvió `null=True, blank=True` y se calcula en la capa de persistencia consultando el `Swing` anterior del mismo lado ya persistido (queda `None` para el primer swing de cada lado).
+- **`Swing.is_high`** — campo NUEVO (`BooleanField(null=True)`) — discriminador confiable entre swing-high/swing-low en la misma vela; `swing_type` (HH/HL/LH/LL) no sirve para esto porque queda `None` en el caso bootstrap.
+- **`LiquiditySweep.swept_level_type`** — tenía un TODO ("confirmar el set exacto de valores") — resuelto leyendo `SMCAccessor.liquidity_sweep()`: el set cerrado real es `{swing_high, swing_low, equal_high, equal_low}`, convertido a `TextChoices`.
+- **`StructureEvent.pivot`** (FK a `Swing`) — queda `None` siempre: `SMCAccessor.bos_choch()` no expone `pivot_bar_index`/`pivot_level` en su DataFrame público (se descartan internamente en `_core/trend.py::track_structure_events()`), y no se tocó `pandas_luarix` (librería compartida) para exponerlos — limitación documentada, no resuelta.
+- **`StructureEvent.internal`** — siempre `False`: Engine A no distingue estructura "interna" vs "swing" (concepto exclusivo de Engine B).
+- **`StructureEvent.broken_price`** — se interpretó como el `close` de la vela de ruptura (el motor no expone el nivel del pivote roto en el DataFrame público) — interpretación defendible del nombre del campo, no un dato inventado.
+
+### Por qué nunca corre en backtesting (verificado, no solo diseñado)
+
+`WorkflowEngine.execute()` es compartido por backtest y por vivo — la persistencia (`workflows/execution/indicator_persistence.py::persist_smc_elements()`) se llama **solo** desde `dispatch_manual`/`dispatch_candle` (mismo patrón exacto que ya usa `curate_and_append_logs()`), nunca desde `runner.py`/`paper_runner.py`. Exclusión estructural, no un `if run_mode`. Verificado con un backtest real completo (mismos datos cacheados de sesiones anteriores): conteos en los 6 modelos + `DetectionRun` idénticos antes/después, 0 filas creadas.
+
+### Deduplicación: por timestamp real, nunca por índice posicional
+
+`pandas_luarix` recalcula TODO el historial en cada pasada (no es incremental) — sin dedup, cada vela nueva re-insertaría todo lo ya visto. Se descartó `bar_index`/`*_index` como clave de identidad (cambia según cómo se reconstruya la ventana, especialmente en vivo) — se usa el timestamp real de cada elemento (`timestamp`/`broken_time`/`left_time`/`first_time`+`second_time` según el tipo) vía `unique_together` + un diff en memoria (`_sync()` en `indicator_persistence.py`: 1 `SELECT` + a lo sumo 1 `bulk_create` + 1 `bulk_update` por handler por pasada, sin importar cuánta historia acumulada haya). Caso especial: `Swing` no usa el `_sync()` genérico — `previous_level`/`swing_type` dependen del swing anterior del MISMO lado, incluyendo swings nuevos dentro de la misma pasada (ej. primera corrida escaneando mucho historial de una vez), así que se procesa en orden cronológico con un cursor en memoria.
+
+### `NodeExecutionResult` ganó un campo `groups` — hallazgo adicional durante la implementación
+
+`EqualHighExecutor`/`EqualLowExecutor` (`smc.py`) aplanaban `list[pd.DataFrame]` (grupos de nivel igual, pares de velas) en una lista de filas sueltas ANTES de devolver `output` — perdiendo qué fila pertenece a qué par, dato imprescindible para reconstruir `EqualLevel.first_index/second_index`. Se agregó `NodeExecutionResult.groups: list[pd.DataFrame] | None` (sin tocar `output`, que sigue igual para quien ya lo consume vía `context_data`) — la persistencia de `EqualLevel` lee `result.groups`, no `result.output`. `ExecutionState` ganó `executed_nodes: dict[int, WorkflowNode]` (necesario para saber `type_id`/`config` al persistir) y `WorkflowEngine.execute()` pasó de no devolver nada a `return state` — cambio no-breaking confirmado (los 3 call sites existentes ya ignoraban el valor de retorno).
+
+### `DetectionRun` — un solo run reusado por `(workflow_run, source_node)`, mismo ciclo de vida que `active_run`
+
+Se crea en la primera pasada (`get_or_create`), queda `RUNNING` mientras el grafo esté LIVE/PAUSED, y se cierra (`SUCCESS` + `finished_at`) en `lifecycle.py::stop()`, mismo momento exacto en que se cierra `active_run` — `pause()` no lo toca, igual que no toca `active_run`.
+
+### Verificado contra Postgres real (grafo LIVE real, ~360 velas reales de BTCUSDT 4h cacheadas, vía `dispatch_candle`)
+
+- Los 6 modelos recibieron filas reales con valores coherentes: `FairValueGap.right_index == left_index + 2` (patrón de 3 velas), `EqualLevel.second_index > first_index`, `OrderBlock.top >= bottom`.
+- Repetir la MISMA pasada 3 veces seguidas: cero filas nuevas, cero cambios — dedup confirmado.
+- Avanzar la ventana 30 pasadas más: los conteos solo crecieron, nunca decrecieron ni duplicaron lo ya visto.
+- Secuencia completa de `Swing.previous_level`/`swing_type` verificada coherente contra los niveles reales (primer swing de cada lado con `previous_level=None`, el resto con `HH`/`LH` según corresponda).
+- `DetectionRun`: exactamente uno por `(workflow_run, source_node)` que detectó algo (7 de los 11 nodos SMC probados produjeron datos en esta ventana — `liquidity-sweep` no detectó nada, plausible, patrón específico/raro).
+- `stop()`: los 7 `DetectionRun` quedaron `SUCCESS` + `finished_at` seteado.
+- Endpoints de lectura (`GET /indicators/{swings,structure-events,order-blocks,liquidity-sweeps,fair-value-gaps,equal-levels}/`) probados por HTTP real: filtro `?strategy_id=`, filtro de campo mutable (`?filled=false`), scoping por owner, `POST` rechazado con `405` (son de solo lectura).
+- Backtest real completo tras todos los cambios: **0 filas creadas** en los 6 modelos + `DetectionRun` — exclusión estructural confirmada, no solo diseñada.
+- Toda la data sintética de esta verificación (2 `Strategy`, 2 `WorkflowGraph`, 1 `BacktestRun`, 1 `BrokerAccount`, 7 `DetectionRun`, 20 elementos SMC) se borró al terminar.
+
+### Fuera de alcance, documentado explícitamente
+
+- Tocar `pandas_luarix` para exponer `pivot_bar_index`/`pivot_level` en `bos_choch()` (permitiría enlazar `StructureEvent.pivot` a un `Swing` real) — limitación conocida, no resuelta.
+- CRUD manual de estos 6 tipos (a diferencia de `Fractal`) — son de solo lectura, se crean solo por detección automática.
+- `method=pct_range` en equal-levels (grupos de 3+ filas) — los `NodeExecutor` no lo exponen hoy vía `node.config`; el modelo actual (`first_index`/`second_index`, solo par) no lo soportaría sin pérdida de datos.
+
+---
+
+## Fase 4 (final del roadmap): trazabilidad Trade → señal (sesión actual)
+
+`Trade` (backtesting) era puramente numérico — sin forma de saber qué nodo del grafo lo originó ni qué contexto/indicadores había detectados en ese momento. `TradeEvent` (SIGNAL/FILL/TP_HIT/SL_HIT) ya estaba modelado desde antes pero nunca se instanciaba.
+
+### Mismo patrón de hallazgo que en Fase 3: el docstring de `TradeEvent` apuntaba al motor equivocado
+
+`TradeEvent` decía "mirror de los eventos que hoy escribe TradeJournal (`trade_journal.py`)" — ese `trade_journal.py` (raíz del repo) es del pipeline LEGACY (`contexts.py`/`pipeline.py`, Engine B), no tiene relación con `backtesting/execution/paper_runner.py` (el runner Django real que efectivamente genera `Trade` hoy). Se conectó `TradeEvent` contra el runner real — mismo criterio que ya se aplicó con `pandas_luarix` vs. `app/tradingview` en Fase 3, sin necesitar tocar el framework raíz (`BacktestStats`) para nada.
+
+### Diseño: tracking paralelo en `PaperBacktestRunner`, sin tocar `BacktestStats`
+
+`BacktestStats.trades` (framework raíz, no se toca) no trackea "qué nodo" ni "lista de eventos". Se agregó tracking propio en memoria:
+- **`entry_node`**: `WorkflowEngine.execute()` ya devuelve `ExecutionState` (desde Fase 3) — el loop de `run()` ahora captura ese retorno y escanea `state.node_outputs` buscando cualquier output tipo `{"exchange_order_id": ..., "quantity": ...}` (lo que YA devuelven `MarketOrderExecutor`/`LimitOrderExecutor`, genérico, sin hardcodear type_id), mapeando `exchange_order_id → WorkflowNode` antes de que el execution report correspondiente llegue.
+- **`TradeEvent`**: los 4 puntos donde `_on_execution_report()` ya llama `stats.on_signal/on_fill/on_tp_hit/on_sl_hit` ahora también bufferan `{event_type, timestamp, payload}` en memoria (keyado por `entry_id`, el mismo key que usa `stats.trades`).
+- **`signal_snapshot`**: en el punto `on_signal`, se captura `dict(self.workflow_run.context_data)` — copia superficial del contexto en ese instante.
+- **`_persist_results()`**: al `update_or_create` cada `Trade` (como ya hacía), se agregan `entry_node`/`signal_snapshot` a `defaults`, y justo después se hace `bulk_create` de los `TradeEvent` bufereados para ese `entry_id`.
+
+Sin necesidad de exclusión estructural esta vez (a diferencia de Fase 3): `Trade` solo existe para backtesting (única FK del modelo), no hay otro camino que lo toque.
+
+### Verificado contra Postgres real
+
+- **Nota de infraestructura, no un bug de código**: la primera corrida de verificación (ventana de 90 días) murió a mitad de camino con `psycopg.OperationalError: consuming input failed: server closed the connection unexpectedly` — la conexión a Postgres remoto (Supabase) se cerró en medio de una corrida larga (varios cientos de velas, con logging in-process constante). El estado quedó limpio (`Trade` se persiste recién al final de `run()`, así que no había filas parciales — solo un `BacktestRun` en `status=running` colgado, limpiado a mano). Reintentado con una ventana más corta (35 días) sin problema — no se investigó más a fondo (probablemente un límite de vida de conexión del pooler, no algo del código de esta sesión).
+- Backtest real (grafo con `swing-high` → `context` para contenido real de `signal_snapshot`, señal de prueba espaciada cada 30 velas para lograr varios trades independientes sin pyramiding): 4 trades reales, 1 cerrado por TP y 3 por SL.
+- `Trade.entry_node`: los 4 trades apuntan correctamente al `WorkflowNode` real (`market-order`) que los originó.
+- `Trade.signal_snapshot`: contenido real en los 4 (`{"swings": [...], "_oco_entry_map": {...}}` — el bucket `swings` real más una clave interna de bookkeeping ya conocida de `context_data`, sin namespacing entre claves reservadas y buckets de detector — limitación ya documentada en Fase 3, no introducida acá).
+- `TradeEvent`: cada trade con su secuencia completa y coherente (`SIGNAL`+`FILL`+`TP_HIT` o `SIGNAL`+`FILL`+`SL_HIT`), payloads reales (ej. `fill_price`/`tp_price`/`sl_price` coherentes con los fills reales del broker paper).
+- Endpoints de lectura (`GET /backtesting/trades/?backtest_run=<id>`, `GET /backtesting/trade-events/?trade=<id>`) probados por HTTP real — antes NO existía ningún endpoint para `Trade`/`TradeEvent` (`BacktestRunSerializer` no los anidaba). `POST` rechazado con `405` (solo lectura) en ambos.
+- Toda la data sintética (1 `Strategy`, 1 `WorkflowGraph`, 1 `BacktestRun`, 4 `Trade`, 12 `TradeEvent`, 1 `BrokerAccount`) se borró al terminar.
+
+### Con esto queda cerrado el roadmap completo de la auditoría de modelado (Fase 0 → Fase 4).
+
+---
+
+## Fase 5: corte de pre-producción — seguridad, Swagger, nodos genéricos (EMA/RSI/riesgo) (sesión actual)
+
+Objetivo: preparar `luarix_rest_api` para operar con 2 usuarios reales del equipo (sin registro público), reemplazando poco a poco al servicio FastAPI. Plan completo en el historial de conversación; acá solo lo que hace falta recordar para no re-investigar.
+
+### Seguridad — todo lo que era hardcoded/inerte, ahora env-driven
+
+- `SECRET_KEY`/`DEBUG`/`ALLOWED_HOSTS`/`CSRF_TRUSTED_ORIGINS` ahora leen de env (`DJANGO_SECRET_KEY`/`DJANGO_DEBUG`/`DJANGO_ALLOWED_HOSTS`/`DJANGO_CSRF_TRUSTED_ORIGINS`), con el valor hardcoded anterior como fallback SOLO para dev.
+- **CORS estaba completamente inerte**: `corsheaders` en `INSTALLED_APPS` y configurado (`CORS_ALLOW_CREDENTIALS`, `CORS_ORIGIN_ALLOW_ALL`, `CORS_ALLOW_HEADERS`), pero `corsheaders.middleware.CorsMiddleware` **nunca estuvo en `MIDDLEWARE`** — ningún header CORS se agregaba nunca a ninguna respuesta. Se agregó el middleware (antes de `CommonMiddleware`) y se reemplazó `CORS_ORIGIN_ALLOW_ALL` (nombre viejo/inerte en versiones actuales de `django-cors-headers`) por `CORS_ALLOWED_ORIGINS` env-driven. Verificado con un request HTTP real (`Origin: http://localhost:3000` → `Access-Control-Allow-Origin` presente).
+- JWT: `SIMPLE_JWT["SIGNING_KEY"]` reusaba `SECRET_KEY` — separado en `JWT_SIGNING_KEY` (env, fallback a `SECRET_KEY` solo en dev). `ACCESS_TOKEN_LIFETIME` bajado de 2 días a 1 hora (credenciales de broker reales de por medio).
+- **No existía ningún rate limiting**, ni siquiera en el endpoint de token (`/auth/token/` aceptaba fuerza bruta ilimitada). Se agregó `DEFAULT_THROTTLE_RATES = {"auth": "10/min"}` + `ThrottledTokenObtainPairView`/`ThrottledTokenRefreshView` (`security/viewsets/token.py`, subclases de las vistas de SimpleJWT con `throttle_scope="auth"`), reemplazando las vistas crudas en `urls.py`. Verificado: 13 intentos seguidos → `429` a partir del 11º.
+- **Logout no existía** a pesar de que `rest_framework_simplejwt.token_blacklist` ya estaba instalado: `POST /api/v1/auth/logout/` (`LogoutView`, blacklistea el refresh). Verificado con login real → logout → reintentar el mismo refresh en `/auth/token/refresh/` → `401` (blacklisteado de verdad).
+
+### `EncryptedCharField` — cifrado en reposo de credenciales de broker
+
+`BrokerAccount.api_key`/`api_secret`/`api_passphrase` tenían un `TODO: cifrar` sin resolver desde Fase 1. Se descartó `django-fernet-fields`/`django-cryptography` (compatibilidad incierta contra Django 6.0.6, muy reciente) a favor de un campo propio (`core/fields.py`) sobre `cryptography.fernet.Fernet` (ya instalado, usado por otra dependencia). `from_db_value` hace `try/except InvalidToken: return value` — necesario para no romper filas preexistentes en texto plano antes de la migración de re-cifrado.
+
+- `FIELD_ENCRYPTION_KEY` (settings) — nueva env var. Con `DEBUG=False` y sin esta variable seteada, `settings.py` **revienta al arrancar** (`RuntimeError` explícito) — a propósito, para que sea imposible desplegar en producción sin haberla generado.
+- Migración en 2 pasos (`brokers/migrations/0005`/`0006`): `AlterField` a `EncryptedCharField` primero, luego un `RunPython` que re-guarda cada `BrokerAccount` existente (fuerza el cifrado real de lo que ya estaba en texto plano). Campos subidos a `max_length=512` (el texto cifrado de Fernet es bastante más largo que la credencial original — para un API key de ~64 caracteres, el ciphertext base64 ronda 180-190 caracteres).
+- **Verificado contra Postgres real**: `SELECT api_key FROM brokers_brokeraccount` crudo (vía `connection.cursor()`) devuelve un token Fernet (`gAAAAAB...`), no el texto plano; releído vía ORM (`BrokerAccount.objects.get(...).api_key`) recupera el valor original correcto.
+
+### Dev-user + cuenta Binance real: ya no se crean fuera de `DEBUG`, pero NO se borran en BDs existentes (solo se desactivan)
+
+`security/migrations/0003_create_dev_user.py` y `brokers/migrations/0003_seed_system_binance_account.py` corrían **siempre**, incluso contra una BD de producción — la segunda siembra una `BrokerAccount` con credenciales reales de Binance mainnet (`TEST_BINANCE_API_KEY`/`SECRET`). Se agregó `if not settings.DEBUG: return` al inicio de ambas.
+
+**Decisión de diseño importante**: para limpiar una BD de dev que se promueva a real, la tentación obvia es una migración que *borre* el usuario dev y su cuenta si `DEBUG=False`. Se descartó — `BrokerAccount.owner`/`Strategy.owner` (`OwnedModel.owner`) es `on_delete=CASCADE`, así que borrar al usuario `luarix-dev` arrastraría TODAS las `Strategy`/`BacktestRun`/`BrokerAccount` que se hayan creado bajo ese usuario durante todo el desarrollo (Fase 0 a Fase 5 de esta sesión, por ejemplo). En vez de eso, dos migraciones nuevas (`security/0004`, `brokers/0007`) solo ponen `is_active=False` cuando `DEBUG=False` — nunca `DELETE`. Verificado simulando `DEBUG=False` dentro de una transacción con rollback forzado (sin tocar la BD real): usuario/cuenta fresh no se crean, usuario/cuenta existentes se desactivan; tras el rollback, todo sigue como estaba.
+
+**Alta de los 2 usuarios reales del equipo**: no requiere código nuevo. `manage.py createsuperuser` (o `User.objects.create_user(...)` vía shell) por persona; cada uno crea su propia `BrokerAccount` con FK a `Broker` (Binance/etc.) + sus propias API keys reales (quedan cifradas automáticamente por `EncryptedCharField`).
+
+### Swagger/OpenAPI (`drf-spectacular`)
+
+Elegido sobre `drf-yasg` por integración nativa más activa con DRF. Rutas nuevas: `/api/schema/` (JSON), `/api/docs/` (Swagger UI), `/api/redoc/` (Redoc) — las 3 verificadas con `200` real. `drf-spectacular==0.30.0` (0.30.1 no existe en PyPI, la versión más reciente disponible es 0.30.0) + `uritemplate==4.2.0` (dependencia), agregados a `requirements.txt` con cuidado (el archivo está en **UTF-16 little-endian con terminadores CRLF** — se editó con un script Python que abre/escribe con `encoding="utf-16-le"`, nunca con el `Write` tool genérico, que lo corrompería a UTF-8).
+
+**Warnings preexistentes en la generación del schema, no introducidos en esta sesión** (no se tocaron, fuera de alcance de este pase): `CandleViewSet` (falta `serializer_class`), `NodeCatalogView`/`WorkflowGraphView`/`WorkflowGraphLifecycleView` (APIViews sin serializer inferible — drf-spectacular no puede adivinar el schema de request/response). No rompen nada (`/api/schema/` responde 200 igual, son solo advertencias en el log), pero valdría la pena limpiarlas en una pasada futura si el equipo quiere el schema 100% completo. `LogoutView` tenía el mismo warning — sí se corrigió acá (`security/serializers/token.py::LogoutSerializer` + `@extend_schema`), porque es código nuevo de esta misma pasada.
+
+### El catálogo de nodos YA tenía definiciones concretas para varios de estos nodos — distintas de lo que se había planeado a ciegas
+
+Antes de escribir los executors se revisó `workflows/fixtures/node_definitions.json` (295 `NodeDefinition`, ya poblado en fases anteriores) y varias definiciones NO coincidían con el diseño planeado inicialmente — se adaptaron los executors al catálogo real, no al revés:
+
+- **`stochastic`**: params son `kPeriod`/`dPeriod`, no `period`/`dPeriod`.
+- **`ema`**: tiene un param `source` (close/open/high/low) que no estaba contemplado — se agregó soporte real (`IndicatorsAccessor.ema(length, source)`).
+- **`entry-condition`**: el catálogo YA lo definía con 3 inputs fijos (`a`/`b`/`c`, vía `WorkflowEdge.target_port`) + un param `logic` (`and`/`or`) — es un combinador booleano de hasta 3 señales, **no** un nodo de comparación numérica contra un umbral como se había bocetado al planear. Se implementó conforme al catálogo real (más genérico y ya consistente con `weighted-score`, que comparte la misma forma de 3 inputs).
+- **`weighted-score`**: también 3 inputs `a`/`b`/`c`, pero **sin ningún param declarado** (`params: []`) — no hay campo de UI para los pesos todavía. Se implementó leyendo `node.config["weights"]` (dict puerto→peso, ej. `{"a": 2, "b": 1}`) como config "avanzada" sin UI dedicada aún — documentado en el docstring del executor. Si el equipo quiere pesos editables desde el frontend, hace falta agregar ese param al catálogo (`params: [{"key": "aWeight", ...}, ...]`) en una pasada futura.
+- **`max-trades`**: param es `value` (no `max_positions`).
+
+Como consecuencia, un futuro "gate de umbral numérico" (`score >= X`) que sí compare `weighted-score` contra un número **no existe todavía como nodo** — `entry-condition` es puramente booleano AND/OR. Si Luis's-strategy-like scoring necesita eso literal, hace falta un nodo nuevo (`threshold-gate` o similar), no contemplado en el catálogo actual.
+
+### `_upstream_triggered` movido a `_shared.py`
+
+Antes vivía privado en `execution.py` (usado por `market-order`/`limit-order`/`stop-loss`/`take-profit`). Se movió a `workflows/execution/nodes/_shared.py` para que `risk.py` (`MaxOpenPositionsExecutor`) lo reuse sin duplicar ni crear un import circular (`_shared.py` ya no depende de nada en `nodes/`, solo de `types.py`).
+
+### `_open_positions_count` en `context_data` — solo para backtesting
+
+`PaperBacktestRunner._on_execution_report()` ahora incrementa `context_data["_open_positions_count"]` en cada fill de ENTRADA y lo decrementa en cada `TP_HIT`/`SL_HIT` — es lo que lee `MaxOpenPositionsExecutor`. **No existe equivalente en vivo** (las órdenes en vivo no están conectadas a un broker real todavía, limitación ya documentada en fases anteriores) — el nodo `max-trades` hoy solo funciona en backtesting.
+
+### Nodo de riesgo debe ir EN SERIE, no en paralelo (ya documentado en el docstring del executor)
+
+`_upstream_triggered` dispara con OR (cualquier upstream truthy alcanza), así que `señal` y `max-trades` conectados como dos entradas PARALELAS a `market-order` no bloquearían nada — la señal sola bastaría. El grafo correcto es `señal → max-trades → market-order` (y lo mismo hacia `stop-loss`/`take-profit`), para que el único upstream que ve cada nodo de ejecución sea el output ya combinado (`triggered AND cupo disponible`) de `max-trades`.
+
+### Deploy artifacts para `luarix_rest_api` — el `.env` real vive en la RAÍZ del repo, no en `luarix_rest_api/`
+
+`python-dotenv`'s `load_dotenv()` (sin path, llamado en `settings.py`) busca `.env` hacia ARRIBA desde el archivo que lo invoca — desde `luarix_rest_api/luarix_rest_api/settings.py` sube hasta encontrar `nexora-trading-framework/.env` (confirmado: ese archivo ya existe ahí, con `LUARIX_BACKEND_SERVER_*`/`TEST_BINANCE_API_KEY`/etc. reales). Por eso `.env.example` se creó en la **raíz del repo** (`nexora-trading-framework/.env.example`), no dentro de `luarix_rest_api/` — ahí es donde realmente hay que copiarlo. Documenta TODAS las variables nuevas de esta sesión (`DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `FIELD_ENCRYPTION_KEY`, `JWT_SIGNING_KEY`, `CORS_ALLOWED_ORIGINS`) más las ya existentes.
+
+Artefactos nuevos en `deploy/` (mismo patrón que los ya existentes de FastAPI, pero apuntando a Django/puerto 8001): `nexora-django.service` (Daphne, ASGI — necesario por Channels/WebSocket, a diferencia de FastAPI que corre con uvicorn plano), `nexora-django-celery-worker.service`, `nexora-django-celery-beat.service` (requieren Redis real, todavía no instalado en este entorno de dev), `nginx-nexora-django.conf` (con bloque `location /ws/` para upgrade de conexión WebSocket, que el conf de FastAPI no necesita). **El servicio FastAPI no se tocó ni se borró** — sigue corriendo en paralelo hasta que el usuario confirme paridad de features y lo retire a mano.
+
+### Verificado contra Postgres real
+
+- Migraciones (`brokers` x4 nuevas, `security` x2 nuevas, `workflows` x1 nueva) aplican limpio; `manage.py check`/`makemigrations --check` limpios; `check_node_catalog_consistency` confirma 28/28 `NodeExecutor` registrados ↔ `is_executable=True` (antes 22).
+- Cifrado de `BrokerAccount` (ver arriba), logout+blacklist, throttling `429`, CORS real, Swagger x3 rutas: todo verificado por HTTP real (Django test client contra la BD real, no mocks) — ver detalle en cada sección arriba.
+- `ema`/`rsi`/`stochastic`: grafo real (`on-candle` 4h → 3 nodos en paralelo) contra ~140 velas reales de BTCUSDT — valores coherentes (`ema≈59566` cerca del `close=60107`, `rsi=53.28` en rango, `stochastic slow_k=77.4/fast_d=61.2` en rango). Leído directo de `state.node_outputs` de un solo `engine.execute()` — **no** de `NodeExecutionLog` post-run, porque `PaperBacktestRunner._build_and_save_logs()` cura y BORRA esas filas al terminar la corrida (mismo mecanismo de Fase 2/3, ver `log_utils.py`) — cualquier test futuro que quiera inspeccionar outputs de nodos debe leerlos DURANTE la corrida (`state.node_outputs`) o antes de que el run termine, no después.
+- `weighted-score`(pesos `{a:2,b:1,c:5}`, señales `True,True,False`) → `3` (correcto, ignora el peso de `c` por ser `False`); `entry-condition` AND(`True,True,False`)→`False`, OR(mismo)→`True`. Verificado con `WorkflowEngine.execute()` directo (nodos/edges reales en Postgres, sin mocks).
+- `max-trades(value=2)`: grafo real `señal periódica (cada 10 velas) → max-trades → {market-order, stop-loss, take-profit}` corrido contra ~140 velas reales de BTCUSDT (35 días). 9 `Trade` creados (8 con fill real), barrido de intervalos `[fill_time, exit_time]` confirma que el máximo de posiciones concurrentes observado fue **2**, nunca 3 — el gate funciona.
+  - **Gotcha durante esta verificación** (no un bug, un recordatorio del comportamiento ya documentado): una señal que dispara en **cada** vela (sin espaciado) fuerza tanto pyramiding que el balance del broker paper se va muy negativo y dispara el bug ya conocido/fuera de alcance de `avg_monthly_return` (`log` de capital negativo → número complejo, `TypeError` al guardar en un `FloatField`). Se evita con una señal espaciada (cada 10 velas, mismo patrón que Fase 4) — no es algo a arreglar en esta pasada, solo un recordatorio de cómo escribir señales de prueba seguras para futuras verificaciones.
+- Toda la data sintética (múltiples `Strategy`/`BacktestRun`/`Trade`/`BrokerAccount`/`NodeDefinition`/`NodeCategory` de prueba, más el usuario HTTP de prueba `fase5-http-test`) se borró al terminar.
+
+### Pendiente para una pasada futura (no bloqueante para este corte)
+
+- Limpiar los warnings preexistentes de `drf-spectacular` en `CandleViewSet`/`NodeCatalogView`/`WorkflowGraphView`/`WorkflowGraphLifecycleView` (agregar `serializer_class` o `@extend_schema` manual) para un schema 100% limpio.
+- Agregar params de peso editables (`aWeight`/`bWeight`/`cWeight`) al catálogo de `weighted-score` si el frontend necesita una UI para configurarlos, en vez de `node.config["weights"]` crudo.
+- Un nodo de comparación numérica contra umbral (`score >= X`) si alguna estrategia lo necesita literal — `entry-condition` no lo cubre (es booleano AND/OR, no numérico).
+- Instalar Redis real y validar los `deploy/nexora-django-celery-*.service` contra un servidor real (no se pudo en este entorno de dev).
+- Reconexión del frontend (fuera de alcance explícito de esta pasada) — Swagger (`/api/docs/`) ya es el contrato disponible para esa pasada futura.
+
+---
+
+## Fase 6: migrar el frontend fuera de `fastapi_server/` — indicadores/SMC on-demand (sesión actual)
+
+Objetivo: el usuario preguntó si ya se podía borrar `fastapi_server`. Auditoría (4 agentes en paralelo, 2 rondas) encontró que el chart de mercado del frontend (`luarix-web-client`) todavía dependía de FastAPI para 3 cosas: catálogos estáticos, cómputo on-demand de indicadores/SMC/análisis sobre un rango de fechas arbitrario, y velas de brokers no-Binance. Se resolvieron las primeras dos (las que realmente bloqueaban el chart); la tercera queda documentada como gap real, no resuelto.
+
+### Hallazgo: hay DOS servicios FastAPI, no uno
+
+`fastapi_server/` (indicadores/SMC/catálogos/velas, puerto 8000) y **`backtesting_api/`** (`backtesting_api/main.py`, mismo puerto 8000 por defecto) — un servicio aparte, no auditado en fases anteriores, que corre una estrategia legacy completa (`IPDAStrategy`, root `strategies.py`/`contexts.py`/`backtester.py::LocalBacktester`) sobre un motor SMC distinto (`app/tradingview/smc_indicator.py`, no `pandas_luarix`). Nada de esa lógica (kill-switch de Fractal, high/low anual-semestral, entrada partida en tramos) está replicado como grafo de nodos en Django — es un gap separado y mayor, pendiente de decisión (¿se replica, o se borra si ya no se usa?), no resuelto en esta pasada.
+
+### Backend — `indicators/compute/` (nuevo subpaquete): cómputo on-demand, separado de los elementos persistidos
+
+Namespace nuevo `api/v1/indicators/compute/<recurso>/` (GET, no POST — cómputo sin efectos secundarios es más idiomático en REST/DRF que el POST que usaba FastAPI), deliberadamente separado de `indicators/<recurso>/` (`SMCElementReadOnlyViewSet`, que solo lee lo que un `WorkflowRun` real ya persistió — mezclar ambos conceptos en el mismo viewset habría sido incorrecto). 9 endpoints (`swings`, `bos-choch`, `order-blocks`, `liquidity-sweeps`, `fair-value-gaps`, `fractals`, `bb50`, `stochastic`, `divergence`) + 3 de catálogo (`catalog/{indicator,smc,analysis}/`), todos requieren JWT real + una `BrokerAccount` propia (`broker_account`, mismo patrón que `CandleViewSet`/`BacktestRun` — no un concepto nuevo).
+
+**Se portó 1:1 el contrato de respuesta de FastAPI** (`fastapi_server/services/visual_elements.py` → `indicators/compute/elements.py`, mismo `_marker`/`_line`/`_box`/`_multiline_element`, mismo `id` sintético `f"{indicator_id}:{sub_kind}:{anchor}"`) — no había ninguna razón de diseño para inventar un shape nuevo, y así el frontend no necesitó cambiar sus tipos TS (`lib/luarix-api/types.ts` no se tocó).
+
+**Gotcha de diseño no obvio, ya solucionado**: los accessors de `pandas_luarix` (`df.smc.*`/`df.indicators.*`/`df.analysis.*`) leen el tiempo real del **índice** del DataFrame (`for time, row in df.iterrows()`, `row.name`), no de una columna — confirmado comparando contra `fastapi_server/services/market_data_service.py::fetch_ohlcv`, que hace `df.set_index("date")` antes de llamar cualquier accessor. `marketdata.services.get_history()` (lo que ya usan los `NodeExecutor` de Django) trae `"date"` como **columna**, no como índice — así que cada vista de `indicators/compute/views.py::BaseIndicatorComputeView` hace su propio `df = df.set_index("date")` después de `get_history()`. Sin este paso, `fractal()` en particular habría devuelto `confirm_time` como una posición entera en vez de un timestamp real (es el único accessor que lee `df.index` explícitamente para producir una columna de salida) — los demás (`bos_choch`, `order_blocks`, etc.) simplemente habrían heredado un índice sin sentido en vez de fallar ruidosamente, un bug silencioso más difícil de detectar si no se hubiera revisado el código fuente de FastAPI con cuidado antes de escribir el puerto.
+
+**Catálogo**: se portaron solo 9 de las 16 entradas originales de `fastapi_server/catalog/indicators.py` (las que el frontend realmente consume hoy — `swings`, `bos_choch`, `order_blocks` combinados, sin las variantes atómicas `swing_high`/`swing_low`/`bullish_order_block`/`bearish_order_block` ni `equal_high`/`equal_low`/`equal_high_low`, que el frontend no llamaba). Si se necesitan más adelante, agregarlas es mecánico (mismo patrón, mismos accessors ya expuestos por `pandas_luarix`).
+
+### Bug real preexistente encontrado y arreglado (no introducido hoy): `ensure_coverage()` truena con rangos de fecha mixtos naive/aware
+
+Al probar el chart en un navegador real, `GET /api/v1/marketdata/candles/` (usado por `useCachedCandles`, ya conectado a Django desde antes de esta sesión) devolvía **500** siempre que el frontend pedía el rango por defecto (`start_date=2009-01-01T00:00:00` sin offset — naive — hasta `end_date=<ahora>Z` — aware). `marketdata/services.py::ensure_coverage()` llamaba `pd.date_range(start=start, end=end, freq=freq)` sin normalizar — pandas no puede inferir una sola zona horaria cuando un extremo es naive y el otro no (`TypeError: Start and end cannot both be tz-aware with different timezones`). Esto NO lo introdujo el fix de multi-broker de esta sesión (el `pd.date_range` que falla está ANTES de la rama que yo edité) — es un bug preexistente que nunca se había disparado en un flujo real de principio a fin hasta esta verificación en navegador. Fix: nuevo helper `_aware()` en `marketdata/services.py` que normaliza cualquier `datetime` naive a UTC-aware (vía `django.utils.timezone.make_aware`) antes de usarlo, aplicado al inicio de `ensure_coverage()` y `get_history()`.
+
+### `ensure_coverage()` — fix de multi-broker (bug real, no solo "falta soporte")
+
+Instanciaba **siempre** `BinanceBroker` sin mirar `broker_account.broker_id` — una `BrokerAccount` de Bitunix habría traído datos de Binance por error si se usara para completar huecos. Se cambió a branchear por `broker_account.broker_id` (`BinanceBroker`/`BitunixBroker`, instanciados directo con las credenciales de la cuenta — **no** vía `app/brokers/factory.py::BrokerFactory`, que está diseñado para credenciales globales de entorno, no por-cuenta, y habría ignorado las credenciales reales del usuario). **Limitación real descubierta, no resuelta**: `BitunixMarketDataProvider.get_historical_candles()` (`app/brokers/market_data/bitunix.py`) **ignora `start`/`end`** — solo devuelve las últimas N velas (`get_last_candles`), no un rango histórico real. El fix de `ensure_coverage` hace que Bitunix ya no traiga datos de Binance por error, pero la promesa de "backfill de cualquier rango" sigue sin cumplirse realmente para Bitunix — arreglar eso es un cambio aparte en la librería de mercado, no en Django.
+
+### Frontend — `luarix-web-client` (repo hermano)
+
+- Nuevo `lib/luarix-workflow-api/indicators.ts` (cliente autenticado, mismo patrón `authedJson` que ya usa `getCachedCandles`) + `hooks/useIndicatorCatalogs.ts` (hooks de catálogo). `lib/luarix-api/indicator-series.ts`/`structure-shapes.ts`/`market-chart-workspace.tsx` repuntados a Django; se agregó `brokerAccountId` (resuelto vía `useBinanceBrokerAccount()`, ya existente) a `IndicatorSeriesContext`/`StructureShapesContext`.
+- **Limpieza de código muerto**: se borraron de `lib/luarix-api/client.ts`/`types.ts`/`structure-shapes.ts` las 7 funciones/tipos que ya no tenían endpoint Django (`getSwingHigh`, `getSwingLow`, `getEqualHigh`, `getEqualLow`, `getEqualHighLow`, `getBullishOrderBlock`, `getBearishOrderBlock`, sus tipos de parámetros, y la función `orderBlockToShapes` que quedó huérfana) — mataría código FastAPI residual sin uso real, en línea con el objetivo del usuario de limpiar lo innecesario.
+- `getProviders`/`getIntervals` (picker de broker/símbolo/timeframe del chart) **NO se portaron** — `fastapi_server/catalog/providers.py` carga datos reales de todos los símbolos/intervalos de Binance (`load_binance_data()`, no una lista estática chica como el catálogo de indicadores) — portar esto es un trabajo aparte, no trivial, fuera de esta pasada.
+- Velas de brokers no-Binance (`getCandles`, `POST /brokers/candles` de FastAPI) tampoco se migraron — dado que Bitunix real ni siquiera soporta backfill por rango (ver arriba), migrar ese endpoint no resolvería nada todavía.
+
+### Verificado extremo a extremo (Postgres real + navegador real, Playwright con Chromium, sin mocks)
+
+- Backend: los 9 endpoints de cómputo + 3 catálogos probados vía Django test client contra BTCUSDT real (Postgres) — valores/timestamps coherentes.
+- **Navegador real** (login real vía el gate de la app + JWT real contra `luarix-dev`, `/markets/chart`, panel "Indicators & SMC"): se agregaron 7 indicadores por doble-click real (Swings, Bollinger Bands, BOS/CHoCH, Order Blocks, Stochastic Oscillator, Fair Value Gaps, Fractal) — los 7 dispararon requests reales a `:8001/api/v1/indicators/compute/...` (confirmado `200` con payloads reales en el log de Django) y **se dibujaron correctamente en el chart** (marcadores de swing, bandas de Bollinger, cajas de order blocks/FVG/fractal, panel de Stochastic) — capturas de pantalla confirmadas visualmente.
+- `getProviders`/`getIntervals` confirmados siguiendo apuntando a `:8000` (FastAPI) — **`fastapi_server` sigue siendo necesario**, no se puede borrar todavía por esto solo (aparte del gap de `backtesting_api`/IPDA ya mencionado).
+- `npx tsc --noEmit` y `eslint` limpios sobre todo el frontend tras los cambios.
+
+### Veredicto final: ¿se puede borrar FastAPI ya?
+
+**Todavía no.** Quedan 2 bloqueadores reales, independientes entre sí:
+1. `getProviders`/`getIntervals` (picker de broker/símbolo/timeframe) siguen en `fastapi_server` — no portado en esta pasada (dataset de símbolos real de Binance, no trivial).
+2. `backtesting_api/` (estrategia IPDA) — servicio completamente aparte, con lógica no replicada en Django, decisión pendiente (replicar vs. borrar si ya no se usa).
+
+Lo que SÍ quedó resuelto: el catálogo y el cómputo on-demand de indicadores/SMC/análisis (el uso más pesado y frecuente de `fastapi_server` en el chart) — verificado en vivo, funcionando end-to-end.
+
+---
+
+## Fase 7: catálogo Broker↔Instrument (M2M) + réplica de la estrategia IPDA de Luis como grafo de nodos (sesión actual)
+
+Cierra los 2 bloqueadores documentados al final de Fase 6. Bloqueador #1 (`getProviders`/`getIntervals`) se resuelve con el catálogo M2M. Bloqueador #2 (`backtesting_api`/IPDA) se resuelve replicando el **núcleo real** de la estrategia como grafo de nodos — decisión de alcance confirmada con el usuario, ver más abajo.
+
+### Parte 1 — Catálogo Broker↔Instrument
+
+`Broker.instruments = ManyToManyField("core.Instrument", related_name="brokers", blank=True)`, poblado desde el mismo JSON estático que ya usaba FastAPI (`fastapi_server/utils/data/binance.json`, 1000 símbolos) vía migración de datos (`brokers/migrations/0009_fase7_seed_binance_instruments.py`). Nuevo `GET /api/v1/brokers/providers/` / `GET /api/v1/brokers/intervals/` (`brokers/viewsets/catalog.py`), mismo shape que `ProviderOut`/`IntervalOut` de FastAPI — el frontend no necesitó cambiar tipos, solo repuntar `lib/luarix-workflow-api/client.ts::getProviderCatalog/getIntervalCatalog` a Django.
+
+**Gotcha de URL routing (real, no hipotético)**: `brokers/providers/` quedaba enmascarado por la ruta de detalle auto-generada del `DefaultRouter` (`brokers/<pk>/`, interpretando `"providers"` como un pk). Fix: los `path()` explícitos deben ir ANTES de `router.urls` en `urlpatterns` — cualquier endpoint literal nuevo bajo un prefijo con `ModelViewSet` registrado debe respetar este orden.
+
+Con esto, **bloqueador #1 de Fase 6 cerrado**: `getProviders`/`getIntervals` ya no dependen de `fastapi_server`.
+
+### Parte 2 — Auditoría: ni el propio Python legacy implementa toda la doc de Luis
+
+Antes de replicar nada se auditó `backtesting_api/` (`strategies.py`/`contexts.py`/`backtester.py`, motor SMC en `app/tradingview/smc_indicator.py`) contra `docs/Estrategia Luis.md`. Hallazgo clave: **la brecha no es solo Pine-vs-Python (como en Fase 6), es Python-vs-su-propia-doc**:
+- Solo se crea **1 de los 3 tramos** — `entry_40`/`entry_last_30` están comentados en `strategy_conditions.py:81-82`, nunca se completó.
+- El Stop Loss usa un placeholder hardcodeado (`structure = 10`, comentario `# Hardcode por ahora`) en vez de la fórmula ATR real de la doc.
+- El Oscilador de Volumen, las entradas "EMA de BB50", y el mapa institucional mensual **no existen en ningún lado** (ni Pine, ni Python) — no son features regresadas, son features que nunca se construyeron.
+
+**Decisión de alcance confirmada con el usuario** (`AskUserQuestion`, respuesta: "Núcleo real + fixes de bugs conocidos"): replicar 3 tranches reales (30/40/30), cancelar-hermanas-al-cierre + reset, kill-switch de Fractal persistente, SL/TP dinámico con fórmula ATR real, estructura diaria/anual/semestral. **Explícitamente fuera de alcance** (documentado, no construido): Oscilador de Volumen, entradas "EMA de BB50", mapa institucional mensual, tramos graduados por banda de score.
+
+### Nodos nuevos / patrones de ejecución añadidos al motor de grafos
+
+- **`resolve_df(node, state, default_timeframe=None)`** (`workflows/execution/nodes/_shared.py`): permite que CUALQUIER nodo lea un timeframe distinto al de su trigger (vía `node.config["timeframe"]`), llamando `marketdata.services.get_history()` directo — el patrón "multi-timeframe ya posible hoy" que quedó documentado como pendiente en Fase 5, implementado por primera vez de verdad. Cachea por `(symbol, timeframe, día)` en un atributo Python NO persistido de `state.run` (`_htf_df_cache`) — válido porque `PaperBacktestRunner` reutiliza el mismo objeto `WorkflowRun` en todas las pasadas de un backtest, así que sobrevive entre ticks sin necesitar ser serializable a JSON. Aplicado a `equal-high`/`equal-low`/`bullish-ob`/`bearish-ob`/`bollinger-bands`/swings y a los indicadores clásicos.
+- **`upstream_output_by_type(node, state, type_ids)`** / **`latest_record(output)`**: disambiguan "qué nodo corriente arriba produjo este output" por `type_id` (vía `state.executed_nodes`), no por la forma del output — necesario porque los outputs de elementos SMC (order blocks, swings) comparten columnas OHLC genéricas (`low`/`high`) con cualquier otro, haciendo el matching por forma ambiguo. Reemplazó un primer diseño (`_latest_upstream_record` por claves de dict requeridas) que resultó ambiguo en la práctica.
+- **`gate_triggered(node, state)`**: variante de `_upstream_triggered` (que hace OR sobre TODOS los edges entrantes) que excluye edges provenientes de `_STRUCTURE_DATA_TYPES = ("bullish-ob","bearish-ob","swing-high","swing-low","atr","bollinger-bands")`. Necesario porque `stop-loss`/`take-profit`/`tranche-entry` ahora también reciben edges de referencia estructural (para la fórmula ATR) además de su edge de señal real — esos outputs estructurales son casi siempre "truthy" (lista/dict no vacío), así que el `_upstream_triggered` original los confundía con la señal disparándose. Aplicado solo a `StopLossExecutor`/`TakeProfitExecutor`/`TrancheEntryExecutor` — NO a `MarketOrderExecutor`/`LimitOrderExecutor`/`MaxOpenPositionsExecutor` (sin edges estructurales, cambiarlos habría sido riesgo sin beneficio).
+- **`TrancheEntryExecutor`** (`execution.py`, type_key `tranche-entry`): calcula 3 precios de tramo desde un Order Block conectado (Tranche1=`ob.top`, Tranche2=punto medio, Tranche3=`ob.bottom`), coloca 3 LIMIT reales (tamaños configurables, default 30/40/30) y guarda el grupo en `context_data["_tranche_groups"]`.
+- **`FractalKillSwitchExecutor`** (`risk.py`, reusa el `NodeDefinition` `fractal` ya existente en el fixture): lee `strategy.fractal`, una vez roto escribe `context_data["_kill_switch_triggered"]=True` de forma permanente (nunca se resetea); si `strategy.fractal is None` no bloquea nada.
+- **`SemesterRangeExecutor`/`YearlyRangeExecutor`** (`structure_htf.py`, nuevo archivo): high/low del semestre (H1 Ene-Jun/H2 Jul-Dic) o año calendario actual, sobre `resolve_df` con `timeframe="1d"`.
+- **`NumericThresholdExecutor`** (`strategy_logic.py`, type_key `numeric-threshold`): compara un campo numérico contra un umbral (`gte`/`lte`) o dos campos entre sí con tolerancia — el nodo de comparación que ya había quedado anotado como gap pendiente en Fase 5.
+- **`AtrExecutor`** + `IndicatorsAccessor.atr(length=14)` (`pandas_luarix`) y **`BullishDivergenceExecutor`/`BearishDivergenceExecutor`** (`classic.py`) — exponen como nodos ejecutables indicadores que ya existían en la librería pero sin executor.
+- **SL/TP dinámico real**: `_compute_exit_level` (`execution.py`) ganó las ramas `structure_atr` (buy: `min(ob.low, swing_low) - 0.5*ATR`; sell: `max(ob.high, swing_high) + 0.5*ATR`) y `bb50_target`, reemplazando el placeholder que hasta ahora caía silenciosamente al mismo cálculo por `%` sea cual sea la config (`sl_type`/`tp_type`) — simplificación ya documentada en Fase 3/5, ahora resuelta de verdad para este caso.
+
+### Dos bugs reales encontrados y arreglados vía backtest real (400 días, BTCUSDT, Postgres real) — no hipotéticos
+
+1. **Pyramiding sin límite**: primer intento mostró 12+ fills idénticos al mismo precio, balance cayendo a -108,922. Causa: `_open_positions_count`/`max-trades` solo cuenta posiciones **llenadas**, pero las 3 LIMIT de un tranche-entry pueden quedar pendientes muchos ticks antes de llenarse — durante esa ventana `max-trades` ve `count=0` y deja disparar rondas nuevas sin límite. Se probó primero agregar un nodo `max-trades` en serie (`score_gate → max_trades → entry_gate`) — el output fue **byte-idéntico** al de antes, confirmando que el gate basado en conteo de llenados no puede resolver esto por diseño. **Fix real**: guard directo en `TrancheEntryExecutor.execute()` — si `context_data["_tranche_groups"]` ya tiene un grupo vivo, no dispara una ronda nueva.
+2. **Ciclo atascado para siempre tras SL**: con solo el fix anterior, la estrategia disparó exactamente 1 ciclo en 400 días y nunca más — el cierre de ese ciclo fue por SL (no TP), y la lógica de cancelar-hermanas-y-resetear el grupo solo corría en la rama TP_HIT, dejando `_tranche_groups` permanentemente no vacío (bloqueando el guard del bug #1 para siempre). **Fix**: la limpieza (`cancel_order` de las hermanas pendientes + `del context["_tranche_groups"][key]`) ahora corre igual en TP_HIT y en SL_HIT (`paper_runner.py::_on_execution_report`). Simplificación deliberada frente al `all_closed`/red-de-seguridad más matizada del legacy Python/Pine (ver Fase 6) — elegida por robustez ("nunca se queda atascado") dado el alcance "núcleo real" acordado.
+
+**Verificación final** (backtest real 400 días, `run.pk=25`, ambos fixes juntos): 3 fills de ENTRY (0.0367/0.0504/0.0390 BTC — proporción 30/40/30 correcta) a 3 precios de tramo distintos entre 2025-11-21 y 2026-01-31, luego los 3 cerrados por SL compartido en el mismo precio (72975.90) — sin pyramiding, sin atasco, ciclo completo coherente de principio a fin. `check_node_catalog_consistency` confirmó 36/36 executors nuevos/actualizados registrados.
+
+### Grafo real: usuario `luis`, estrategia `IPDAFractals`
+
+Usuario real `security.User(username="luis", pk=2)` creado vía migración DEBUG-gated (mismo patrón que `luarix-dev` de fases previas). `Strategy(owner=luis, name="IPDAFractals")` + `WorkflowGraph` (18 nodos, 26 edges) implementando el scoring real de Luis (Equal Sweep +35, Order Block +25, Divergencia +20, Sobreventa/sobrecompra +15, BB50 Near-Lower +15, umbral ≥50) 100% con nodos genéricos (nuevos + ya existentes) — sin acoplar el motor de Django a `app/tradingview/smc_indicator.py`. **Esta `Strategy`/`WorkflowGraph`/usuario/`BrokerAccount`/`Fractal` son el entregable real pedido — NO se borran, a diferencia de la data sintética de verificación de fases anteriores.**
+
+### Frontend
+
+`getProviderCatalog`/`getIntervalCatalog` (Parte 1) ya apuntaban a Django antes de esta sesión (trabajo hecho en paralelo, verificado consistente: `hooks/useProviderCatalog.ts`, `hooks/useCachedCandles.ts`, `lib/luarix-workflow-api/client.ts`, `components/markets/chart/market-chart-workspace.tsx`). Código FastAPI-específico (`lib/luarix-api/client.ts`/`queries.ts`) confirmado eliminado, cero referencias residuales (grep).
+
+**Hallazgo importante para futuras sesiones**: el panel de catálogo de nodos del builder (`lib/builder-nodes.ts`) **NO es data-driven desde el `NodeDefinition` de Django** — es un array TS hardcodeado (`nodeDefinitions: NodeDefinition[]`, ~4000 líneas) que actúa como la única fuente de verdad para la paleta/render/modal de propiedades del builder visual. La suposición original del plan ("aparecen automáticamente, es data-driven") era incorrecta — quedaba marcada como "a confirmar" y, al confirmar, resultó falsa. Se agregaron a mano las 3 entradas que faltaban (`fractal`, `tranche-entry`, `numeric-threshold`) espejando params/opciones exactos del fixture Django (`semester-range`/`yearly-range`/`atr`/`bullish-divergence`/`bearish-divergence` ya habían sido agregados en paralelo antes de esta verificación). **Cualquier `NodeDefinition` nuevo en el backend a futuro necesita este mismo paso manual en `lib/builder-nodes.ts`** — no hay sincronización automática entre el fixture de Django y este catálogo del frontend; es una deuda de arquitectura conocida, no resuelta en esta pasada (reconectar el builder a un catálogo real vía API sigue fuera de alcance, ya documentado en Fase 5/6).
+
+`npx tsc --noEmit` y `eslint` limpios tras los cambios (los 17 errores/2 warnings de `eslint` son de `react-hooks/set-state-in-effect` en archivos preexistentes no tocados por esta sesión — `theme-toggle.tsx`, `carousel.tsx`, `use-mobile.ts`, `useAgentMode.ts`, `useAiModel.ts`, `useAiPanelOpen.ts`, `useMarketData.ts`, `useMarketSymbol.ts` — deuda técnica preexistente, no una regresión de esta pasada).
+
+### Segunda estrategia de `luis`, más simple, para smoke-tests rápidos: "BB Touch Simple"
+
+Por pedido explícito del usuario (backtestear el grafo de 18 nodos de IPDAFractals repetidas veces es lento, y lo que hace falta verificar rápido es "si el código funciona", no si la estrategia es rentable): segunda `Strategy`/`WorkflowGraph` real, también de `luis` (pk=38/graph pk=37, coexiste con IPDAFractals, no la reemplaza), con un solo indicador — 5 nodos: `on-candle(4h)` → `bollinger-bands(20,2)` → `numeric-threshold(near, tolerance=0.3%)` (precio toca banda inferior) → `max-trades(1)` → `{market-order, stop-loss(percent 2%), take-profit(percent 4%)}`.
+
+**Encontró un bug real de inmediato, en el primer intento (sin `max-trades`)**: exactamente el mismo patrón de pyramiding ya documentado y resuelto para `tranche-entry` en IPDAFractals — un `market-order` sin gate de conteo de posiciones dispara una orden nueva CADA VEZ que la señal es truthy, así que mientras el precio se mantiene cerca de la banda inferior durante varias velas seguidas, se apilan entradas sin límite (balance cayó a -39,393 en el log). Fix: agregar `max-trades(value=1)` en serie antes de `market-order`/`stop-loss`/`take-profit` — mismo patrón ya validado en Fase 5 (`señal periódica → max-trades → {market-order, stop-loss, take-profit}`). Con el gate, las entradas/salidas alternan correctamente, sin pyramiding.
+
+**Con el fix de `max-trades`, expuso una causa raíz más precisa de un bug YA CONOCIDO** (Fase 5, "log de capital negativo → número complejo" documentado arriba en la sección de Fase 5 gotchas): `BacktestStats.avg_monthly_return`/`.apr` (`backtesting/stats.py`, framework legacy en la RAÍZ del repo, cargado por ruta de archivo por colisión de nombre con la app Django `backtesting` — ver `paper_runner.py::_load_root_module` — y reusado deliberadamente "tal cual, sin tocarlo") hacen `ratio = final_capital / initial_capital` y luego `ratio ** (1/months)` — una potencia fraccionaria de un número NEGATIVO da un `complex` en Python, que revienta al guardarlo en el `FloatField` de Postgres.
+
+Causa raíz exacta (antes solo se sabía que "pyramiding sin límite" lo disparaba; ahora se confirmó un disparador mucho más amplio y común): `PaperBacktestRunner` alimenta `self.stats.update_capital(self.broker.get_balance()["USDT"], ...)` — es decir, **`final_capital` es el cash crudo (USDT), no el equity real** (cash + valor a mercado de cualquier posición abierta). Con un tamaño de posición cercano al 100% del capital (el default de `MarketOrderExecutor`/`FULL_POSITION_PERCENT`), CUALQUIER backtest que termine su ventana con una posición todavía abierta (no solo los que hacen pyramiding) va a reportar cash muy negativo aunque el equity real sea positivo — y de ahí el crash. Reproducido de nuevo en el backtest corto (60 días) de BB Touch Simple, con el gate de `max-trades` ya puesto y sin ningún pyramiding, solo por terminar la ventana con una posición abierta.
+
+**Decisión del usuario, confirmada explícitamente** (`AskUserQuestion`): dejarlo como bug conocido/documentado, NO tocar `backtesting/stats.py` (mantiene la convención ya establecida de no tocar el framework legacy reusado tal cual). El código de nodos nuevo (bollinger-bands, numeric-threshold, max-trades, market-order, stop-loss, take-profit) quedó confirmado correcto igualmente vía el log de ejecución real (20+ operaciones, entradas/salidas alternadas sin pyramiding, niveles de SL/TP matemáticamente correctos: -2%/+4% exactos sobre el precio de entrada) — el crash ocurre DESPUÉS, en la persistencia de estadísticas del framework legacy, no en la ejecución del grafo. Si en el futuro se decide arreglarlo, el fix mínimo sería: en `avg_monthly_return`/`apr`, si `ratio <= 0`, devolver un valor centinela (p. ej. `-100.0`) en vez de intentar la potencia fraccionaria — pero no se aplicó en esta pasada por decisión explícita del usuario.
+
+### Login real por usuario (Django JWT) reemplazando el gate compartido del frontend
+
+El usuario reportó no poder loguearse en el frontend con `luis`/`amina` (contraseñas reales, confirmadas correctas contra Django vía `authenticate()`). Causa real: el frontend tenía **dos mecanismos de auth desconectados** — (1) `app/login` validaba contra un único par usuario/password fijo en `.env` (`AUTH_USERNAME`/`AUTH_PASSWORD`, `lib/auth.ts::checkCredentials`, sin concepto de múltiples usuarios) y (2) por separado, `lib/luarix-workflow-api/auth.ts` se autenticaba en segundo plano SIEMPRE como el usuario fijo `luarix-dev`, sin importar quién pasara el gate. `luis`/`amina` nunca iban a funcionar en esa pantalla porque no la validaba en absoluto.
+
+**Fix**: login real conectado a Django, con dos cookies separadas — `luarix_session` (marcador HMAC existente, sigue gateando páginas vía `middleware.ts`, sin cambios) y `luarix_dj_refresh` (nueva, httpOnly, guarda el refresh token real de Django del usuario que inició sesión). `loginAction` (`app/login/actions.ts`) ahora llama `authenticateWithDjango()` (nuevo, `lib/auth.ts`) contra `POST /api/v1/auth/token/` con las credenciales reales tipeadas. Nuevo Route Handler `app/api/auth/access-token/route.ts` lee la cookie httpOnly y la cambia por un access token de corta vida vía `POST /api/v1/auth/token/refresh/`; `lib/luarix-workflow-api/auth.ts::fetchToken` ahora pide ese access token a la ruta local (mismo origen, sin CORS) en vez de autenticarse con el usuario `luarix-dev` fijo — se eliminó ese bootstrap por completo.
+
+**Detalle no obvio, importante para no repetir el error**: `SIMPLE_JWT` tiene `ROTATE_REFRESH_TOKENS=True` + `BLACKLIST_AFTER_ROTATION=True` (`settings.py:224`) — cada `POST /token/refresh/` devuelve un refresh token NUEVO y blacklistea el viejo. Esto significa: (a) la ruta `/api/auth/access-token` debe re-escribir la cookie con el refresh nuevo en CADA llamada, o la siguiente falla contra un token ya blacklisteado (verificado con un test real: reusar el mismo refresh dos veces da `401 Session expired` la segunda vez); (b) `logoutAction`'s blacklist best-effort debe hacer un refresh PRIMERO (para tener un access token válido, que `LogoutView` exige) y blacklistear el refresh NUEVO que ese refresh devuelve, no el viejo de la cookie — blacklistear el viejo sería un no-op porque ya está blacklisteado por la rotación misma.
+
+**Decisión de alcance confirmada con el usuario**: login real obligatorio en todos lados (dev local y cloud), sin atajo de bootstrap fijo para desarrollo — `middleware.ts` no se tocó (sigue sin gatear páginas fuera de `ENVIRONMENT=cloud`), pero como ya no hay bootstrap silencioso, cualquier hook que llame a la API ahora necesita que alguien haya pasado por `/login` de verdad primero, en dev local también.
+
+**Verificado** (sin navegador real disponible en este entorno — Playwright no estaba instalado/configurado — se verificó equivalentemente vía curl contra los servidores Django+Next.js reales corriendo): `POST /api/v1/auth/token/` 200 real para `luis` y `amina`; `/api/auth/access-token` da 401 sin cookie, 200+rotación con cookie válida; reusar un refresh ya rotado da 401 (`Session expired`); secuencia completa de logout (refresh → logout con el par rotado) confirmada contra Django real — el refresh queda blacklisteado (`"Token is blacklisted"` al reintentarlo). `npx tsc --noEmit` y `eslint` limpios.
+
+### Veredicto: ¿ya se puede borrar `fastapi_server`/`backtesting_api`?
+
+Los 2 bloqueadores documentados al final de Fase 6 quedan **cerrados**: `getProviders`/`getIntervals` migrado a Django (Parte 1), y la estrategia IPDA de `backtesting_api` tiene ahora una réplica real (núcleo + fixes de bugs conocidos) corriendo sobre el motor de grafos de Django (Parte 2), verificada end-to-end con datos reales. Decisión de borrar los servicios FastAPI legacy queda a criterio del usuario — no ejecutada en esta pasada (fuera del alcance pedido, que era "reemplazar", no "borrar").

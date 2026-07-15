@@ -1,0 +1,17 @@
+[Unit]
+Description=Nexora / Luarix Django Celery worker
+After=network.target redis.service
+
+[Service]
+Type=simple
+User=nexora
+Group=nexora
+WorkingDirectory=/opt/nexora-trading-framework/luarix_rest_api
+Environment="PATH=/opt/nexora-trading-framework/env/bin"
+EnvironmentFile=-/opt/nexora-trading-framework/.env
+ExecStart=/opt/nexora-trading-framework/env/bin/celery -A luarix_rest_api worker --loglevel=info
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

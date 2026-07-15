@@ -39,12 +39,19 @@ load_dotenv()
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-a_joea8xwjijx@euaajelo4_6z&(-9!uui_r4g_9drbnrxru9c"
+# Fallback solo para dev local -- en cualquier deploy real DJANGO_SECRET_KEY
+# debe venir del entorno.
+SECRET_KEY = os.environ.get(
+    "DJANGO_SECRET_KEY",
+    "django-insecure-a_joea8xwjijx@euaajelo4_6z&(-9!uui_r4g_9drbnrxru9c",
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.environ.get("DJANGO_DEBUG", "True") == "True"
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'vps-3166e0d2.vps.ovh.net', '51.255.164.10']
+ALLOWED_HOSTS = os.environ.get(
+    "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"
+).split(",")
 
 
 # Application definition
@@ -62,18 +69,23 @@ INSTALLED_APPS = [
     'rest_framework.authtoken',
     'rest_framework_simplejwt',
     'rest_framework_simplejwt.token_blacklist',
+    'drf_spectacular',
     'corsheaders',
     'django_filters',
     'django_celery_beat',
+    'django_celery_results',
     'psql_partition',
     'storages',
 
     # Local Apps
     "core",
     "backtesting",
+    "billing",
     "brokers",
+    "copytrading",
     "indicators",
     "marketdata",
+    "marketplace",
     "security",
     "strategies",
     "workflows",
@@ -84,6 +96,7 @@ AUTH_USER_MODEL = "security.User"
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -182,12 +195,24 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 SITE_ID = 1
 
-CSRF_TRUSTED_ORIGINS = [  
-    "https://luarix.com",
-    "https://www.luarix.com",
-    "https://luarix.es",
-    "https://www.luarix.es",
-]
+# Fallback = los dominios reales actuales, solo para no romper el deploy hoy
+# si la env var no está seteada -- en cualquier deploy nuevo debe venir de
+# DJANGO_CSRF_TRUSTED_ORIGINS.
+CSRF_TRUSTED_ORIGINS = os.environ.get(
+    "DJANGO_CSRF_TRUSTED_ORIGINS",
+    "https://luarix.com,https://www.luarix.com,https://luarix.es,https://www.luarix.es",
+).split(",")
+
+# Clave de cifrado en reposo para EncryptedCharField (core/fields.py) --
+# BrokerAccount.api_key/api_secret/api_passphrase. Fallback fijo SOLO para
+# dev (DEBUG=True); en producción debe ser un Fernet.generate_key() real
+# provisto por env var -- ver docs/plans/bugs.md.
+FIELD_ENCRYPTION_KEY = os.environ.get(
+    "FIELD_ENCRYPTION_KEY",
+    "UJL2bwQOEqOPOfgQuoQnZAtibmZZioCJplIm5pXcq0s=" if DEBUG else "",
+)
+if not DEBUG and not FIELD_ENCRYPTION_KEY:
+    raise RuntimeError("FIELD_ENCRYPTION_KEY es obligatorio cuando DEBUG=False")
 
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
@@ -195,15 +220,22 @@ SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 DJANGO_NOTIFICATIONS_CONFIG = { 'USE_JSONFIELD': True}
 
 
+# Clave de firma JWT separada de SECRET_KEY -- rotar SECRET_KEY (django
+# sessions/CSRF) ya no invalida todos los tokens JWT emitidos, y viceversa.
+# Fallback = SECRET_KEY solo para no romper dev local si no está seteada.
+JWT_SIGNING_KEY = os.environ.get("JWT_SIGNING_KEY", SECRET_KEY)
+
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=2),
+    # Credenciales de broker reales de por medio -- tokens de acceso de corta
+    # vida, refresh semanal con rotación+blacklist (ya activo abajo).
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=1),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
     'UPDATE_LAST_LOGIN': True,
 
     'ALGORITHM': 'HS256',
-    'SIGNING_KEY': SECRET_KEY,
+    'SIGNING_KEY': JWT_SIGNING_KEY,
     'VERIFYING_KEY': None,
     'AUDIENCE': None,
     'ISSUER': None,
@@ -222,7 +254,12 @@ SIMPLE_JWT = {
 }
 
 CORS_ALLOW_CREDENTIALS = True
-CORS_ORIGIN_ALLOW_ALL = True
+# CORS_ORIGIN_ALLOW_ALL era inerte de todas formas (CorsMiddleware no estaba
+# en MIDDLEWARE, ver arriba) -- ahora que sí corre, se reemplaza por una
+# allowlist real env-driven en vez de "permitir cualquier origen".
+CORS_ALLOWED_ORIGINS = os.environ.get(
+    "CORS_ALLOWED_ORIGINS", "http://localhost:3000"
+).split(",")
 CORS_ALLOW_HEADERS = [
     'content-type',
     'authorization',
@@ -267,7 +304,21 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.AllowAny',
         #'rest_framework.permissions.IsAuthenticated'
-    ]
+    ],
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    # Solo el scope "auth" tiene rate real hoy -- lo aplican explícitamente
+    # ThrottledTokenObtainPairView/ThrottledTokenRefreshView/LogoutView
+    # (security/viewsets/token.py), no un throttle global por defecto.
+    'DEFAULT_THROTTLE_RATES': {
+        'auth': '10/min',
+    },
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Luarix / Nexora Trading API',
+    'DESCRIPTION': 'API de estrategias, backtesting, indicadores/SMC y ejecución por nodos.',
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
 }
 
 STRING_DATETIME_FORMAT = '%d-%m-%Y %H:%M'
@@ -285,7 +336,17 @@ STORAGES = {
             "bucket_name": "luarix-backend-server",
             "endpoint_url": "https://eekzoconbnecgwafxron.storage.supabase.co/storage/v1/s3",
             "region_name": "eu-central-1",
-            "querystring_auth": False,
+            # El bucket de Supabase no está marcado como público -- una URL
+            # sin firmar (querystring_auth=False) devuelve 403 al pedirla
+            # directamente (verificado con curl). Con querystring_auth=True,
+            # django-storages firma la URL con las credenciales de arriba
+            # (probado con boto3.generate_presigned_url: 200 OK) sin tocar
+            # la configuración del bucket en Supabase. querystring_expire en
+            # 24h (default de django-storages es 1h) para que un avatar
+            # mostrado en una pestaña abierta por horas no se rompa entre
+            # refetches del cliente.
+            "querystring_auth": True,
+            "querystring_expire": 86400,
             "file_overwrite": False
         },
     },

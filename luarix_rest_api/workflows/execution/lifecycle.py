@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from django.utils import timezone
+
+from indicators.models import DetectionRun, DetectionRunStatus
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.validation import validate_for_deploy
 from workflows.models import (
@@ -71,9 +74,15 @@ def resume(graph: "WorkflowGraph", performed_by=None) -> list[str]:
 def stop(graph: "WorkflowGraph", performed_by=None) -> None:
     """Vuelve a DRAFT y cierra `active_run` (SUCCESS) — a diferencia de
     `pause`, esto sí termina la corrida: un `deploy()` posterior arranca un
-    `active_run` nuevo, con contexto vacío."""
+    `active_run` nuevo, con contexto vacío. Los DetectionRun (elementos SMC
+    persistidos, ver indicator_persistence.py) de este run se cierran acá
+    también, mismo momento — `pause()` no los toca, igual que no toca
+    `active_run`."""
     if graph.active_run_id is not None:
         WorkflowEngine(graph).finish_run(graph.active_run)
+        DetectionRun.objects.filter(
+            workflow_run=graph.active_run, status=DetectionRunStatus.RUNNING
+        ).update(status=DetectionRunStatus.SUCCESS, finished_at=timezone.now())
         graph.active_run = None
     graph.status = WorkflowGraphStatus.DRAFT
     graph.save(update_fields=["status", "active_run"])

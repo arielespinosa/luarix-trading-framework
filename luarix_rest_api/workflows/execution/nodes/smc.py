@@ -2,6 +2,7 @@ import pandas_luarix  # noqa: F401  (import registra el accessor df.smc)
 
 from workflows.execution.base import NodeExecutor
 from workflows.execution.nodes._shared import records as _records
+from workflows.execution.nodes._shared import resolve_df
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
@@ -12,9 +13,9 @@ class EqualHighExecutor(NodeExecutor):
     context_key = "equal_levels"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        groups = state.df.smc.equal_high()
+        groups = resolve_df(node, state).smc.equal_high()
         output = [record for group in groups for record in _records(group)]
-        return NodeExecutionResult(output=output, context_key=self.context_key)
+        return NodeExecutionResult(output=output, context_key=self.context_key, groups=groups)
 
 
 @register_executor
@@ -23,9 +24,9 @@ class EqualLowExecutor(NodeExecutor):
     context_key = "equal_levels"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        groups = state.df.smc.equal_low()
+        groups = resolve_df(node, state).smc.equal_low()
         output = [record for group in groups for record in _records(group)]
-        return NodeExecutionResult(output=output, context_key=self.context_key)
+        return NodeExecutionResult(output=output, context_key=self.context_key, groups=groups)
 
 
 @register_executor
@@ -34,7 +35,7 @@ class BullishOrderBlockExecutor(NodeExecutor):
     context_key = "order_blocks"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = state.df.smc.bullish_order_block()
+        df = resolve_df(node, state).smc.bullish_order_block()
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 
@@ -44,7 +45,7 @@ class BearishOrderBlockExecutor(NodeExecutor):
     context_key = "order_blocks"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = state.df.smc.bearish_order_block()
+        df = resolve_df(node, state).smc.bearish_order_block()
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 
@@ -55,7 +56,8 @@ class SwingHighExecutor(NodeExecutor):
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         length = int(node.config.get("lookback", 50))
-        return NodeExecutionResult(output=_records(state.df.smc.swing_high(length=length)), context_key=self.context_key)
+        df = resolve_df(node, state).smc.swing_high(length=length)
+        return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 
 @register_executor
@@ -65,7 +67,8 @@ class SwingLowExecutor(NodeExecutor):
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         length = int(node.config.get("lookback", 50))
-        return NodeExecutionResult(output=_records(state.df.smc.swing_low(length=length)), context_key=self.context_key)
+        df = resolve_df(node, state).smc.swing_low(length=length)
+        return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 
 @register_executor
@@ -74,7 +77,7 @@ class BosExecutor(NodeExecutor):
     context_key = "structure_events"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = state.df.smc.bos_choch()
+        df = resolve_df(node, state).smc.bos_choch()
         return NodeExecutionResult(output=_records(df[df["structure_type"] == "BOS"]), context_key=self.context_key)
 
 
@@ -84,7 +87,7 @@ class ChochExecutor(NodeExecutor):
     context_key = "structure_events"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = state.df.smc.bos_choch()
+        df = resolve_df(node, state).smc.bos_choch()
         return NodeExecutionResult(output=_records(df[df["structure_type"] == "CHOCH"]), context_key=self.context_key)
 
 
@@ -94,7 +97,8 @@ class LiquiditySweepExecutor(NodeExecutor):
     context_key = "liquidity_sweeps"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        return NodeExecutionResult(output=_records(state.df.smc.liquidity_sweep()), context_key=self.context_key)
+        df = resolve_df(node, state).smc.liquidity_sweep()
+        return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 
 @register_executor
@@ -103,7 +107,7 @@ class FvgBullishExecutor(NodeExecutor):
     context_key = "fair_value_gaps"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = state.df.smc.fair_value_gaps()
+        df = resolve_df(node, state).smc.fair_value_gaps()
         return NodeExecutionResult(output=_records(df[df["direction"] == 1]), context_key=self.context_key)
 
 
@@ -113,5 +117,5 @@ class FvgBearishExecutor(NodeExecutor):
     context_key = "fair_value_gaps"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = state.df.smc.fair_value_gaps()
+        df = resolve_df(node, state).smc.fair_value_gaps()
         return NodeExecutionResult(output=_records(df[df["direction"] == -1]), context_key=self.context_key)

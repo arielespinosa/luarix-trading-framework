@@ -1,0 +1,21 @@
+[Unit]
+Description=Nexora / Luarix Django API (Daphne, ASGI -- Channels/WebSocket)
+After=network.target
+
+[Service]
+Type=simple
+User=nexora
+Group=nexora
+WorkingDirectory=/opt/nexora-trading-framework/luarix_rest_api
+Environment="PATH=/opt/nexora-trading-framework/env/bin"
+# python-dotenv ya carga esta misma ruta al arrancar Django (settings.py
+# busca ".env" hacia arriba desde su propio archivo) -- esta linea es
+# redundante para Django en si, pero asegura que systemd tambien vea las
+# variables si algo las lee antes de que Django termine de arrancar.
+EnvironmentFile=-/opt/nexora-trading-framework/.env
+ExecStart=/opt/nexora-trading-framework/env/bin/daphne -b 127.0.0.1 -p 8001 luarix_rest_api.asgi:application
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

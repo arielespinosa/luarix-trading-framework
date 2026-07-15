@@ -21,6 +21,7 @@ TERMINAL_STATUSES = {BacktestRunStatus.COMPLETED, BacktestRunStatus.FAILED, Back
 class BacktestRunViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     http_method_names = ["get", "post", "head", "options"]
+    filterset_fields = ["strategy"]
 
     def get_queryset(self):
         return BacktestRun.objects.filter(owner=self.request.user).order_by("-created_at")

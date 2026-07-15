@@ -1,15 +1,26 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone as dt_timezone
 
 import pandas as pd
 from app.brokers.binance import BinanceBroker
+from app.brokers.bitunix import BitunixBroker
 from app.brokers.market_data.provider import DataFormat
+from django.utils import timezone as dj_timezone
 
 from brokers.models import BrokerAccount
 from core.choices import TIMEFRAME_PANDAS_FREQ
 from marketdata.models import Candle
 from marketdata.partition_utils import ensure_partition_exists, partition_key
+
+
+def _aware(dt: datetime) -> datetime:
+    """El frontend manda rangos mezclados (`start` sin offset -- naive --,
+    `end` con "Z" -- aware, ej. `normalizeEndDate()`) — `pd.date_range()`
+    revienta con `TypeError: Start and end cannot both be tz-aware with
+    different timezones` si uno es naive y el otro no. Normaliza ambos a UTC
+    (mismo `TIME_ZONE`/`USE_TZ` del proyecto) antes de usarlos."""
+    return dj_timezone.make_aware(dt, dt_timezone.utc) if dj_timezone.is_naive(dt) else dt
 
 
 def _group_contiguous(missing_times: list[datetime], freq: str) -> list[tuple[datetime, datetime]]:
@@ -67,6 +78,7 @@ def ensure_coverage(broker_account: BrokerAccount, symbol: str, timeframe: str, 
     if broker_account.broker_id == "PAPER":
         return
 
+    start, end = _aware(start), _aware(end)
     freq = TIMEFRAME_PANDAS_FREQ[timeframe]
     expected = pd.date_range(start=start, end=end, freq=freq)
     existing = set(
@@ -78,7 +90,18 @@ def ensure_coverage(broker_account: BrokerAccount, symbol: str, timeframe: str, 
     if not missing:
         return
 
-    broker = BinanceBroker(api_key=broker_account.api_key, api_secret=broker_account.api_secret, testnet=broker_account.testnet)
+    # Antes esto instanciaba SIEMPRE BinanceBroker sin mirar broker_account.broker_id
+    # -- una BrokerAccount de Bitunix (u otro proveedor) traía datos de Binance por
+    # error. NOTA: BitunixMarketDataProvider.get_historical_candles() ignora
+    # start/end (solo devuelve las últimas N velas, ver app/brokers/market_data/
+    # bitunix.py) -- limitación real de esa integración, no se resuelve acá.
+    if broker_account.broker_id == "BINANCE":
+        broker = BinanceBroker(api_key=broker_account.api_key, api_secret=broker_account.api_secret, testnet=broker_account.testnet)
+    elif broker_account.broker_id == "BITUNIX":
+        broker = BitunixBroker(api_key=broker_account.api_key, api_secret=broker_account.api_secret)
+    else:
+        raise NotImplementedError(f"ensure_coverage no soporta el proveedor '{broker_account.broker_id}' todavía")
+
     for gap_start, gap_end in _group_contiguous(missing, freq):
         df = broker.market_data_provider.get_historical_candles(
             symbol, interval=timeframe, start=gap_start, end=gap_end, format=DataFormat.OHLCV
@@ -92,6 +115,7 @@ def get_history(symbol: str, timeframe: str, start: datetime, end: datetime, pro
     es opcional (filtra por `symbol` solo si se omite) pero recomendado: con
     él, Postgres poda directo a la partición del símbolo en vez de escanear
     todas las particiones."""
+    start, end = _aware(start), _aware(end)
     filters = {"interval_code": timeframe, "time__range": (start, end)}
     if provider:
         filters["provider_symbol"] = partition_key(provider, symbol)

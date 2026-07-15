@@ -1,5 +1,6 @@
 import os
 
+from django.conf import settings
 from django.db import migrations
 
 # Cuenta "del sistema" para que el cache de velas (marketdata.CandleViewSet)
@@ -15,6 +16,9 @@ ACCOUNT_NAME = "system-binance"
 
 
 def seed_system_binance_account(apps, schema_editor):
+    if not settings.DEBUG:
+        # Nunca sembrar credenciales reales de Binance fuera de dev.
+        return
     User = apps.get_model("security", "User")
     BrokerAccount = apps.get_model("brokers", "BrokerAccount")
 

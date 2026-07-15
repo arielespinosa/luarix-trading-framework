@@ -1696,9 +1696,26 @@
           "label": "Output"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "timeframe",
+          "label": "Timeframe",
+          "type": "select",
+          "default": "1d",
+          "options": [
+            {
+              "label": "1 day",
+              "value": "1d"
+            },
+            {
+              "label": "1 week",
+              "value": "1w"
+            }
+          ]
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -1718,9 +1735,26 @@
           "label": "Output"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "timeframe",
+          "label": "Timeframe",
+          "type": "select",
+          "default": "1d",
+          "options": [
+            {
+              "label": "1 day",
+              "value": "1d"
+            },
+            {
+              "label": "1 week",
+              "value": "1w"
+            }
+          ]
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -1779,7 +1813,7 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -2092,7 +2126,7 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -2178,7 +2212,7 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -2348,7 +2382,7 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -2755,9 +2789,44 @@
           "label": "Output"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "length",
+          "label": "Pivot Length",
+          "type": "number",
+          "default": 5
+        },
+        {
+          "key": "source",
+          "label": "Source",
+          "type": "select",
+          "default": "slow_k",
+          "options": [
+            {
+              "label": "Stochastic Slow K",
+              "value": "slow_k"
+            },
+            {
+              "label": "Stochastic Fast D",
+              "value": "fast_d"
+            }
+          ]
+        },
+        {
+          "key": "stochastic_length",
+          "label": "Stochastic Length",
+          "type": "number",
+          "default": 14
+        },
+        {
+          "key": "stochastic_d_length",
+          "label": "Stochastic D Length",
+          "type": "number",
+          "default": 3
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -2786,9 +2855,44 @@
           "label": "Output"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "length",
+          "label": "Pivot Length",
+          "type": "number",
+          "default": 5
+        },
+        {
+          "key": "source",
+          "label": "Source",
+          "type": "select",
+          "default": "slow_k",
+          "options": [
+            {
+              "label": "Stochastic Slow K",
+              "value": "slow_k"
+            },
+            {
+              "label": "Stochastic Fast D",
+              "value": "fast_d"
+            }
+          ]
+        },
+        {
+          "key": "stochastic_length",
+          "label": "Stochastic Length",
+          "type": "number",
+          "default": 14
+        },
+        {
+          "key": "stochastic_d_length",
+          "label": "Stochastic D Length",
+          "type": "number",
+          "default": 3
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -4242,7 +4346,7 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -4454,6 +4558,18 @@
         {
           "id": "c",
           "label": "Input C"
+        },
+        {
+          "id": "d",
+          "label": "Input D"
+        },
+        {
+          "id": "e",
+          "label": "Input E"
+        },
+        {
+          "id": "f",
+          "label": "Input F"
         }
       ],
       "outputs": [
@@ -4464,7 +4580,80 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "numeric-threshold",
+    "fields": {
+      "label": "Numeric Threshold",
+      "category": "strategy",
+      "tier": "advanced",
+      "icon": "Filter01Icon",
+      "description": "Compara un valor numerico (o una clave de un indicador conectado) contra un umbral, o dos claves entre si dentro de una tolerancia.",
+      "summary_key": "comparator",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Output"
+        }
+      ],
+      "params": [
+        {
+          "key": "field",
+          "label": "Field",
+          "type": "text",
+          "default": ""
+        },
+        {
+          "key": "comparator",
+          "label": "Comparator",
+          "type": "select",
+          "default": "gte",
+          "options": [
+            {
+              "label": ">= threshold",
+              "value": "gte"
+            },
+            {
+              "label": "<= threshold",
+              "value": "lte"
+            },
+            {
+              "label": "near reference field",
+              "value": "near"
+            }
+          ]
+        },
+        {
+          "key": "threshold",
+          "label": "Threshold",
+          "type": "number",
+          "default": 0
+        },
+        {
+          "key": "reference_field",
+          "label": "Reference Field",
+          "type": "text",
+          "default": ""
+        },
+        {
+          "key": "tolerance_pct",
+          "label": "Tolerance",
+          "type": "number",
+          "default": 0.5,
+          "unit": "%"
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": true
     }
   },
   {
@@ -5377,7 +5566,7 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   },
   {
@@ -5801,6 +5990,84 @@
               "value": "large-dashed"
             }
           ]
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": true
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "tranche-entry",
+    "fields": {
+      "label": "Tranche Entry",
+      "category": "execution",
+      "tier": "advanced",
+      "icon": "Layers01Icon",
+      "description": "Entrada partida en tramos (30/40/30 por defecto) sobre los niveles de un Order Block conectado -- coloca varias ordenes LIMIT reales y cancela las que sigan pendientes en cuanto una toque su Take Profit.",
+      "summary_key": "",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Output"
+        }
+      ],
+      "params": [
+        {
+          "key": "tranches",
+          "label": "Tranche Percents",
+          "type": "text",
+          "default": "30,40,30"
+        },
+        {
+          "key": "sl_type",
+          "label": "Stop Loss Type",
+          "type": "select",
+          "default": "structure_atr",
+          "options": [
+            {
+              "label": "Structure + ATR",
+              "value": "structure_atr"
+            },
+            {
+              "label": "Percent",
+              "value": "percent"
+            }
+          ]
+        },
+        {
+          "key": "sl_value",
+          "label": "Stop Loss Value",
+          "type": "number",
+          "default": 2
+        },
+        {
+          "key": "tp_type",
+          "label": "Take Profit Type",
+          "type": "select",
+          "default": "bb50_target",
+          "options": [
+            {
+              "label": "BB50 Target",
+              "value": "bb50_target"
+            },
+            {
+              "label": "Percent",
+              "value": "percent"
+            }
+          ]
+        },
+        {
+          "key": "tp_value",
+          "label": "Take Profit Value",
+          "type": "number",
+          "default": 6
         }
       ],
       "dynamic_inputs": null,
@@ -10146,7 +10413,7 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": true
     }
   }
 ]

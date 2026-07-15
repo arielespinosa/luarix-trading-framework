@@ -4,6 +4,7 @@ import pandas as pd
 from app.core.models.market import Candle
 
 from workflows.execution.engine import WorkflowEngine
+from workflows.execution.indicator_persistence import persist_smc_elements
 from workflows.execution.log_utils import curate_and_append_logs
 from workflows.models import WorkflowGraph, WorkflowGraphStatus, WorkflowRun, WorkflowRunMode
 
@@ -20,7 +21,8 @@ def dispatch_manual(graph: WorkflowGraph, tick: Candle, df: pd.DataFrame) -> Wor
 
     engine = WorkflowEngine(graph)
     run = graph.active_run or engine.start_run(WorkflowRunMode.MANUAL)
-    engine.execute(run, trigger, tick, df)
+    state = engine.execute(run, trigger, tick, df)
+    persist_smc_elements(run, state, owner=graph.strategy.owner)
     curate_and_append_logs(run, graph.strategy, "logs")
     if graph.active_run_id is None:
         engine.finish_run(run)
@@ -45,7 +47,8 @@ def dispatch_candle(tick: Candle, df: pd.DataFrame) -> list[WorkflowRun]:
         for node in graph.nodes.filter(type_id="on-candle"):
             configured_timeframe = str(node.config.get("timeframe", "")).lower()
             if configured_timeframe == tick.timeframe.lower():
-                engine.execute(graph.active_run, node, tick, df)
+                state = engine.execute(graph.active_run, node, tick, df)
+                persist_smc_elements(graph.active_run, state, owner=graph.strategy.owner)
                 curate_and_append_logs(graph.active_run, graph.strategy, "logs")
                 runs.append(graph.active_run)
 

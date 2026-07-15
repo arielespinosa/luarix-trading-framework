@@ -50,15 +50,25 @@ class SwingConfig(OwnedModel, TimestampedModel):
 
 
 class Swing(IndicatorElementBase):
-    """Mirror de Pivot (app/tradingview/types.py)."""
+    """Mirror de Pivot (app/tradingview/types.py). `previous_level`/
+    `swing_type` no tienen fuente en el motor real (pandas_luarix, que no
+    clasifica HH/HL/LH/LL) — se derivan en workflows/execution/
+    indicator_persistence.py consultando el Swing anterior del mismo lado ya
+    persistido; quedan en None para el primer swing de ese lado."""
 
     level = models.FloatField()
-    previous_level = models.FloatField()
+    previous_level = models.FloatField(null=True, blank=True)
     crossed = models.BooleanField(default=False)
     bar_index = models.IntegerField()
     timestamp = models.DateTimeField(null=True, blank=True)
     swing_type = models.CharField(max_length=2, choices=SwingTypeChoices.choices, null=True, blank=True)
+    # Discriminador confiable high/low (swing_type puede quedar None) — ver
+    # docstring de arriba y indicator_persistence.py.
+    is_high = models.BooleanField(null=True, blank=True)
     config = models.ForeignKey(SwingConfig, null=True, blank=True, on_delete=models.SET_NULL, related_name="swings")
+
+    class Meta(IndicatorElementBase.Meta):
+        unique_together = [("detection_run", "timestamp", "is_high")]
 
     def __str__(self):
         return f"Swing({self.swing_type}@{self.level})"
@@ -84,6 +94,9 @@ class StructureEvent(IndicatorElementBase):
     internal = models.BooleanField(default=False)
     broken_time = models.DateTimeField(null=True, blank=True)
     config = models.ForeignKey(StructureConfig, null=True, blank=True, on_delete=models.SET_NULL, related_name="structure_events")
+
+    class Meta(IndicatorElementBase.Meta):
+        unique_together = [("detection_run", "broken_time", "direction")]
 
     def __str__(self):
         return f"{self.structure}@{self.broken_price}"
@@ -114,6 +127,9 @@ class OrderBlock(IndicatorElementBase):
     mitigated = models.BooleanField(default=False)
     config = models.ForeignKey(OrderBlockConfig, null=True, blank=True, on_delete=models.SET_NULL, related_name="order_blocks")
 
+    class Meta(IndicatorElementBase.Meta):
+        unique_together = [("detection_run", "timestamp")]
+
     def __str__(self):
         return f"OrderBlock({self.top}/{self.bottom})"
 
@@ -132,15 +148,25 @@ class LiquiditySweepConfig(OwnedModel, TimestampedModel):
         return self.name or f"LiquiditySweepConfig(length={self.length})"
 
 
+class SweptLevelTypeChoices(models.TextChoices):
+    """Set cerrado confirmado contra el motor real (pandas_luarix.smc.accessor.SMCAccessor.liquidity_sweep)."""
+
+    SWING_HIGH = "swing_high", "Swing High"
+    SWING_LOW = "swing_low", "Swing Low"
+    EQUAL_HIGH = "equal_high", "Equal High"
+    EQUAL_LOW = "equal_low", "Equal Low"
+
+
 class LiquiditySweep(IndicatorElementBase):
     swept_level = models.FloatField()
-    # TODO: confirmar el set exacto de valores contra el motor (pandas_luarix) antes de
-    # convertir esto en un CharField con choices= fijo.
-    swept_level_type = models.CharField(max_length=32)
+    swept_level_type = models.CharField(max_length=16, choices=SweptLevelTypeChoices.choices)
     direction = models.IntegerField(choices=DirectionChoices.choices)
     bar_index = models.IntegerField()
     timestamp = models.DateTimeField(null=True, blank=True)
     config = models.ForeignKey(LiquiditySweepConfig, null=True, blank=True, on_delete=models.SET_NULL, related_name="liquidity_sweeps")
+
+    class Meta(IndicatorElementBase.Meta):
+        unique_together = [("detection_run", "timestamp", "direction", "swept_level_type")]
 
     def __str__(self):
         return f"LiquiditySweep({self.swept_level_type}@{self.swept_level})"
@@ -167,6 +193,9 @@ class FairValueGap(IndicatorElementBase):
     filled = models.BooleanField(default=False)
     left_time = models.DateTimeField(null=True, blank=True)
     config = models.ForeignKey(FairValueGapConfig, null=True, blank=True, on_delete=models.SET_NULL, related_name="fair_value_gaps")
+
+    class Meta(IndicatorElementBase.Meta):
+        unique_together = [("detection_run", "left_time", "direction")]
 
     def __str__(self):
         return f"FVG({self.top}/{self.bottom})"
@@ -196,6 +225,9 @@ class EqualLevel(IndicatorElementBase):
     second_time = models.DateTimeField(null=True, blank=True)
     mitigated = models.BooleanField(default=False)
     config = models.ForeignKey(EqualLevelConfig, null=True, blank=True, on_delete=models.SET_NULL, related_name="equal_levels")
+
+    class Meta(IndicatorElementBase.Meta):
+        unique_together = [("detection_run", "first_time", "second_time")]
 
     def __str__(self):
         return f"EqualLevel({'EQL' if self.bullish else 'EQH'}@{self.price})"

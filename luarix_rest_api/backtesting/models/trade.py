@@ -32,6 +32,14 @@ class Trade(TimestampedModel):
     pnl = models.FloatField(null=True, blank=True)
     pnl_pct = models.FloatField(null=True, blank=True)
     hold_duration = models.DurationField(null=True, blank=True)
+    # Qué nodo del grafo (market-order/limit-order) originó este trade, y una
+    # copia del contexto (WorkflowRun.context_data) en el instante de la
+    # señal — ver PaperBacktestRunner._track_entry_nodes/_on_execution_report.
+    # SET_NULL (no CASCADE): borrar el nodo no debe borrar el historial ya cerrado.
+    entry_node = models.ForeignKey(
+        "workflows.WorkflowNode", null=True, blank=True, on_delete=models.SET_NULL, related_name="trades"
+    )
+    signal_snapshot = models.JSONField(default=dict, blank=True)
 
     class Meta:
         unique_together = ("backtest_run", "entry_id")
@@ -42,7 +50,11 @@ class Trade(TimestampedModel):
 
 class TradeEventType(models.TextChoices):
     """Mirror de los eventos que hoy escribe TradeJournal (trade_journal.py) como
-    JSON anidado — aquí relacional para poder consultarlos."""
+    JSON anidado — aquí relacional para poder consultarlos. NOTA: ese
+    trade_journal.py (raíz del repo) es del pipeline LEGACY (contexts.py/
+    pipeline.py), no de PaperBacktestRunner (el runner real que genera Trade
+    hoy) — las filas de este modelo se poblan desde PaperBacktestRunner
+    directamente, no desde ese script legacy."""
 
     SIGNAL = "SIGNAL", "Signal"
     FILL = "FILL", "Fill"

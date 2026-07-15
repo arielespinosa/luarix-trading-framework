@@ -35,6 +35,20 @@ class DetectionRun(OwnedModel, TimestampedModel):
     finished_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=10, choices=DetectionRunStatus.choices, default=DetectionRunStatus.SUCCESS)
     error_message = models.TextField(blank=True)
+    # Un solo DetectionRun reusado por (workflow_run, source_node) durante
+    # toda la vida de un despliegue en vivo (mismo ciclo de vida que
+    # WorkflowGraph.active_run) — null=True en ambos para no romper el caso
+    # de uso original (cálculo puntual sin pasar por workflows). Ver
+    # workflows/execution/indicator_persistence.py.
+    workflow_run = models.ForeignKey(
+        "workflows.WorkflowRun", null=True, blank=True, on_delete=models.CASCADE, related_name="detection_runs"
+    )
+    source_node = models.ForeignKey(
+        "workflows.WorkflowNode", null=True, blank=True, on_delete=models.CASCADE, related_name="detection_runs"
+    )
+
+    class Meta:
+        unique_together = [("workflow_run", "source_node")]
 
     def __str__(self):
         return f"{self.indicator_key}:{self.symbol}:{self.timeframe}@{self.started_at:%Y-%m-%d %H:%M}"

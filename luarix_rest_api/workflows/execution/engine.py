@@ -40,13 +40,17 @@ class WorkflowEngine:
             graph=self.graph, run_mode=run_mode, status=WorkflowRunStatus.RUNNING, started_at=timezone.now()
         )
 
-    def execute(self, run: WorkflowRun, trigger_node: WorkflowNode, tick: Candle, df: pd.DataFrame, broker: Broker | None = None) -> None:
+    def execute(self, run: WorkflowRun, trigger_node: WorkflowNode, tick: Candle, df: pd.DataFrame, broker: Broker | None = None) -> ExecutionState:
         """Una pasada: sub-red alcanzable desde `trigger_node`, sobre un `run`
         ya existente — muta `run.context_data` in-place (con su propio save
         al final) y agrega NodeExecutionLog. No crea ni cierra el WorkflowRun.
         `broker` (opcional) es el PaperBroker de un backtest — lo necesitan
         los nodos de ejecución (market-order/etc.) para colocar órdenes
-        reales; en despliegues en vivo/dispatch manual todavía no aplica."""
+        reales; en despliegues en vivo/dispatch manual todavía no aplica.
+        Devuelve el ExecutionState de esta pasada (antes no devolvía nada;
+        dispatch.py lo usa para persistir elementos SMC detectados, ver
+        indicator_persistence.py — runner.py/paper_runner.py, backtest,
+        siguen ignorando el retorno)."""
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker)
 
         db_edges = list(self.graph.edges.all())
@@ -82,6 +86,7 @@ class WorkflowEngine:
                 continue
 
             state.node_outputs[node.pk] = result
+            state.executed_nodes[node.pk] = node
             NodeExecutionLog.objects.create(
                 run=run, node=node, status=NodeExecutionLogStatus.SUCCESS,
                 output=self._safe_output(result.output), tick_time=tick.open_time,
@@ -98,6 +103,7 @@ class WorkflowEngine:
                             bucket.append(result.output)
 
         run.save(update_fields=["context_data"])
+        return state
 
     def finish_run(self, run: WorkflowRun) -> None:
         run.status = WorkflowRunStatus.SUCCESS

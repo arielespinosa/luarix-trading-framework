@@ -1,16 +1,18 @@
 from django.db import models
 
 from brokers.models.broker import Broker
+from core.fields import EncryptedCharField
 from core.models import OwnedModel, TimestampedModel
 
 
 class BrokerAccount(OwnedModel, TimestampedModel):
     broker = models.ForeignKey(Broker, on_delete=models.PROTECT, related_name="accounts", db_column="broker")
     name = models.CharField(max_length=64)
-    # TODO: cifrar api_key/api_secret (ej. django-fernet-fields) antes de producción.
-    api_key = models.CharField(max_length=255, blank=True)
-    api_secret = models.CharField(max_length=255, blank=True)
-    api_passphrase = models.CharField(max_length=255, blank=True)  # solo KuCoin
+    # Cifradas en reposo (Fernet, ver core/fields.py) -- max_length=512 porque
+    # el texto cifrado es bastante mas largo que la credencial original.
+    api_key = EncryptedCharField(max_length=512, blank=True)
+    api_secret = EncryptedCharField(max_length=512, blank=True)
+    api_passphrase = EncryptedCharField(max_length=512, blank=True)  # solo KuCoin
     testnet = models.BooleanField(default=False)
     extra_config = models.JSONField(default=dict, blank=True)  # ej. login/server de MT5
     is_active = models.BooleanField(default=True)
