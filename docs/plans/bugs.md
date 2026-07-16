@@ -1148,3 +1148,29 @@ De paso, `run-backtest-dialog.tsx` (el diálogo de lanzar backtest ya existente 
 `manage.py check` limpio. `npx tsc --noEmit` limpio. `eslint` limpio en todo el código nuevo/tocado de esta sesión — el único hallazgo en el archivo nuevo (`backtesting-view-toggle-panel.tsx`, el efecto que resuelve `backendStrategyId` desde localStorage) es el mismo patrón `react-hooks/set-state-in-effect` ya presente en 4 lugares preexistentes de este mismo subsistema (`backtesting-workspace.tsx`, `strategy-builder.tsx` x3) — replicado deliberadamente para consistencia con la convención ya establecida, no una regresión nueva.
 
 **Pendiente de verificación en vivo** (servidor Django del usuario quedó inalcanzable tras el último edit de `paper_runner.py` — mismo patrón de autoreload de sesiones anteriores, no confirmado si ya volvió): confirmar `open_positions` con valores reales de PnL no realizado, y un recorrido real por el navegador del flujo completo (lanzar desde la página nueva, ver Live, completar, volver a Results).
+
+---
+
+## Análisis competitivo de "Stratos" (plataforma de trading automatizado) — sin acceso a YouTube en este entorno (sesión actual)
+
+El usuario pidió analizar a fondo una plataforma vista en 2 vídeos de YouTube para comparar contra Luarix. Documento completo en `docs/plans/stratos-platform-analysis.md`. Aquí solo lo que hay que recordar para no repetir intentos fallidos ni perder contexto de las limitaciones.
+
+### Este entorno NO tiene acceso de red a YouTube — no reintentar
+
+`WebFetch` a `youtube.com` → 403. `yt-dlp` (instalado vía `pip install yt-dlp`, funciona) → mismo 403 a nivel de proxy: `curl -sS "$HTTPS_PROXY/__agentproxy/status"` confirma `recentRelayFailures` con `"gateway answered 403 to CONNECT (policy denial or upstream failure)"` para `www.youtube.com:443` — es política de red del sandbox, no un límite de la herramienta. Probado también contra dominios alternativos de transcripción (`youtubetranscript.com`, `noembed.com`) y `google.com` genérico: **mismo 403 de CONNECT** — o sea, el proxy bloquea prácticamente todo lo que no está en la whitelist (`noProxy` del status: solo `anthropic.com`, `registry.npmjs.org`, `pypi.org`, `jsr.io`, `crates.io`, `proxy.golang.org`, IPs privadas). `WebSearch` sí funciona (va por infraestructura propia de Anthropic, no por este proxy), pero no encontró nada indexado bajo el nombre exacto "Stratos" como plataforma de trading algorítmico — todas las coincidencias son irrelevantes (CFDs, cripto STOS, etc.). **Conclusión: cualquier análisis de contenido de YouTube en este entorno depende 100% de que el usuario pegue transcripción/texto/capturas — no hay ruta técnica alternativa a probar de nuevo.**
+
+### Nombre real de la plataforma: "Stratos", no "StratOS"
+
+El usuario la nombró "StratOS" en el pedido inicial; el creador (Ignacio Llagos) dice "Stratos" (una palabra) repetidamente en la transcripción. Usar "Stratos" en cualquier referencia futura — buscarlo como "StratOS" no da resultados relevantes.
+
+### Transcripción del primer vídeo: incompleta, cortada a media explicación del Método 6
+
+El PDF (TurboScribe, plan gratuito) corta literalmente con la nota "Este archivo dura más de 30 minutos" + cartel de upgrade — falta el resto del Optimizador AutoPro y el cierre del vídeo. Si el usuario trae más transcripción de esta misma fuente, probablemente sea continuación de ese punto exacto (después de "ST-46" en el documento de análisis).
+
+### Segundo vídeo (`youtu.be/Vgmo3mxDOmM?t=1530`) — aún sin contenido capturado
+
+El usuario solo compartió transcripción del primer vídeo (`mOibRdNtSso`). El análisis en `docs/plans/stratos-platform-analysis.md` NO cubre el segundo enlace. Falta pedir/recibir su transcripción o descripción antes de dar el análisis por completo.
+
+### Lectura crítica ya hecha — no repetir el juicio, solo actualizar si hay más datos
+
+La demo del "Diseñador AutoPro" (Método 4) muestra Profit Factor 7.2 / Drawdown 0.2% / Winrate 92.1% en 38 trades — cifras estadísticamente débiles (muestra muy pequeña) y sospechosas de overfitting o cherry-picking para una demo, pese a que el propio vídeo dedica tiempo a advertir contra exactamente ese error. Tratar cualquier cifra de rendimiento de Stratos como marketing auto-reportado, no como dato verificado — no hay fuente independiente de Stratos (a diferencia de las filas de la tabla 12.5 del documento institucional de Luarix, que sí citan fuente externa).
