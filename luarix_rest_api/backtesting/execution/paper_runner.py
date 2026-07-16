@@ -23,6 +23,7 @@ from backtesting.models import (
     TradeEventType,
     TradeExitReasonChoices,
 )
+from backtesting.execution.speed_control import get_speed
 from marketdata.services import ensure_coverage, get_history
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.log_utils import curate_and_append_logs
@@ -131,14 +132,23 @@ class PaperBacktestRunner:
         total_ticks = len(history_df)
         # ~100 mensajes de progreso por corrida sin importar cuántas velas
         # tenga -- evita saturar el WebSocket en backtests largos (ver
-        # docs/plans/bugs.md).
-        progress_every = max(1, total_ticks // 100)
+        # docs/plans/bugs.md). Cuando el usuario pide velocidad "lenta"
+        # (`get_speed` > 0, para observar el backtest correr en vivo), se
+        # manda un evento por cada vela en vez de throttlear -- si no,
+        # habría tramos de varios segundos de silencio en el WebSocket entre
+        # mensajes throttleados, aunque el backend sí esté avanzando.
+        default_progress_every = max(1, total_ticks // 100)
         try:
             for i in range(total_ticks):
                 self._wait_while_paused()
                 if self._is_cancelled():
                     cancelled = True
                     break
+
+                delay = get_speed(run.pk)
+                if delay:
+                    time.sleep(delay)
+                progress_every = 1 if delay else default_progress_every
 
                 row = history_df.iloc[i]
                 self.broker.on_candle(symbol=run.symbol_id, interval=run.timeframe, tick=row)
@@ -148,10 +158,6 @@ class PaperBacktestRunner:
                 for trigger in trigger_nodes:
                     state = engine.execute(self.workflow_run, trigger, tick, window, broker=self.broker)
                     self._track_entry_nodes(state)
-                    # Mismo throttle que `_send_progress` (~100 mensajes por
-                    # corrida, no uno por vela/nodo) -- sin esto, un backtest
-                    # de miles de velas manda miles de eventos "node" por
-                    # WebSocket.
                     if i % progress_every == 0:
                         self._send_node_events(state, tick)
 
@@ -164,11 +170,12 @@ class PaperBacktestRunner:
             engine.finish_run(self.workflow_run)
             self._persist_results(cancelled=cancelled)
             self._build_and_save_logs()
-            self._send_final_metrics()
+            self._send_final_metrics(run.status)
         except Exception:
             run.status = BacktestRunStatus.FAILED
             run.save(update_fields=["status"])
             self._build_and_save_logs()
+            self._send_failure()
             raise
 
     # --- Pausa/resume real ---------------------------------------------------
@@ -235,6 +242,20 @@ class PaperBacktestRunner:
             })
             return
 
+        # La pata perdedora del OCO (el TP o SL que NO se ejecutó) llega acá
+        # como "CANCELED" -- `PaperBroker._cancel_other_leg` la emite sola en
+        # cuanto la otra pata llena, sin que este runner tenga que pedirlo.
+        # Antes se ignoraba en silencio (caía al `return` de abajo); ahora se
+        # manda un evento liviano para que el frontend pueda mostrar que esa
+        # pata quedó cancelada (ver `_send_order_cancelled`).
+        if exec_type == "CANCELED" and oco_list_id is not None:
+            context = self.workflow_run.context_data
+            entry_id = context.get("_oco_entry_map", {}).get(oco_list_id)
+            if entry_id:
+                cancelled_side = "tp" if order_type == "LIMIT" else "sl"
+                self._send_order_cancelled(entry_id, cancelled_side, event_time)
+            return
+
         if exec_type != "TRADE":
             return
 
@@ -274,6 +295,10 @@ class PaperBacktestRunner:
                 if tranche_group is None:
                     context.pop("_pending_stop_loss", None)
                     context.pop("_pending_take_profit", None)
+                self._send_position_opened(
+                    entry_id=order_id, direction=direction, fill_price=fill_price,
+                    tp_price=tp_level, sl_price=sl_level, fill_time=event_time,
+                )
             self.workflow_run.save(update_fields=["context_data"])
         else:
             context = self.workflow_run.context_data
@@ -403,7 +428,7 @@ class PaperBacktestRunner:
         if not self.channel_layer:
             return
         for node in state.executed_nodes.values():
-            result = state.node_outputs.get(node.client_id)
+            result = state.node_outputs.get(node.pk)
             raw_output = result.output if result else None
             output = raw_output if isinstance(raw_output, (dict, list, str, int, float, bool, type(None))) else str(raw_output)
             async_to_sync(self.channel_layer.group_send)(self.group_name, {
@@ -460,12 +485,65 @@ class PaperBacktestRunner:
             },
         })
 
-    def _send_final_metrics(self) -> None:
+    def _send_position_opened(
+        self, entry_id: str, direction: str, fill_price: float,
+        tp_price: float | None, sl_price: float | None, fill_time,
+    ) -> None:
+        """Manda esto justo cuando se coloca el OCO (TP+SL) real de una
+        entrada recién llenada -- a diferencia de `_send_trade` (que solo
+        dispara cuando la posición YA CERRÓ), esto da al frontend el precio
+        de entrada real desde el momento en que la posición ABRE, para poder
+        dibujar la zona de TP/SL (no solo una línea plana) mientras sigue
+        abierta."""
+        if not self.channel_layer:
+            return
+        async_to_sync(self.channel_layer.group_send)(self.group_name, {
+            "type": "backtest_position_opened",
+            "data": {
+                "entry_id": entry_id,
+                "direction": direction,
+                "fill_price": _r(fill_price),
+                "tp_price": _r(tp_price) if tp_price is not None else None,
+                "sl_price": _r(sl_price) if sl_price is not None else None,
+                "fill_time": fill_time.isoformat(),
+            },
+        })
+
+    def _send_order_cancelled(self, entry_id: str, side: str, cancelled_time) -> None:
+        """La pata perdedora de un OCO (el TP o SL que no se ejecutó porque
+        la otra ya cerró la posición) -- puramente informativo para el
+        frontend, no persiste nada (la fila `Trade` real ya se resolvió por
+        el lado que sí llenó, ver `_send_trade`)."""
+        if not self.channel_layer:
+            return
+        async_to_sync(self.channel_layer.group_send)(self.group_name, {
+            "type": "backtest_order_cancelled",
+            "data": {
+                "entry_id": entry_id,
+                "side": side,
+                "cancelled_time": cancelled_time.isoformat(),
+            },
+        })
+
+    def _send_final_metrics(self, status: str) -> None:
         if not self.channel_layer:
             return
         async_to_sync(self.channel_layer.group_send)(self.group_name, {
             "type": "backtest_complete",
-            "data": self.stats.to_dict(),
+            "data": {"status": status, **self.stats.to_dict()},
+        })
+
+    def _send_failure(self) -> None:
+        """Igual que `_send_final_metrics` pero sin depender de `self.stats`
+        (puede estar en un estado incompleto si la excepción ocurrió a
+        mitad de la corrida, antes de `stats.finish()`) -- el frontend solo
+        necesita el `status` para salir de "running" (`applyComplete`, ver
+        `lib/run-store.ts`), sin importar el resto de las métricas."""
+        if not self.channel_layer:
+            return
+        async_to_sync(self.channel_layer.group_send)(self.group_name, {
+            "type": "backtest_complete",
+            "data": {"status": BacktestRunStatus.FAILED},
         })
 
     # --- Log persistente y legible --------------------------------------------

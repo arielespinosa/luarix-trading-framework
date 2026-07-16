@@ -1,20 +1,14 @@
-import json
-import time
-
-from django.http import StreamingHttpResponse
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from backtesting.execution.launch import launch_backtest_run
+from backtesting.execution.speed_control import set_speed
 from backtesting.models import BacktestRun, BacktestRunStatus
 from backtesting.serializers import BacktestRunCreateSerializer, BacktestRunSerializer
-from backtesting.tasks import run_backtest_task
-from workflows.models import NodeExecutionLog
 
-STREAM_POLL_SECONDS = 0.3
-STREAM_TIMEOUT_SECONDS = 600
-TERMINAL_STATUSES = {BacktestRunStatus.COMPLETED, BacktestRunStatus.FAILED, BacktestRunStatus.CANCELLED}
+MAX_SPEED_SECONDS = 3
 
 
 class BacktestRunViewSet(viewsets.ModelViewSet):
@@ -48,7 +42,9 @@ class BacktestRunViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         run = serializer.save(owner=self.request.user, status=BacktestRunStatus.PENDING)
-        run_backtest_task.delay(run.id)
+        speed = max(0, min(MAX_SPEED_SECONDS, int(self.request.data.get("speed", 0) or 0)))
+        set_speed(run.id, speed)
+        launch_backtest_run(run)
 
     @action(detail=True, methods=["post"])
     def pause(self, request, pk=None):
@@ -71,54 +67,9 @@ class BacktestRunViewSet(viewsets.ModelViewSet):
         run.save(update_fields=["status"])
         return Response(BacktestRunSerializer(run).data)
 
-    @action(detail=True, methods=["get"])
-    def stream(self, request, pk=None):
+    @action(detail=True, methods=["post"])
+    def speed(self, request, pk=None):
         run = self.get_object()
-        return StreamingHttpResponse(self._event_stream(run), content_type="application/x-ndjson")
-
-    @staticmethod
-    def _event_stream(run: BacktestRun):
-        """Sondea NodeExecutionLog (que el motor ya escribe fila por fila) y
-        BacktestRun para emitir NDJSON — ver plan de sesión: sin WebSocket/
-        Redis, mismo espíritu que el fetch-stream del AI Copilot del frontend."""
-        last_log_id = 0
-        last_snapshot = None
-
-        deadline = time.monotonic() + STREAM_TIMEOUT_SECONDS
-        while time.monotonic() < deadline:
-            run.refresh_from_db()
-
-            if run.workflow_run_id:
-                logs = (
-                    NodeExecutionLog.objects.filter(run_id=run.workflow_run_id, id__gt=last_log_id)
-                    .select_related("node")
-                    .order_by("id")
-                )
-                for log in logs:
-                    last_log_id = log.id
-                    yield json.dumps({
-                        "type": "node",
-                        "node_client_id": log.node.client_id,
-                        "node_type_id": log.node.type_id,
-                        "status": log.status,
-                        "output": log.output,
-                        "tick_time": log.tick_time.isoformat() if log.tick_time else None,
-                    }) + "\n"
-
-            snapshot = (run.status, run.final_capital, run.n_trades)
-            if snapshot != last_snapshot:
-                last_snapshot = snapshot
-                yield json.dumps({
-                    "type": "progress",
-                    "status": run.status,
-                    "final_capital": run.final_capital,
-                    "n_trades": run.n_trades,
-                }) + "\n"
-
-            if run.status in TERMINAL_STATUSES:
-                yield json.dumps({"type": "complete", **BacktestRunSerializer(run).data}) + "\n"
-                return
-
-            time.sleep(STREAM_POLL_SECONDS)
-
-        yield json.dumps({"type": "timeout"}) + "\n"
+        value = max(0, min(MAX_SPEED_SECONDS, int(request.data.get("speed", 0) or 0)))
+        set_speed(run.id, value)
+        return Response({"speed": value})

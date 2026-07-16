@@ -33,10 +33,20 @@ class CandleViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         # provider_symbol (no symbol/provider sueltos) para que Postgres pode
         # directo a la partición del símbolo — de paso corrige que antes no
         # se filtraba por provider en absoluto (mezclaría símbolos iguales
-        # bajo brokers distintos).
-        key = partition_key(broker_account.broker_id.lower(), symbol)
-        queryset = Candle.objects.filter(
-            provider_symbol=key, interval_code=interval, time__range=(start, end)
-        ).order_by("time")
+        # bajo brokers distintos). PAPER no tiene partición propia -- nunca
+        # se escriben velas bajo provider="paper" (ver `ensure_coverage`,
+        # que directamente no hace nada para cuentas PAPER porque asume que
+        # ya están cacheadas de una cuenta real) -- filtrar por esa partición
+        # siempre da 0 filas. Mismo caso especial que ya usa
+        # `PaperBacktestRunner.run()`/`get_history(provider=None)`.
+        if broker_account.broker_id == "PAPER":
+            queryset = Candle.objects.filter(
+                symbol=symbol, interval_code=interval, time__range=(start, end)
+            ).order_by("time")
+        else:
+            key = partition_key(broker_account.broker_id.lower(), symbol)
+            queryset = Candle.objects.filter(
+                provider_symbol=key, interval_code=interval, time__range=(start, end)
+            ).order_by("time")
         serializer = CandleSerializer(queryset, many=True)
         return Response({"data": serializer.data, "count": len(serializer.data)})

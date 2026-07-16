@@ -104,7 +104,9 @@ class MarketOrderExecutor(NodeExecutor):
             order_type=OrderType.MARKET, price=price,
         )
         ack, _ = state.broker.place_order(order)
-        return NodeExecutionResult(output={"exchange_order_id": ack.exchange_order_id, "quantity": quantity})
+        return NodeExecutionResult(output={
+            "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": strategy.side,
+        })
 
 
 @register_executor
@@ -123,7 +125,9 @@ class LimitOrderExecutor(NodeExecutor):
             order_type=OrderType.LIMIT, price=price,
         )
         ack, _ = state.broker.place_order(order)
-        return NodeExecutionResult(output={"exchange_order_id": ack.exchange_order_id, "quantity": quantity})
+        return NodeExecutionResult(output={
+            "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": strategy.side,
+        })
 
 
 @register_executor
@@ -232,4 +236,4 @@ class TrancheEntryExecutor(NodeExecutor):
         state.run.context_data.setdefault("_tranche_groups", {})[group_key] = {
             "order_ids": order_ids, "sl": sl_level, "tp": tp_level,
         }
-        return NodeExecutionResult(output={"order_ids": order_ids, "quantities": quantities})
+        return NodeExecutionResult(output={"order_ids": order_ids, "quantities": quantities, "side": strategy.side})
