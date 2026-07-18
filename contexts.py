@@ -4,9 +4,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, List
+import numpy as np
 import pandas as pd
 import pandas_ta_classic as ta
-from app.tradingview.smc_indicator import SMCIndicator
+import pandas_luarix  # noqa: F401 (import registers .smc accessor)
 
 if TYPE_CHECKING:
     from app.brokers.base import Broker
@@ -14,7 +15,9 @@ if TYPE_CHECKING:
 from app.core.models.market import Fractal
 from app.core.models.orders import Fill, OrderAck
 from app.core.models.signals import Side
-from app.tradingview.types import EqualLevel, FairValueGap, OrderBlock, SMCConfig, StructureEvent, StructureType, Trend, TrendZone
+from app.tradingview.types import (Direction, EqualLevel, FairValueGap, OrderBlock, Pivot,  StructureEvent,
+    StructureType, Trend, TrendZone,
+)
 
 
 class EntryStatus(Enum):
@@ -221,44 +224,70 @@ class IPDAStrategyContext(StrategyContext):
         update_4h_orderblocks(self)
 
 
-def _run_smc(df: pd.DataFrame, precomputed_atr=None):
-    """Ejecuta SMCIndicator sobre un DataFrame y devuelve el resultado."""
-    ohlcv_df = df.reset_index(drop=True)
-    config = SMCConfig(swing_length=50, detect_fvg=True)
-    return SMCIndicator(config).run(ohlcv_df, precomputed_atr=precomputed_atr)
+def _run_smc(df: pd.DataFrame) -> dict:
+    """
+    Calcula estructuras SMC via pandas_luarix sobre un DataFrame.
+    Devuelve un dict con claves compatibles con los fields del context.
+    """
+    pdf = df.set_index("date") if "date" in df.columns else df.copy()
+
+    # Equal HL (length=3, ATR_PIVOT — mismo default que SMCConfig)
+    eq_highs = pdf.smc.equal_high(length=3, equal_threshold=0.1, include_mitigated=True, as_records=True)
+    eq_lows = pdf.smc.equal_low(length=3, equal_threshold=0.1, include_mitigated=True, as_records=True)
+
+    # BOS / CHoCH
+    bc = pdf.smc.bos_choch(length=50, as_records=True)
+
+    # Order blocks
+    swing_obs = pdf.smc.order_blocks(length=50, as_records=True)
+    internal_obs = pdf.smc.order_blocks(length=5, as_records=True)
+
+    # FVGs
+    fvgs = pdf.smc.fair_value_gaps(include_filled=True, as_records=True)
+
+    # ATR (para context.atr)
+    atr = ta.atr(pdf["high"], pdf["low"], pdf["close"], length=100)
+
+    return {
+        "equal_highs": eq_highs,
+        "equal_lows": eq_lows,
+        "bos": [r for r in bc if r["structure_type"] == "BOS"],
+        "choch": [r for r in bc if r["structure_type"] == "CHOCH"],
+        "swing_order_blocks": swing_obs,
+        "internal_order_blocks": internal_obs,
+        "fair_value_gaps": fvgs,
+        "atr": float(atr.iloc[-1]) if not atr.empty else 0.0,
+    }
 
 
 def initialize_ipda_target_elements(context: StrategyContext):
     df = context.daily_candle_df
-    atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
-    result = _run_smc(df, precomputed_atr=atr_precomputed)
+    smc = _run_smc(df)
 
-    context.atr = atr_precomputed.iloc[-1]
+    context.atr = smc["atr"]
     context.last_daily_candle_datetime = df.iloc[-1]["date"]
-    
-    context.equal_highs = result.equal_highs
-    context.equal_lows = result.equal_lows
-    context.bos = [structure for structure in result.structure_events if structure.structure is StructureType.BOS]
-    context.choch = [structure for structure in result.structure_events if structure.structure is StructureType.CHOCH]
-    context.order_blocks = result.internal_order_blocks + result.swing_order_blocks
-    context.trend_zones = result.trends
+    context.equal_highs = [_to_equal_level(r) for r in smc["equal_highs"]]
+    context.equal_lows = [_to_equal_level(r) for r in smc["equal_lows"]]
+    context.bos = [_to_structure_event(r) for r in smc["bos"]]
+    context.choch = [_to_structure_event(r) for r in smc["choch"]]
+    context.order_blocks = [_to_order_block(r) for r in smc["swing_order_blocks"] + smc["internal_order_blocks"]]
+    context.trend_zones = []
     context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
-    context.fair_value_gaps = result.fair_value_gaps
+    context.fair_value_gaps = [_to_fair_value_gap(r) for r in smc["fair_value_gaps"]]
 
 
 def update_daily_structure(context: StrategyContext):
-    """Ejecuta SMC en 1d y guarda estructura (EQL, EQH, BOS, CHOCH, trends, FVGs) sin OB."""
+    """Re-ejecuta SMC en 1d (sin OBs) — llamado cada nuevo daily."""
     df = context.daily_candle_df
-    atr_precomputed = ta.atr(df["high"], df["low"], df["close"], 100)
-    result = _run_smc(df, precomputed_atr=atr_precomputed)
+    smc = _run_smc(df)
 
-    context.atr = atr_precomputed.iloc[-1]
-    context.equal_highs = result.equal_highs
-    context.equal_lows = result.equal_lows
-    context.bos = [s for s in result.structure_events if s.structure is StructureType.BOS]
-    context.choch = [s for s in result.structure_events if s.structure is StructureType.CHOCH]
-    context.trend_zones = result.trends
-    context.fair_value_gaps = result.fair_value_gaps
+    context.atr = smc["atr"]
+    context.equal_highs = [_to_equal_level(r) for r in smc["equal_highs"]]
+    context.equal_lows = [_to_equal_level(r) for r in smc["equal_lows"]]
+    context.bos = [_to_structure_event(r) for r in smc["bos"]]
+    context.choch = [_to_structure_event(r) for r in smc["choch"]]
+    context.trend_zones = []
+    context.fair_value_gaps = [_to_fair_value_gap(r) for r in smc["fair_value_gaps"]]
     context.side = Side.BUY if context.trend == Trend.BULLISH else Side.SELL
     context.primary_highs.clear()
     context.primary_lows.clear()
@@ -269,5 +298,29 @@ def update_4h_orderblocks(context: StrategyContext):
     df = context.hourly_4_candle_df
     if df is None or df.empty:
         return
-    result = _run_smc(df)
-    context.order_blocks = result.internal_order_blocks + result.swing_order_blocks
+    smc = _run_smc(df)
+    context.order_blocks = [_to_order_block(r) for r in smc["swing_order_blocks"] + smc["internal_order_blocks"]]
+
+
+# ------------------------------------------------------------------
+# Mini-conversores: record dict -> dataclass del context
+# ------------------------------------------------------------------
+
+def _to_equal_level(r: dict) -> EqualLevel:
+    return EqualLevel(**r)
+
+def _to_order_block(r: dict) -> OrderBlock:
+    return OrderBlock(**r)
+
+def _to_fair_value_gap(r: dict) -> FairValueGap:
+    return FairValueGap(**r)
+
+def _to_structure_event(r: dict) -> StructureEvent:
+    return StructureEvent(
+        structure=StructureType.BOS if r["structure_type"] == "BOS" else StructureType.CHOCH,
+        direction=Direction.BULLISH if r["direction"] == 1 else Direction.BEARISH,
+        pivot=Pivot(level=r["pivot_level"], bar_index=r["pivot_bar_index"]),
+        broken_index=r["broken_bar_index"],
+        broken_price=0.0,  # no se usa en condiciones
+        broken_time=r["broken_time"],
+    )

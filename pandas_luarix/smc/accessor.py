@@ -124,10 +124,13 @@ class SMCAccessor:
         min_gap_atr_multiple: float = 0.0,
         atr_period: int = 200,
         include_filled: bool = False,
-    ) -> pd.DataFrame:
+        as_records: bool = False,
+    ) -> pd.DataFrame | list[dict]:
         """
         Classic 3-candle gap. `min_gap_atr_multiple` (default 0.0, i.e. no
         size filter) discards gaps smaller than `min_gap_atr_multiple * ATR(atr_period)`.
+        If `as_records=True` returns a list of dicts with keys: top, bottom,
+        direction, left_index, right_index, filled, left_time.
         """
         check_non_negative_float("min_gap_atr_multiple", min_gap_atr_multiple)
         check_positive_int("atr_period", atr_period)
@@ -139,6 +142,8 @@ class SMCAccessor:
         fvgs = mark_filled_fvgs(df, fvgs)
 
         if fvgs.empty:
+            if as_records:
+                return []
             result = df.iloc[0:0].copy()
             result["top"] = pd.Series(dtype=float)
             result["bottom"] = pd.Series(dtype=float)
@@ -146,13 +151,30 @@ class SMCAccessor:
             result["filled"] = pd.Series(dtype=bool)
             return result
 
+        if not include_filled:
+            fvgs = fvgs[~fvgs["filled"]]
+
+        if as_records:
+            idx = df.index
+            records = []
+            for _, row in fvgs.iterrows():
+                pos = int(idx.get_indexer([row.name])[0])
+                records.append({
+                    "top": row["top"],
+                    "bottom": row["bottom"],
+                    "direction": int(row["direction"]),
+                    "left_index": pos,
+                    "right_index": pos,
+                    "filled": bool(row["filled"]),
+                    "left_time": row.name,
+                })
+            return records
+
         result = df.loc[fvgs.index].copy()
         result["top"] = fvgs["top"].to_numpy()
         result["bottom"] = fvgs["bottom"].to_numpy()
         result["direction"] = fvgs["direction"].to_numpy()
         result["filled"] = fvgs["filled"].to_numpy()
-        if not include_filled:
-            result = result[~result["filled"]]
         return result
 
     # ---- Swings ----
@@ -276,6 +298,26 @@ class SMCAccessor:
             groups = [g for g in groups if not bool(g["mitigated"].iloc[0])]
         return groups
 
+    def _groups_to_records(
+        self, groups: list[pd.DataFrame], is_high: bool,
+    ) -> list[dict]:
+        """Convierte grupos de iguales a registros planos."""
+        idx = self._df.index
+        price_col = "high" if is_high else "low"
+        records = []
+        for g in groups:
+            records.append({
+                "first_index": int(idx.get_indexer([g.index[0]])[0]),
+                "second_index": int(idx.get_indexer([g.index[-1]])[0]),
+                "price": float(g[price_col].mean()),
+                "bullish": not is_high,
+                "first_time": g.index[0],
+                "second_time": g.index[-1],
+                "c1": float(g.iloc[0]["close"]),
+                "c2": float(g.iloc[-1]["close"]),
+            })
+        return records
+
     def equal_high(
         self,
         length: int = 3,
@@ -284,16 +326,15 @@ class SMCAccessor:
         atr_period: int = 200,
         tolerance_pct: float = 0.003,
         include_mitigated: bool = False,
-    ) -> list[pd.DataFrame]:
+        as_records: bool = False,
+    ) -> list[pd.DataFrame] | list[dict]:
         """
-        One DataFrame per matched equal-high group. `method=atr_pivot` compares
-        consecutive same-`length` pivots with tolerance `equal_threshold * ATR(atr_period)`;
-        `method=pct_range` compares all bars with `tolerance_pct` (ignores
-        `length`/`equal_threshold`/`atr_period`). `length` defaults to 3 (not
-        50 like the swing-structure methods) because equal highs/lows are a
-        short-lookback concept distinct from swing structure.
+        One DataFrame per matched equal-high group, or (if `as_records=True`)
+        a list of dicts with keys: first_index, second_index, price, bullish,
+        first_time, second_time, c1, c2.
         """
-        return self._equal_side(length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated, True)
+        groups = self._equal_side(length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated, True)
+        return self._groups_to_records(groups, True) if as_records else groups
 
     def equal_low(
         self,
@@ -303,9 +344,11 @@ class SMCAccessor:
         atr_period: int = 200,
         tolerance_pct: float = 0.003,
         include_mitigated: bool = False,
-    ) -> list[pd.DataFrame]:
+        as_records: bool = False,
+    ) -> list[pd.DataFrame] | list[dict]:
         """Symmetric to `equal_high`, bearish tolerance direction."""
-        return self._equal_side(length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated, False)
+        groups = self._equal_side(length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated, False)
+        return self._groups_to_records(groups, False) if as_records else groups
 
     def equal_high_low(
         self,
@@ -323,8 +366,14 @@ class SMCAccessor:
 
     # ---- BOS / CHoCH ----
 
-    def bos_choch(self, length: int = 50, confluence_filter: bool = False) -> pd.DataFrame:
-        """Rows at each bar where a BOS or CHoCH fires; columns `structure_type`, `direction`."""
+    def bos_choch(
+        self, length: int = 50, confluence_filter: bool = False, as_records: bool = False,
+    ) -> pd.DataFrame | list[dict]:
+        """
+        Rows at each bar where a BOS or CHoCH fires; columns `structure_type`, `direction`.
+        If `as_records=True` returns a list of dicts with keys: structure_type, direction,
+        broken_bar_index, broken_time, pivot_bar_index, pivot_level.
+        """
         check_positive_int("length", length)
         require_min_rows(self._df, length * 2 + 1, context=f"bos_choch(length={length})")
         df = self._df
@@ -332,10 +381,27 @@ class SMCAccessor:
         events = track_structure_events(df, pivot_high, pivot_low, length, confluence_filter=confluence_filter)
 
         if events.empty:
+            if as_records:
+                return []
             result = df.iloc[0:0].copy()
             result["structure_type"] = pd.Series(dtype=object)
             result["direction"] = pd.Series(dtype=int)
             return result
+
+        if as_records:
+            idx = df.index
+            records = []
+            for _, ev in events.iterrows():
+                bi = int(ev["broken_bar_index"])
+                records.append({
+                    "structure_type": ev["structure_type"],
+                    "direction": int(ev["direction"]),
+                    "broken_bar_index": bi,
+                    "broken_time": idx[bi],
+                    "pivot_bar_index": int(ev["pivot_bar_index"]),
+                    "pivot_level": float(ev["pivot_level"]),
+                })
+            return records
 
         positions = events["broken_bar_index"].to_numpy()
         result = df.iloc[positions].copy()
@@ -438,16 +504,40 @@ class SMCAccessor:
         volatility_method: VolatilityMethod = VolatilityMethod.ATR,
         confluence_filter: bool = False,
         include_mitigated: bool = False,
-    ) -> pd.DataFrame:
-        """Bullish + bearish order blocks concatenated, with an added `direction` column."""
+        as_records: bool = False,
+    ) -> pd.DataFrame | list[dict]:
+        """
+        Bullish + bearish order blocks concatenated, with an added `direction` column.
+        If `as_records=True` returns a list of dicts with keys: top, bottom, timestamp,
+        bar_index, direction, mitigated.
+        """
         bullish = self.bullish_order_block(
             length, ob_mitigation, atr_period, high_vol_multiplier, volatility_method, confluence_filter, include_mitigated
         ).copy()
-        bullish["direction"] = 1
+        if not bullish.empty:
+            bullish["direction"] = 1
         bearish = self.bearish_order_block(
             length, ob_mitigation, atr_period, high_vol_multiplier, volatility_method, confluence_filter, include_mitigated
         ).copy()
-        bearish["direction"] = -1
+        if not bearish.empty:
+            bearish["direction"] = -1
+
+        if as_records:
+            df = self._df
+            idx = df.index
+            records = []
+            for part in (bullish, bearish):
+                for _, row in part.iterrows():
+                    records.append({
+                        "top": row["top"],
+                        "bottom": row["bottom"],
+                        "timestamp": row.name,
+                        "bar_index": int(idx.get_indexer([row.name])[0]),
+                        "direction": row["direction"],
+                        "mitigated": row["mitigated"],
+                    })
+            return records
+
         return pd.concat([bullish, bearish]).sort_index()
 
     # ---- Fractal ----

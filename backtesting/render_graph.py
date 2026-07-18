@@ -35,6 +35,8 @@ class RenderGraph:
         self._ob_objects: list = []
         self._eqh_objects: list = []
         self._eql_objects: list = []
+        self._eqh_marker_ids: list[str] = []
+        self._eql_marker_ids: list[str] = []
         self._eqh_drawn_ids: set = set()
         self._eql_drawn_ids: set = set()
         self._show_ob = False
@@ -204,6 +206,8 @@ class RenderGraph:
             self._delete_and_clear(self._ob_objects)
             self._delete_and_clear(self._eqh_objects)
             self._delete_and_clear(self._eql_objects)
+            self._eqh_marker_ids.clear()
+            self._eql_marker_ids.clear()
             self._eqh_drawn_ids.clear()
             self._eql_drawn_ids.clear()
             for td in self._trades.values():
@@ -244,6 +248,9 @@ class RenderGraph:
                     self._ob_objects.append(obj)
 
         if self._show_eqh:
+            self._delete_and_clear(self._eqh_objects)
+            self._clear_eq_markers(self._eqh_marker_ids)
+            self._eqh_drawn_ids.clear()
             for eqh in self.context.equal_highs:
                 if eqh.second_index >= idx:
                     continue
@@ -258,6 +265,9 @@ class RenderGraph:
                     self._eqh_objects.extend(objs)
 
         if self._show_eql:
+            self._delete_and_clear(self._eql_objects)
+            self._clear_eq_markers(self._eql_marker_ids)
+            self._eql_drawn_ids.clear()
             for eql in self.context.equal_lows:
                 if eql.second_index >= idx:
                     continue
@@ -282,21 +292,32 @@ class RenderGraph:
             except Exception: pass
         obj_list.clear()
 
+    def _clear_eq_markers(self, marker_ids: list[str]):
+        if not self.chart:
+            marker_ids.clear()
+            return
+        for mid in marker_ids:
+            self.chart.markers.pop(mid, None)
+        self.chart._update_markers()
+        marker_ids.clear()
+
     # ── Primitives ──────────────────────────────────────────────────────
 
-    def draw_eqh(self, price, first_time, second_time):
+    def draw_eqh(self, price, first_time, second_time) -> list:
         if not self.chart:
             return []
         line = self.chart.trend_line(first_time, price, second_time, price, line_color="#FF6347", width=2, style="solid")
-        marker = self.chart.marker(time=second_time, position="above", shape="arrow_down", color="#FF6347", text=" EQH")
-        return [line, marker]
+        mid = self.chart.marker(time=second_time, position="above", shape="arrow_down", color="#FF6347", text=" EQH")
+        self._eqh_marker_ids.append(mid)
+        return [line]
 
-    def draw_eql(self, price, first_time, second_time):
+    def draw_eql(self, price, first_time, second_time) -> list:
         if not self.chart:
             return []
         line = self.chart.trend_line(first_time, price, second_time, price, line_color="#7CFC00", width=2, style="solid")
-        marker = self.chart.marker(time=second_time, position="below", shape="arrow_up", color="#7CFC00", text=" EQL")
-        return [line, marker]
+        mid = self.chart.marker(time=second_time, position="below", shape="arrow_up", color="#7CFC00", text=" EQL")
+        self._eql_marker_ids.append(mid)
+        return [line]
 
     def draw_box(self, start_time, start_value, end_time, end_value, color, fill_color, width=1):
         if not self.chart:
@@ -430,6 +451,7 @@ class RenderGraph:
                 self._draw_indicators()
             else:
                 self._delete_and_clear(self._eqh_objects)
+                self._clear_eq_markers(self._eqh_marker_ids)
                 self._eqh_drawn_ids.clear()
 
     def _on_toggle_eql(self, _chart):
@@ -440,6 +462,7 @@ class RenderGraph:
                 self._draw_indicators()
             else:
                 self._delete_and_clear(self._eql_objects)
+                self._clear_eq_markers(self._eql_marker_ids)
                 self._eql_drawn_ids.clear()
 
     def _on_toggle_volume(self, _chart):
