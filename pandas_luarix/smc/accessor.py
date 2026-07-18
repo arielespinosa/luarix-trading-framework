@@ -1,6 +1,7 @@
 import pandas as pd
 
 from pandas_luarix._core.enums import EqualLevelMethod, LiquidityLevels, ObMitigation, VolatilityMethod
+from pandas_luarix._core.expansion import fib_expansion
 from pandas_luarix._core.fair_value_gaps import detect_fair_value_gaps, mark_filled_fvgs
 from pandas_luarix._core.liquidity import detect_liquidity_sweeps
 from pandas_luarix._core.validation import (
@@ -209,6 +210,33 @@ class SMCAccessor:
     def swing_low(self, length: int = 50, include_mitigated: bool = False) -> pd.DataFrame:
         """Rows at confirmed pivot lows; `mitigated`=True once price later closes below the level."""
         return self._swing_side(length, False, include_mitigated)
+
+    # ---- Fibonacci Expansion ----
+
+    def fib_expansion(
+        self,
+        length: int = 50,
+        ratios: tuple[float, ...] = (1.272, 1.414, 1.618),
+    ) -> pd.DataFrame:
+        """
+        Proyecta objetivos de take-profit (D) a partir de patrones A-B-C de
+        swings consecutivos.  Cada tripleta alternada (low→high→low o
+        high→low→high) genera una expansion por cada `ratio`.
+
+        Devuelve columnas: a_pos, a_price, b_pos, b_price, c_pos, c_price,
+        ratio, d_price, direction (1 alcista / -1 bajista).
+        """
+        check_positive_int("length", length)
+        require_min_rows(self._df, length * 2 + 1, context=f"fib_expansion(length={length})")
+        df = self._df
+        pivot_high, pivot_low = find_pivots(df["high"], df["low"], length)
+        result = fib_expansion(pivot_high, pivot_low, length, ratios=ratios)
+        if not result.empty:
+            idx = df.index
+            result["a_time"] = idx[result["a_pos"].to_numpy()]
+            result["b_time"] = idx[result["b_pos"].to_numpy()]
+            result["c_time"] = idx[result["c_pos"].to_numpy()]
+        return result
 
     # ---- Equal highs / lows ----
 
