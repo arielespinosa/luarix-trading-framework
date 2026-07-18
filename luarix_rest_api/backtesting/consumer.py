@@ -30,3 +30,6 @@ class BacktestConsumer(AsyncWebsocketConsumer):
 
     async def backtest_order_cancelled(self, event):
         await self.send(text_data=json.dumps({"type": "order_cancelled", **event["data"]}))
+
+    async def backtest_log(self, event):
+        await self.send(text_data=json.dumps({"type": "log", **event["data"]}))

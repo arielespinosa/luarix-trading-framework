@@ -40,6 +40,11 @@ class NodeDefinition(models.Model):
     icon = models.CharField(max_length=64)  # nombre del ícono en @hugeicons/core-free-icons
     description = models.TextField(blank=True)
     summary_key = models.CharField(max_length=64, blank=True)  # qué param maneja el subtítulo del nodo en el canvas
+    label_template = models.CharField(max_length=200, blank=True, default="")  # expresión con placeholders
+    # {param_key} (contra WorkflowNode.config) + {label} (este mismo NodeDefinition.label) -- ej. "{label} {period}"
+    # para EMA, "{label} {value}%" para Stop Loss. Vacío = usar `label` tal cual, sin sufijo. A diferencia de
+    # `summary_key` (que alimenta el SUBTÍTULO de la tarjeta), esto alimenta el TÍTULO de una instancia nueva --
+    # ver workflows/models/node_label.py::format_node_label y lib/builder-nodes.ts's formatNodeLabel (mismo cliente).
     inputs = models.JSONField(default=list, blank=True)  # [{id, label}]
     outputs = models.JSONField(default=list, blank=True)  # [{id, label}]
     params = models.JSONField(default=list, blank=True)  # [{key, label, type, default, options?, hint?, unit?}]

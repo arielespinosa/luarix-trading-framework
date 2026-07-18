@@ -5,18 +5,26 @@ necesitan esta lógica (el serializer de lectura, y el snapshot de
 lifecycle.py/el sync serializer) y hoy ninguno importa al otro — ponerla en
 cualquiera de los dos crearía un ciclo."""
 
+from workflows.models.node_label import format_node_label
+
 
 def nodes_to_json(graph) -> list[dict]:
     return [
         {
             "id": node.client_id,
             "type": node.type_id,
-            "label": node.label,
+            # `node.label` es un override manual (rename) -- si nunca se puso
+            # uno, se calcula al vuelo desde el template del catálogo + el
+            # config ACTUAL del nodo, así una fila vieja/vacía (o un config
+            # editado después de crear el nodo) nunca muestra un título
+            # congelado o en blanco. select_related("type") en el caller
+            # evita N+1 queries acá.
+            "label": node.label or format_node_label(node.type.label_template, node.type.label, node.config),
             "position": node.position,
             "config": node.config,
             "inputOverrides": node.input_overrides,
         }
-        for node in graph.nodes.all()
+        for node in graph.nodes.select_related("type").all()
     ]
 
 

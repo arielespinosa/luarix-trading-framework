@@ -571,7 +571,14 @@ class PaperBroker(Broker):
         order.status = OrderStatus.FILLED
         order.executed_qty = order.quantity
         order.fill_price = fill_price
-        order.transact_time = candle.close_time
+        # `open_time`, not `close_time` -- same "open_time represents this
+        # candle" convention used everywhere else (paper_runner.py's
+        # tick.open_time, the frontend's toEpochTime/toTime). close_time
+        # (e.g. "19:59:59.999" for the 16:00-20:00 candle) is still the SAME
+        # candle, but reads as if it belongs to the NEXT one, which looked
+        # like an off-by-one candle offset on the chart even though the fill
+        # itself was always on the correct candle.
+        order.transact_time = candle.open_time
         order.cumulative_quote_qty = order.quantity * fill_price
         order.commission = order.quantity * Decimal(str(self._commission))
 

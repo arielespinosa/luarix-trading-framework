@@ -13,12 +13,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -35,12 +37,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -57,12 +61,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -79,12 +85,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -101,7 +109,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -159,7 +168,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -176,12 +186,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -198,7 +210,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -224,7 +237,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -241,7 +255,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -267,7 +282,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -284,12 +300,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -306,12 +324,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -328,12 +348,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -350,12 +372,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -372,12 +396,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -394,12 +420,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -416,12 +444,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -438,7 +468,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -450,7 +481,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {expression}"
     }
   },
   {
@@ -467,7 +499,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -480,7 +513,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {seconds} s"
     }
   },
   {
@@ -497,7 +531,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -510,7 +545,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {seconds} s"
     }
   },
   {
@@ -558,7 +594,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -606,7 +643,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -648,7 +686,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {cases}"
     }
   },
   {
@@ -683,7 +722,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -721,7 +761,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {iterations}"
     }
   },
   {
@@ -752,7 +793,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -790,7 +832,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {condition}"
     }
   },
   {
@@ -828,7 +871,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {count}"
     }
   },
   {
@@ -863,7 +907,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -898,7 +943,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -933,7 +979,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -968,7 +1015,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1003,7 +1051,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {ms} ms"
     }
   },
   {
@@ -1037,7 +1086,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {condition}"
     }
   },
   {
@@ -1071,7 +1121,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {maxAttempts}"
     }
   },
   {
@@ -1093,7 +1144,8 @@
       "outputs": [],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1122,7 +1174,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1139,7 +1192,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [
@@ -1216,7 +1270,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {pair}"
     }
   },
   {
@@ -1233,7 +1288,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [
@@ -1273,7 +1329,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {pair}"
     }
   },
   {
@@ -1290,12 +1347,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1312,12 +1371,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1334,12 +1395,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1356,12 +1419,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1378,12 +1443,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1400,12 +1467,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1422,12 +1491,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1444,12 +1515,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1466,12 +1539,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1488,12 +1563,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1510,12 +1587,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1532,12 +1611,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1554,12 +1635,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1576,12 +1659,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1598,12 +1683,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1620,12 +1707,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1642,7 +1731,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [
@@ -1654,7 +1744,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1671,12 +1762,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -1693,7 +1786,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [
@@ -1715,7 +1809,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -1732,7 +1827,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "candles"
         }
       ],
       "params": [
@@ -1754,7 +1850,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -1770,13 +1867,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -1813,7 +1912,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {period} bars"
     }
   },
   {
@@ -1829,13 +1929,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -1848,7 +1950,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period} bars"
     }
   },
   {
@@ -1864,13 +1967,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -1883,7 +1988,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period} bars"
     }
   },
   {
@@ -1899,13 +2005,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -1918,7 +2026,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period} bars"
     }
   },
   {
@@ -1934,13 +2043,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -1953,7 +2064,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period} bars"
     }
   },
   {
@@ -1969,13 +2081,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -1993,7 +2107,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2009,13 +2124,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2039,7 +2156,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -2055,13 +2173,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2079,7 +2199,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -2095,13 +2216,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2126,7 +2249,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {period} bars"
     }
   },
   {
@@ -2142,13 +2266,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2172,7 +2298,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -2188,13 +2315,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2212,7 +2341,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -2228,13 +2358,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2246,7 +2378,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2262,13 +2395,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2280,7 +2415,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2296,13 +2432,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2314,7 +2452,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2330,13 +2469,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2348,7 +2489,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2364,13 +2506,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2382,7 +2526,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2398,13 +2543,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2422,7 +2569,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2438,13 +2586,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2462,7 +2612,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -2478,13 +2629,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2496,7 +2649,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2512,18 +2666,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -2539,18 +2696,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -2566,13 +2726,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2584,7 +2746,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2600,13 +2763,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2618,7 +2783,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2634,13 +2800,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2658,7 +2826,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -2674,13 +2843,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2692,7 +2863,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2708,13 +2880,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2726,7 +2900,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2742,13 +2917,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -2760,7 +2937,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {period}"
     }
   },
   {
@@ -2775,18 +2953,16 @@
       "summary_key": "",
       "inputs": [
         {
-          "id": "a",
-          "label": "A"
-        },
-        {
-          "id": "b",
-          "label": "B"
+          "id": "in",
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -2826,7 +3002,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -2841,18 +3018,16 @@
       "summary_key": "",
       "inputs": [
         {
-          "id": "a",
-          "label": "A"
-        },
-        {
-          "id": "b",
-          "label": "B"
+          "id": "in",
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -2892,7 +3067,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -2908,13 +3084,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -2963,7 +3141,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -2979,13 +3158,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3034,7 +3215,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3050,18 +3232,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3077,18 +3262,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3104,18 +3292,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3131,18 +3322,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3158,13 +3352,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3207,7 +3403,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3223,13 +3420,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3272,7 +3471,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3288,13 +3488,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3337,7 +3539,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3353,18 +3556,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3380,18 +3586,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3407,18 +3616,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3434,18 +3646,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3461,13 +3676,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3510,7 +3727,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3526,13 +3744,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3575,7 +3795,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3591,18 +3812,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3618,18 +3842,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3645,13 +3872,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3694,7 +3923,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3710,13 +3940,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3759,7 +3991,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3775,13 +4008,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3824,7 +4059,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3840,13 +4076,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3889,7 +4127,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -3905,13 +4144,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -3954,7 +4195,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -3970,13 +4212,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -4019,7 +4263,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -4035,18 +4280,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4062,18 +4310,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4089,18 +4340,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4116,18 +4370,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4143,18 +4400,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4170,18 +4430,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4198,12 +4461,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4219,18 +4484,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4246,17 +4514,20 @@
       "inputs": [
         {
           "id": "a",
-          "label": "A"
+          "label": "A",
+          "data_type": "series"
         },
         {
           "id": "b",
-          "label": "B"
+          "label": "B",
+          "data_type": "series"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -4278,7 +4549,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4294,21 +4566,25 @@
       "inputs": [
         {
           "id": "a",
-          "label": "Input A"
+          "label": "Input A",
+          "data_type": "signal"
         },
         {
           "id": "b",
-          "label": "Input B"
+          "label": "Input B",
+          "data_type": "signal"
         },
         {
           "id": "c",
-          "label": "Input C"
+          "label": "Input C",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -4346,7 +4622,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -4362,13 +4639,15 @@
       "inputs": [
         {
           "id": "a",
-          "label": "Condition"
+          "label": "Condition",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -4390,7 +4669,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4406,18 +4686,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4433,18 +4716,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4460,18 +4746,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4487,26 +4776,31 @@
       "inputs": [
         {
           "id": "a",
-          "label": "Input A"
+          "label": "Input A",
+          "data_type": "signal"
         },
         {
           "id": "b",
-          "label": "Input B"
+          "label": "Input B",
+          "data_type": "signal"
         },
         {
           "id": "c",
-          "label": "Input C"
+          "label": "Input C",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4522,18 +4816,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4549,38 +4846,46 @@
       "inputs": [
         {
           "id": "a",
-          "label": "Input A"
+          "label": "Input A",
+          "data_type": "signal"
         },
         {
           "id": "b",
-          "label": "Input B"
+          "label": "Input B",
+          "data_type": "signal"
         },
         {
           "id": "c",
-          "label": "Input C"
+          "label": "Input C",
+          "data_type": "signal"
         },
         {
           "id": "d",
-          "label": "Input D"
+          "label": "Input D",
+          "data_type": "signal"
         },
         {
           "id": "e",
-          "label": "Input E"
+          "label": "Input E",
+          "data_type": "signal"
         },
         {
           "id": "f",
-          "label": "Input F"
+          "label": "Input F",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -4596,13 +4901,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "series"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -4653,7 +4960,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -4669,18 +4977,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4696,18 +5007,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4723,18 +5037,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4750,18 +5067,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4777,13 +5097,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -4795,7 +5117,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4811,18 +5134,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4838,13 +5164,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -4857,7 +5185,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {maxSpread} pips"
     }
   },
   {
@@ -4873,18 +5202,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -4900,13 +5232,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -4945,7 +5279,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {riskPct} %"
     }
   },
   {
@@ -4960,14 +5295,26 @@
       "summary_key": "value",
       "inputs": [
         {
-          "id": "in",
-          "label": "Input"
+          "id": "gate",
+          "label": "Gate",
+          "data_type": "signal"
+        },
+        {
+          "id": "structure",
+          "label": "Structure (OB/Swing)",
+          "data_type": "structure"
+        },
+        {
+          "id": "reference",
+          "label": "Reference (ATR/BB)",
+          "data_type": "series"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -5054,7 +5401,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {value} %"
     }
   },
   {
@@ -5069,14 +5417,26 @@
       "summary_key": "value",
       "inputs": [
         {
-          "id": "in",
-          "label": "Input"
+          "id": "gate",
+          "label": "Gate",
+          "data_type": "signal"
+        },
+        {
+          "id": "structure",
+          "label": "Structure (OB/Swing)",
+          "data_type": "structure"
+        },
+        {
+          "id": "reference",
+          "label": "Reference (ATR/BB)",
+          "data_type": "series"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -5146,7 +5506,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {value} %"
     }
   },
   {
@@ -5162,13 +5523,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -5180,7 +5543,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {lots}"
     }
   },
   {
@@ -5196,13 +5560,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -5215,7 +5581,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {riskPct} %"
     }
   },
   {
@@ -5231,13 +5598,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -5249,7 +5618,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -5265,13 +5635,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -5284,7 +5656,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -5300,13 +5673,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -5356,7 +5731,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {distance} %"
     }
   },
   {
@@ -5372,13 +5748,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [
@@ -5428,7 +5806,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {trigger} %"
     }
   },
   {
@@ -5444,13 +5823,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -5462,7 +5843,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {ratio}"
     }
   },
   {
@@ -5478,13 +5860,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -5497,7 +5881,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {value} %"
     }
   },
   {
@@ -5513,13 +5898,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -5532,7 +5919,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {value} %"
     }
   },
   {
@@ -5548,13 +5936,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -5566,7 +5956,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {value}"
     }
   },
   {
@@ -5582,13 +5973,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "signal"
         }
       ],
       "params": [
@@ -5601,7 +5994,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -5617,13 +6011,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -5692,7 +6088,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -5708,13 +6105,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -5727,7 +6126,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -5743,13 +6143,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -5792,7 +6194,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -5808,13 +6211,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -5857,7 +6262,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -5873,13 +6279,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -5922,7 +6330,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -5938,13 +6347,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -5993,7 +6404,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {price}"
     }
   },
   {
@@ -6008,14 +6420,21 @@
       "summary_key": "",
       "inputs": [
         {
-          "id": "in",
-          "label": "Input"
+          "id": "gate",
+          "label": "Gate",
+          "data_type": "signal"
+        },
+        {
+          "id": "structure",
+          "label": "Structure (Order Block)",
+          "data_type": "structure"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -6071,7 +6490,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -6087,13 +6507,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -6142,7 +6564,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {price}"
     }
   },
   {
@@ -6158,13 +6581,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -6219,7 +6644,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6235,18 +6661,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6262,18 +6691,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6289,13 +6721,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -6308,7 +6742,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6324,13 +6759,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [
@@ -6343,7 +6780,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6359,18 +6797,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6386,18 +6827,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6413,18 +6857,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "signal"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "order"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6441,12 +6888,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6463,12 +6912,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6485,12 +6936,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6507,12 +6960,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6529,12 +6984,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6551,12 +7008,14 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "series"
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6572,13 +7031,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "any"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "any"
         }
       ],
       "params": [
@@ -6590,7 +7051,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {name}"
     }
   },
   {
@@ -6607,7 +7069,8 @@
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "any"
         }
       ],
       "params": [
@@ -6619,7 +7082,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": "{label} {name}"
     }
   },
   {
@@ -6635,18 +7099,21 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "any"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Context"
+          "label": "Context",
+          "data_type": "any"
         }
       ],
       "params": [],
       "dynamic_inputs": true,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   },
   {
@@ -6680,7 +7147,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {name}"
     }
   },
   {
@@ -6714,7 +7182,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {name}"
     }
   },
   {
@@ -6741,7 +7210,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6768,7 +7238,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6795,7 +7266,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6822,7 +7294,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6849,7 +7322,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6876,7 +7350,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6903,7 +7378,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6930,7 +7406,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6965,7 +7442,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -6999,7 +7477,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7033,7 +7512,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7062,7 +7542,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7116,7 +7597,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7147,7 +7629,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7178,7 +7661,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7209,7 +7693,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7240,7 +7725,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7274,7 +7760,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7308,7 +7795,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7335,7 +7823,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7362,7 +7851,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7389,7 +7879,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7416,7 +7907,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7443,7 +7935,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7474,7 +7967,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7505,7 +7999,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7539,7 +8034,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {periods}"
     }
   },
   {
@@ -7573,7 +8069,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {window}"
     }
   },
   {
@@ -7607,7 +8104,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {window}"
     }
   },
   {
@@ -7641,7 +8139,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {window}"
     }
   },
   {
@@ -7668,7 +8167,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7695,7 +8195,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7722,7 +8223,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7762,7 +8264,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7796,7 +8299,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {condition}"
     }
   },
   {
@@ -7840,7 +8344,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7867,7 +8372,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7894,7 +8400,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7925,7 +8432,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -7963,7 +8471,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {key}"
     }
   },
   {
@@ -7990,7 +8499,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8017,7 +8527,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8044,7 +8555,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8071,7 +8583,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8098,7 +8611,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8132,7 +8646,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {k}"
     }
   },
   {
@@ -8159,7 +8674,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8186,7 +8702,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8220,7 +8737,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8247,7 +8765,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8281,7 +8800,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {clusters}"
     }
   },
   {
@@ -8308,7 +8828,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8335,7 +8856,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8362,7 +8884,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8389,7 +8912,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8416,7 +8940,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8443,7 +8968,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8470,7 +8996,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8497,7 +9024,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8524,7 +9052,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8564,7 +9093,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {algorithm}"
     }
   },
   {
@@ -8591,7 +9121,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8620,7 +9151,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8649,7 +9181,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8689,7 +9222,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {model}"
     }
   },
   {
@@ -8729,7 +9263,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {model}"
     }
   },
   {
@@ -8769,7 +9304,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {model}"
     }
   },
   {
@@ -8809,7 +9345,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {model}"
     }
   },
   {
@@ -8849,7 +9386,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {model}"
     }
   },
   {
@@ -8889,7 +9427,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {model}"
     }
   },
   {
@@ -8916,7 +9455,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -8950,7 +9490,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {topK}"
     }
   },
   {
@@ -8977,7 +9518,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9004,7 +9546,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9038,7 +9581,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {url}"
     }
   },
   {
@@ -9072,7 +9616,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {url}"
     }
   },
   {
@@ -9106,7 +9651,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {url}"
     }
   },
   {
@@ -9140,7 +9686,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {url}"
     }
   },
   {
@@ -9174,7 +9721,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {url}"
     }
   },
   {
@@ -9203,7 +9751,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9237,7 +9786,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {url}"
     }
   },
   {
@@ -9271,7 +9821,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9293,7 +9844,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9320,7 +9872,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9347,7 +9900,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9374,7 +9928,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9401,7 +9956,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9428,7 +9984,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9455,7 +10012,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9482,7 +10040,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9509,7 +10068,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9536,7 +10096,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9563,7 +10124,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9597,7 +10159,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {generations}"
     }
   },
   {
@@ -9624,7 +10187,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9651,7 +10215,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9685,7 +10250,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {runs}"
     }
   },
   {
@@ -9719,7 +10285,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9753,7 +10320,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9787,7 +10355,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9821,7 +10390,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9848,7 +10418,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9875,7 +10446,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9902,7 +10474,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9929,7 +10502,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -9963,7 +10537,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {condition}"
     }
   },
   {
@@ -9990,7 +10565,8 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10012,7 +10588,8 @@
       "outputs": [],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10036,7 +10613,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {price}"
     }
   },
   {
@@ -10058,7 +10636,8 @@
       "outputs": [],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10084,7 +10663,8 @@
       "outputs": [],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10106,7 +10686,8 @@
       "outputs": [],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10135,7 +10716,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {text}"
     }
   },
   {
@@ -10157,7 +10739,8 @@
       "outputs": [],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10186,7 +10769,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": "{label} {text}"
     }
   },
   {
@@ -10208,7 +10792,8 @@
       "outputs": [],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10230,7 +10815,8 @@
       "outputs": [],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10289,7 +10875,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10334,7 +10921,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10379,7 +10967,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false
+      "is_executable": false,
+      "label_template": ""
     }
   },
   {
@@ -10395,13 +10984,15 @@
       "inputs": [
         {
           "id": "in",
-          "label": "Input"
+          "label": "Input",
+          "data_type": "candles"
         }
       ],
       "outputs": [
         {
           "id": "out",
-          "label": "Output"
+          "label": "Output",
+          "data_type": "structure"
         }
       ],
       "params": [
@@ -10413,7 +11004,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": true
+      "is_executable": true,
+      "label_template": ""
     }
   }
 ]

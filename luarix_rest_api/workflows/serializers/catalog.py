@@ -16,5 +16,5 @@ class NodeDefinitionSerializer(serializers.ModelSerializer):
         model = NodeDefinition
         fields = [
             "type", "label", "category", "tier", "icon", "description",
-            "summary_key", "inputs", "outputs", "params", "dynamic_inputs", "is_executable",
+            "summary_key", "label_template", "inputs", "outputs", "params", "dynamic_inputs", "is_executable",
         ]

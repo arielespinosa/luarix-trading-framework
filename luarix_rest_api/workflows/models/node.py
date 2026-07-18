@@ -13,7 +13,9 @@ class WorkflowNode(TimestampedModel):
     graph = models.ForeignKey(WorkflowGraph, on_delete=models.CASCADE, related_name="nodes")
     client_id = models.CharField(max_length=64)  # GraphNode.id tal cual lo manda el frontend
     type = models.ForeignKey("workflows.NodeDefinition", on_delete=models.PROTECT, related_name="workflow_nodes")
-    label = models.CharField(max_length=128, blank=True)
+    label = models.CharField(max_length=128, blank=True, null=True, default=None)  # None/"" = sin
+    # override manual -- el label a mostrar se calcula al vuelo desde NodeDefinition.label_template + config
+    # (ver workflows/models/graph_serialization.py::nodes_to_json); un valor no-vacío es un rename explícito.
     position = models.JSONField(default=dict)  # {x, y}
 
     # El frontend guarda todo mezclado en un solo GraphNode.config plano; acá se

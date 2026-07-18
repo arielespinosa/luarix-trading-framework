@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import sys
 import time
 from collections import defaultdict
@@ -23,11 +24,16 @@ from backtesting.models import (
     TradeEventType,
     TradeExitReasonChoices,
 )
+from backtesting.execution.run_log import append_run_log
 from backtesting.execution.speed_control import get_speed
+from marketdata.models import Candle
+from marketdata.partition_utils import partition_key
 from marketdata.services import ensure_coverage, get_history
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.log_utils import curate_and_append_logs
 from workflows.models import WorkflowRunMode
+
+logger = logging.getLogger(__name__)
 
 
 def _load_root_module(name: str, relative_path: str):
@@ -94,10 +100,19 @@ class PaperBacktestRunner:
         self._entry_node_by_order_id: dict[str, object] = {}
         self._pending_trade_events: dict[str, list[dict]] = defaultdict(list)
         self._signal_snapshot_by_order_id: dict[str, dict] = {}
+        # Último decil de progreso (0-10) ya logueado -- ver el log de
+        # milestones dentro del loop principal, más abajo.
+        self._last_progress_decile = -1
+
+    def _log(self, level: str, message: str) -> None:
+        """Atajo sobre `append_run_log` que reusa el channel_layer/group_name
+        ya cacheados en `__init__` -- evita resolverlos de nuevo en cada
+        llamada dentro del loop de la corrida."""
+        append_run_log(self.backtest_run, level, message, channel_layer=self.channel_layer, group_name=self.group_name)
 
     def run(self) -> None:
         run = self.backtest_run
-        ensure_coverage(run.data_source_account, run.symbol_id, run.timeframe, run.start_time, timezone.now())
+        self._log("info", "Backtest run started")
         # PAPER no tiene una "fuente" real propia — significa "lo que ya esté
         # cacheado, venga de donde venga" (igual que ensure_coverage ya lo
         # trata especial). Pasar provider="paper" filtraría por una
@@ -106,8 +121,34 @@ class PaperBacktestRunner:
         provider = None
         if run.data_source_account.broker_id != "PAPER":
             provider = run.data_source_account.broker_id.lower()
+
+        # Warm-up de indicadores/SMC (ver docs/plans/): cada nodo indicador/
+        # SMC recalcula desde cero sobre TODA la ventana que se le pasa en
+        # cada tick (no hay estado incremental, ver EmaExecutor/RsiExecutor/
+        # SwingHighExecutor -- pandas_ta/pandas_luarix son funciones puras de
+        # la serie completa). Eso significa que alcanza con que la ventana
+        # del PRIMER tick REAL ya incluya toda la historia cacheada anterior
+        # a run.start_time -- el valor final de una EMA/RSI/swing calculado
+        # una sola vez sobre 19.000 filas es IDÉNTICO al que da recalcularlo
+        # vela a vela hasta llegar ahí. No hace falta ejecutar el motor vela
+        # a vela sobre el rango de warm-up (el loop de abajo arranca directo
+        # en `warmup_count`, no en 0); solo hace falta que `history_df`
+        # arranque más atrás. Si no hay nada más
+        # antiguo cacheado, degrada al comportamiento de siempre (fetch_start
+        # == run.start_time, sin warm-up).
+        candle_filters = {"interval_code": run.timeframe}
+        if provider:
+            candle_filters["provider_symbol"] = partition_key(provider, run.symbol_id)
+        else:
+            candle_filters["symbol"] = run.symbol_id
+        earliest_cached = (
+            Candle.objects.filter(**candle_filters).order_by("time").values_list("time", flat=True).first()
+        )
+        fetch_start = earliest_cached if earliest_cached and earliest_cached < run.start_time else run.start_time
+
+        ensure_coverage(run.data_source_account, run.symbol_id, run.timeframe, fetch_start, timezone.now())
         history_df = get_history(
-            run.symbol_id, run.timeframe, run.start_time, timezone.now(),
+            run.symbol_id, run.timeframe, fetch_start, timezone.now(),
             provider=provider,
         )
 
@@ -130,6 +171,18 @@ class PaperBacktestRunner:
 
         cancelled = False
         total_ticks = len(history_df)
+        # Cuántas de esas filas son warm-up (anteriores a run.start_time,
+        # ver arriba) -- el progreso 0-100% y el throttling de abajo se
+        # calculan sobre `real_total_ticks` (solo el rango real), no sobre
+        # `total_ticks`, para que la barra de progreso siga representando
+        # exactamente lo mismo que representaba antes de agregar warm-up.
+        warmup_count = int((history_df["date"] < run.start_time).sum()) if total_ticks else 0
+        real_total_ticks = max(1, total_ticks - warmup_count)
+        self._log(
+            "info",
+            f"Loaded {total_ticks} candles ({warmup_count} warm-up, {real_total_ticks} live) "
+            f"from {fetch_start.isoformat()} to {run.start_time.isoformat()}",
+        )
         # ~100 mensajes de progreso por corrida sin importar cuántas velas
         # tenga -- evita saturar el WebSocket en backtests largos (ver
         # docs/plans/bugs.md). Cuando el usuario pide velocidad "lenta"
@@ -137,43 +190,61 @@ class PaperBacktestRunner:
         # manda un evento por cada vela en vez de throttlear -- si no,
         # habría tramos de varios segundos de silencio en el WebSocket entre
         # mensajes throttleados, aunque el backend sí esté avanzando.
-        default_progress_every = max(1, total_ticks // 100)
+        default_progress_every = max(1, real_total_ticks // 100)
         try:
-            for i in range(total_ticks):
+            # Arranca directo en `warmup_count`, no en 0 -- las velas de
+            # warm-up no necesitan su propia iteración: la ventana del
+            # primer tick REAL (`history_df.iloc[:i+1]`) ya incluye toda esa
+            # historia de una sola vez (ver comentario más arriba), así que
+            # iterarlas acá no aportaría nada, solo costo (chequeos de pausa/
+            # cancelación por nada).
+            for i in range(warmup_count, total_ticks):
                 self._wait_while_paused()
                 if self._is_cancelled():
                     cancelled = True
                     break
-
-                delay = get_speed(run.pk)
-                if delay:
-                    time.sleep(delay)
-                progress_every = 1 if delay else default_progress_every
 
                 row = history_df.iloc[i]
                 self.broker.on_candle(symbol=run.symbol_id, interval=run.timeframe, tick=row)
                 tick = FrameworkCandle.from_dataframe_row(symbol=run.symbol_id, timeframe=run.timeframe, row=row)
                 window = history_df.iloc[: i + 1]
 
+                delay = get_speed(run.pk)
+                if delay:
+                    time.sleep(delay)
+                progress_every = 1 if delay else default_progress_every
+
+                real_i = i - warmup_count
                 for trigger in trigger_nodes:
                     state = engine.execute(self.workflow_run, trigger, tick, window, broker=self.broker)
                     self._track_entry_nodes(state)
-                    if i % progress_every == 0:
+                    if real_i % progress_every == 0:
                         self._send_node_events(state, tick)
 
                 self.stats.update_capital(self.broker.get_balance()["USDT"], timestamp=tick.open_time)
-                if i % progress_every == 0:
-                    progress_pct = round(i / total_ticks * 100, 2)
+                if real_i % progress_every == 0:
+                    progress_pct = round(real_i / real_total_ticks * 100, 2)
                     self._send_progress(tick, progress_pct)
+                    decile = int(progress_pct // 10)
+                    if decile > self._last_progress_decile:
+                        self._last_progress_decile = decile
+                        self._log("info", f"Progress {decile * 10}% — {tick.open_time.isoformat()}")
 
             self.stats.finish()
             engine.finish_run(self.workflow_run)
             self._persist_results(cancelled=cancelled)
             self._build_and_save_logs()
+            self._log(
+                "success",
+                f"Backtest {run.status} — {self.stats.n_trades} trades, "
+                f"win rate {_r(self.stats.win_rate)}%, final capital {_r(self.stats.final_capital)}",
+            )
             self._send_final_metrics(run.status)
-        except Exception:
+        except Exception as exc:
             run.status = BacktestRunStatus.FAILED
             run.save(update_fields=["status"])
+            logger.exception("Backtest run %s failed", run.pk)
+            self._log("error", f"Backtest failed: {exc}")
             self._build_and_save_logs()
             self._send_failure()
             raise
@@ -462,10 +533,14 @@ class PaperBacktestRunner:
         para una tabla de entradas en vivo en el cliente -- sin persistir
         nada antes de tiempo (el `Trade` real recién se crea en
         `_persist_results`, al final, como ya estaba decidido)."""
-        if not self.channel_layer:
-            return
         rec = self.stats.trades.get(entry_id)
         if rec is None:
+            return
+        self._log(
+            "success" if rec.exit_reason == "TP" else "warning",
+            f"Trade closed via {rec.exit_reason} — PnL {_r(rec.pnl)} ({_r(rec.pnl_pct)}%)",
+        )
+        if not self.channel_layer:
             return
         async_to_sync(self.channel_layer.group_send)(self.group_name, {
             "type": "backtest_trade",
@@ -495,6 +570,10 @@ class PaperBacktestRunner:
         de entrada real desde el momento en que la posición ABRE, para poder
         dibujar la zona de TP/SL (no solo una línea plana) mientras sigue
         abierta."""
+        self._log(
+            "success",
+            f"Position opened {direction} @ {_r(fill_price)} (TP {_r(tp_price)} / SL {_r(sl_price)})",
+        )
         if not self.channel_layer:
             return
         async_to_sync(self.channel_layer.group_send)(self.group_name, {

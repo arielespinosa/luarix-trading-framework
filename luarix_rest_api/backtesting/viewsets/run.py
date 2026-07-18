@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from backtesting.execution.launch import launch_backtest_run
+from backtesting.execution.run_log import append_run_log
 from backtesting.execution.speed_control import set_speed
 from backtesting.models import BacktestRun, BacktestRunStatus
 from backtesting.serializers import BacktestRunCreateSerializer, BacktestRunSerializer
@@ -51,6 +52,7 @@ class BacktestRunViewSet(viewsets.ModelViewSet):
         run = self.get_object()
         run.status = BacktestRunStatus.PAUSED
         run.save(update_fields=["status"])
+        append_run_log(run, "info", "Run paused by user")
         return Response(BacktestRunSerializer(run).data)
 
     @action(detail=True, methods=["post"])
@@ -58,6 +60,7 @@ class BacktestRunViewSet(viewsets.ModelViewSet):
         run = self.get_object()
         run.status = BacktestRunStatus.RUNNING
         run.save(update_fields=["status"])
+        append_run_log(run, "info", "Run resumed by user")
         return Response(BacktestRunSerializer(run).data)
 
     @action(detail=True, methods=["post"])
@@ -65,6 +68,7 @@ class BacktestRunViewSet(viewsets.ModelViewSet):
         run = self.get_object()
         run.status = BacktestRunStatus.CANCELLED
         run.save(update_fields=["status"])
+        append_run_log(run, "warning", "Run cancelled by user")
         return Response(BacktestRunSerializer(run).data)
 
     @action(detail=True, methods=["post"])

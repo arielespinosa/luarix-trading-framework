@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from workflows.models import NodeExecutionLog, NodeExecutionLogStatus, WorkflowRun
 
 
@@ -24,7 +26,14 @@ def curate_and_append_logs(run: WorkflowRun, target, field_name: str = "logs") -
     AGREGA (no reemplaza) a `target.<field_name>`, y se borran las filas de
     esta corrida. Reusado por `PaperBacktestRunner` (una sola vez, al final
     de la corrida) y por `dispatch.py` (una vez por cada pasada de una
-    estrategia en vivo, que no tiene un "final" natural)."""
+    estrategia en vivo, que no tiene un "final" natural).
+
+    Shape unificado `{id, time, level, message}` -- mismo formato que
+    `backtesting/execution/run_log.py::append_run_log` usa para el log de
+    ciclo de vida de una corrida (inicio, progreso, trades, errores), así
+    ambas fuentes conviven en el mismo array cronológico y el frontend las
+    renderiza con un solo componente. `level` siempre es "success" acá
+    porque solo se curan filas `status=SUCCESS`."""
     if run is None:
         return
 
@@ -35,10 +44,10 @@ def curate_and_append_logs(run: WorkflowRun, target, field_name: str = "logs") -
     )
     new_entries = [
         {
-            "tick_time": log.tick_time.isoformat() if log.tick_time else None,
-            "node_client_id": log.node.client_id,
-            "node_type_id": log.node.type_id,
-            "summary": summarize_log_entry(log.node.type_id, log.output),
+            "id": uuid.uuid4().hex,
+            "time": log.tick_time.isoformat() if log.tick_time else None,
+            "level": "success",
+            "message": f"[{log.node.client_id}] {summarize_log_entry(log.node.type_id, log.output)}",
         }
         for log in logs_qs
         if log.output

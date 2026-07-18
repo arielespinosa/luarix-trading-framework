@@ -17,7 +17,7 @@ def trim_strategy_logs() -> None:
     por fecha en vez de por cierre de corrida."""
     cutoff = (timezone.now() - timedelta(days=LOG_RETENTION_DAYS)).isoformat()
     for strategy in Strategy.objects.exclude(logs=[]).iterator():
-        trimmed = [entry for entry in strategy.logs if entry.get("tick_time") is None or entry["tick_time"] >= cutoff]
+        trimmed = [entry for entry in strategy.logs if entry.get("time") is None or entry["time"] >= cutoff]
         if len(trimmed) != len(strategy.logs):
             strategy.logs = trimmed
             strategy.save(update_fields=["logs"])
