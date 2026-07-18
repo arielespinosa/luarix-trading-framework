@@ -9,11 +9,13 @@ def detect_liquidity_sweeps(
     origin_pos_col: str,
     level_type: str,
     is_high: bool,
+    start_offset: int = 0,
     max_confirmation_bars: int = 1,
 ) -> pd.DataFrame:
     """
     For each level (price + the bar position it was formed at), scans up to
-    `max_confirmation_bars` forward bars for a wick beyond the level whose
+    `max_confirmation_bars` forward bars (starting from
+    `origin_pos + start_offset + 1`) for a wick beyond the level whose
     close comes back inside it (a stop hunt / liquidity grab).
     Returns one row per sweep at the sweeping bar, columns swept_level,
     swept_level_type, direction (1 bullish sweep-of-a-low, -1 bearish
@@ -29,7 +31,7 @@ def detect_liquidity_sweeps(
     directions = []
 
     for level_price, origin_pos in zip(levels[level_price_col], levels[origin_pos_col]):
-        origin_pos = int(origin_pos)
+        origin_pos = int(origin_pos) + start_offset
         for k in range(1, max_confirmation_bars + 1):
             pos = origin_pos + k
             if pos >= n:

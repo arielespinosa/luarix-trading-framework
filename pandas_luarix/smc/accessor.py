@@ -50,7 +50,7 @@ class SMCAccessor:
         equal_threshold: float = 0.1,
         atr_period: int = 200,
         tolerance_pct: float = 0.003,
-        max_confirmation_bars: int = 1,
+        max_confirmation_bars: int = 50,
     ) -> pd.DataFrame:
         """
         Detects a wick beyond a swing/equal level whose close comes back
@@ -78,7 +78,8 @@ class SMCAccessor:
                     sweeps = detect_liquidity_sweeps(
                         df, table, level_price_col="level_price", origin_pos_col="origin_pos",
                         level_type="swing_high" if is_high else "swing_low",
-                        is_high=is_high, max_confirmation_bars=max_confirmation_bars,
+                        is_high=is_high, start_offset=length,
+                        max_confirmation_bars=max_confirmation_bars,
                     )
                     if not sweeps.empty:
                         frames.append(sweeps)
@@ -97,10 +98,12 @@ class SMCAccessor:
                 )
                 table = self._levels_table_from_groups(groups, price_col)
                 if not table.empty:
+                    sweep_offset = length if method is EqualLevelMethod.ATR_PIVOT else 0
                     sweeps = detect_liquidity_sweeps(
                         df, table, level_price_col="level_price", origin_pos_col="origin_pos",
                         level_type="equal_high" if is_high else "equal_low",
-                        is_high=is_high, max_confirmation_bars=max_confirmation_bars,
+                        is_high=is_high, start_offset=sweep_offset,
+                        max_confirmation_bars=max_confirmation_bars,
                     )
                     if not sweeps.empty:
                         frames.append(sweeps)
