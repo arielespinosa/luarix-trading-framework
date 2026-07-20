@@ -25,7 +25,7 @@ def detect_equal_levels_atr_pivot(
     the same type (single-slot persistent state, matches the reference).
     Tolerance = equal_threshold * ATR(atr_period) at the confirming bar.
     """
-    atr = compute_atr(df["high"], df["low"], df["close"], period=atr_period)
+    average_true_range = compute_atr(df["high"], df["low"], df["close"], period=atr_period)
     close = df["close"].to_numpy()
     positions = np.flatnonzero(~pivot_series.isna())
 
@@ -35,7 +35,7 @@ def detect_equal_levels_atr_pivot(
     for pos in positions:
         level = pivot_series.iloc[pos]
         if prev_pos is not None:
-            threshold = equal_threshold * atr.iloc[pos]
+            threshold = equal_threshold * average_true_range.iloc[pos]
             if not np.isnan(threshold) and abs(level - prev_level) < threshold:
                 origin_prev = prev_pos - length
                 origin_curr = pos - length

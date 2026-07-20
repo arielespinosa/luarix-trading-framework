@@ -118,7 +118,7 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "signal"
+          "data_type": "any"
         }
       ],
       "params": [
@@ -11103,6 +11103,76 @@
       "is_executable": false,
       "label_template": "",
       "node_kind": "subnode"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "note",
+    "fields": {
+      "label": "Note",
+      "category": "mock",
+      "tier": "basic",
+      "icon": "Note01Icon",
+      "description": "Anotación de texto para bocetar un workflow -- no hace nada, los datos pasan a través tal cual.",
+      "summary_key": "content",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Output"
+        }
+      ],
+      "params": [
+        {
+          "key": "content",
+          "label": "Note",
+          "type": "richtext",
+          "default": ""
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": true,
+      "label_template": ""
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "image",
+    "fields": {
+      "label": "Image",
+      "category": "mock",
+      "tier": "basic",
+      "icon": "Image01Icon",
+      "description": "Referencia de imagen para bocetar un workflow -- no hace nada, los datos pasan a través tal cual.",
+      "summary_key": "url",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Output"
+        }
+      ],
+      "params": [
+        {
+          "key": "url",
+          "label": "Image URL",
+          "type": "text",
+          "default": ""
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": true,
+      "label_template": ""
     }
   }
 ]

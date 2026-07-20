@@ -30,20 +30,20 @@ def detect_liquidity_sweeps(
     swept_levels = []
     directions = []
 
-    for level_price, origin_pos in zip(levels[level_price_col], levels[origin_pos_col]):
-        origin_pos = int(origin_pos) + start_offset
+    for level_price, origin_position in zip(levels[level_price_col], levels[origin_pos_col]):
+        origin_position = int(origin_position) + start_offset
         for k in range(1, max_confirmation_bars + 1):
-            pos = origin_pos + k
-            if pos >= n:
+            position = origin_position + k
+            if position >= n:
                 break
             if is_high:
-                wicked = high[pos] > level_price
-                closed_back = close[pos] < level_price
+                wicked = high[position] > level_price
+                closed_back = close[position] < level_price
             else:
-                wicked = low[pos] < level_price
-                closed_back = close[pos] > level_price
+                wicked = low[position] < level_price
+                closed_back = close[position] > level_price
             if wicked and closed_back:
-                positions.append(pos)
+                positions.append(position)
                 swept_levels.append(level_price)
                 directions.append(-1 if is_high else 1)
                 break

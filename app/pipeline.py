@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 import pandas as pd
+from app.brokers.credentials import BrokerCredentials
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.binance import WebSocketBinanceMarketDataProvider
 from app.brokers.market_data.provider import DataFormat
@@ -9,10 +10,10 @@ from app.core.models.orders import OrderAck, OrderStatus
 from app.core.models.signals import Side
 from app.tradingview.types import Trend
 from config import settings
-from market_data import get_anual_high_and_low, get_historical_ohlcv, get_semester_high_and_low
-from contexts import EntryStatus, StrategyContext
-from strategy_conditions import calc_stop_loss, calc_strategy_score, calc_take_proffit, create_entries, tick_broke_fractal
-from trade_journal import TradeJournal
+from app.market_data import get_anual_high_and_low, get_historical_ohlcv, get_semester_high_and_low
+from app.contexts import EntryStatus, StrategyContext
+from app.strategy_conditions import calc_stop_loss, calc_strategy_score, calc_take_proffit, create_entries, tick_broke_fractal
+from app.trade_journal import TradeJournal
 
 
 symbol = settings.PIPELINE_SYMBOL
@@ -40,9 +41,20 @@ class StrategyPipeline:
             api_secret = settings.TEST_BINANCE_API_SECRET if settings.PIPELINE_TESTNET else settings.BINANCE_API_SECRET
             self.feed = WebSocketBinanceMarketDataProvider(api_key, api_secret, symbol, interval="4h")
 
+        credentials = (
+            BrokerCredentials(
+                api_key=settings.BINANCE_API_KEY, api_secret=settings.BINANCE_API_SECRET,
+                test_api_key=settings.TEST_BINANCE_API_KEY, test_api_secret=settings.TEST_BINANCE_API_SECRET,
+            ) if settings.PIPELINE_BROKER == "binance" else
+            BrokerCredentials(
+                api_key=settings.BITUNIX_API_KEY, api_secret=settings.BITUNIX_API_SECRET,
+                test_api_key=settings.TEST_BITUNIX_API_KEY, test_api_secret=settings.TEST_BITUNIX_API_SECRET,
+            )
+        )
         self.broker = BrokerFactory.get_broker(
             broker_name=AvailableBrokers.BINANCE if settings.PIPELINE_BROKER == "binance" else AvailableBrokers.BITUNIX,
             testnet=TESTNET, test_order=True,
+            credentials=credentials, trading_mode=settings.TRADING_MODE, allow_live_trading=settings.ALLOW_LIVE_TRADING,
         )
         self.context = StrategyContext(start=START)
         self.context.fractal = fractal

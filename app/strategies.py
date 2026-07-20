@@ -15,9 +15,9 @@ from app.core.models.signals import Side
 from app.strategy.base import StrategyCondition
 from app.strategy.scoring import IPDAScoreCalculator
 from app.strategy.types import MarketState
-from contexts import EntryStatus, StrategyContext
-from strategy_conditions import calc_stop_loss, calc_take_proffit, create_entries, tick_broke_fractal
-from trade_journal import TradeJournal
+from app.contexts import EntryStatus, StrategyContext
+from app.strategy_conditions import calc_stop_loss, calc_take_proffit, create_entries, tick_broke_fractal
+from app.trade_journal import TradeJournal
 
 class StrategyStatus(Enum):
     NOT_STARTED = "NOT_STARTED"
@@ -99,7 +99,7 @@ class IPDAStrategy(TradingStrategy):
                 self.context.last_daily_candle_datetime = daily_row["date"]
 
     def _run_daily_analysis(self):
-        from contexts import update_daily_structure, update_4h_orderblocks
+        from app.contexts import update_daily_structure, update_4h_orderblocks
         update_daily_structure(self.context)
         print("Analizada la estructura de 1d, guardado los indicadores")
         update_4h_orderblocks(self.context)

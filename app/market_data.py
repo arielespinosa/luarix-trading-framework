@@ -4,17 +4,31 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from binance.enums import KLINE_INTERVAL_1MONTH
 import pandas as pd
+from app.brokers.credentials import BrokerCredentials
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.provider import DataFormat
+from config import settings
 
 if TYPE_CHECKING:
     from app.brokers.market_data.provider import MarketDataProvider
+
+
+def _binance_provider():
+    return BrokerFactory.get_broker(
+        AvailableBrokers.BINANCE, False,
+        credentials=BrokerCredentials(
+            api_key=settings.BINANCE_API_KEY, api_secret=settings.BINANCE_API_SECRET,
+            test_api_key=settings.TEST_BINANCE_API_KEY, test_api_secret=settings.TEST_BINANCE_API_SECRET,
+        ),
+        trading_mode=settings.TRADING_MODE, allow_live_trading=settings.ALLOW_LIVE_TRADING,
+    ).market_data_provider
+
 
 # 1. Marcar alto y bajo anual
 def get_anual_high_and_low(
     symbol: str, year: int, provider: MarketDataProvider | None = None) -> tuple[float, float]:
     if provider is None:
-        provider = BrokerFactory.get_broker(AvailableBrokers.BINANCE, False).market_data_provider
+        provider = _binance_provider()
     start, end = datetime(year, 1, 1), datetime(year, 12, 31)
     ticks = provider.get_historical_candles(symbol, start=start, end=end, interval="1M", format=DataFormat.OHLCV)
     return float(ticks["high"].max()), float(ticks["low"].min())
@@ -23,7 +37,7 @@ def get_anual_high_and_low(
 def get_semester_high_and_low(
     symbol: str, year: int, provider: MarketDataProvider | None = None) -> tuple[float, float]:
     if provider is None:
-        provider = BrokerFactory.get_broker(AvailableBrokers.BINANCE, False).market_data_provider
+        provider = _binance_provider()
     start, end = datetime(year, 1, 1), datetime(year, 6, 30)
     ticks = provider.get_historical_candles(symbol, start=start, end=end, interval=KLINE_INTERVAL_1MONTH , format=DataFormat.OHLCV)
     return float(ticks["high"].max()), float(ticks["low"].min())

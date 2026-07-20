@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any
 import pandas as pd
 from app.core.models.market import Candle
-from contexts import StrategyContext
+from app.contexts import StrategyContext
 
 
 @dataclass

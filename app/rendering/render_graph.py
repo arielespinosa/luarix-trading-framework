@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 from lightweight_charts import Chart
 
-from backtesting.utils import candle_to_bar
-from contexts import Entry, EntryStatus, StrategyContext
+from app.contexts import StrategyContext
+from app.core.models.orders import Entry, EntryStatus
+from app.rendering.utils import candle_to_bar
 
 
 class RenderGraph:
@@ -187,10 +188,10 @@ class RenderGraph:
         cap = self.context.capital
         pnl = cap - self._initial_capital
         total = self._tp_count + self._sl_count
-        wr = round(self._tp_count / total * 100) if total > 0 else 0
+        win_rate_pct = round(self._tp_count / total * 100) if total > 0 else 0
         self.chart.topbar["capital"].set(f"Bal: ${cap:,.2f}")
         self.chart.topbar["pnl"].set(f"PnL: ${pnl:+,.2f}")
-        self.chart.topbar["stats"].set(f"TP:{self._tp_count}  SL:{self._sl_count}  WR:{wr}%")
+        self.chart.topbar["stats"].set(f"TP:{self._tp_count}  SL:{self._sl_count}  WR:{win_rate_pct}%")
 
     # ── TF switch ───────────────────────────────────────────────────────
 

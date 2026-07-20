@@ -3,11 +3,10 @@ import json
 from django.conf import settings
 from django.db import migrations
 
-# Mismo archivo estático que ya usa fastapi_server/catalog/binance_data.py --
 # 1000 simbolos reales de Binance (max 12 caracteres, cabe en
 # Instrument.symbol CharField(max_length=20)) + 16 intervalos (no usados acá,
 # ver core.choices.TimeframeChoices, que ya cubre el mismo set).
-BINANCE_DATA_PATH = settings.BASE_DIR.parent / "fastapi_server" / "utils" / "data" / "binance.json"
+BINANCE_DATA_PATH = settings.BASE_DIR / "brokers" / "data" / "binance.json"
 
 
 def seed_binance_instruments(apps, schema_editor):

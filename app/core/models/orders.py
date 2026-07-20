@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
+from typing import Any, List
 from uuid import uuid4
 
 from app.core.models.signals import Side
@@ -209,3 +209,52 @@ class OrderPlan:
 
 # Backwards-compatible alias while older scripts migrate to OrderRequest.
 Order = OrderRequest
+
+
+class EntryStatus(Enum):
+    NEW = "NEW"
+    FILLED = "FILLED"
+    STOP_lOSS_BROKEN = "STOP_lOSS_BROKEN"
+    TAKED = "TAKED"
+
+
+@dataclass
+class Entry:
+    symbol: str
+    side: Side
+    price: float
+    quantity: float
+    start: datetime
+    end: datetime | None = None
+    ack: OrderAck | None = None
+    fills: List[Fill] = field(default_factory=list)
+    status: EntryStatus = EntryStatus.NEW
+    score: int | None = None
+
+    # --- Identificadores ---
+    client_order_id: str | None = None
+    exchange_order_id: str | None = None
+
+    # --- TP/SL dinámicos ---
+    tp_price: float | None = None
+    sl_price: float | None = None
+    tp_ack: OrderAck | None = None
+    sl_ack: OrderAck | None = None
+
+    # --- OCO asociado ---
+    oco_list_id: int | None = None
+    oco_tp_order_id: int | None = None
+    oco_sl_order_id: int | None = None
+
+    # --- Métodos útiles ---
+    def add_fill(self, fill: Fill):
+        self.fills.append(fill)
+
+    def update_tp(self, new_tp: float):
+        self.tp_price = new_tp
+
+    def update_sl(self, new_sl: float):
+        self.sl_price = new_sl
+
+    def is_open(self) -> bool:
+        return self.status == EntryStatus.NEW

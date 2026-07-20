@@ -155,10 +155,10 @@ class SMCAccessor:
             fvgs = fvgs[~fvgs["filled"]]
 
         if as_records:
-            idx = df.index
+            date_index = df.index
             records = []
             for _, row in fvgs.iterrows():
-                pos = int(idx.get_indexer([row.name])[0])
+                pos = int(date_index.get_indexer([row.name])[0])
                 records.append({
                     "top": row["top"],
                     "bottom": row["bottom"],
@@ -254,10 +254,10 @@ class SMCAccessor:
         pivot_high, pivot_low = find_pivots(df["high"], df["low"], length)
         result = fib_expansion(pivot_high, pivot_low, length, ratios=ratios)
         if not result.empty:
-            idx = df.index
-            result["a_time"] = idx[result["a_pos"].to_numpy()]
-            result["b_time"] = idx[result["b_pos"].to_numpy()]
-            result["c_time"] = idx[result["c_pos"].to_numpy()]
+            date_index = df.index
+            result["a_time"] = date_index[result["a_pos"].to_numpy()]
+            result["b_time"] = date_index[result["b_pos"].to_numpy()]
+            result["c_time"] = date_index[result["c_pos"].to_numpy()]
         return result
 
     # ---- Equal highs / lows ----
@@ -302,13 +302,13 @@ class SMCAccessor:
         self, groups: list[pd.DataFrame], is_high: bool,
     ) -> list[dict]:
         """Convierte grupos de iguales a registros planos."""
-        idx = self._df.index
+        date_index = self._df.index
         price_col = "high" if is_high else "low"
         records = []
         for g in groups:
             records.append({
-                "first_index": int(idx.get_indexer([g.index[0]])[0]),
-                "second_index": int(idx.get_indexer([g.index[-1]])[0]),
+                "first_index": int(date_index.get_indexer([g.index[0]])[0]),
+                "second_index": int(date_index.get_indexer([g.index[-1]])[0]),
                 "price": float(g[price_col].mean()),
                 "bullish": not is_high,
                 "first_time": g.index[0],
@@ -389,7 +389,7 @@ class SMCAccessor:
             return result
 
         if as_records:
-            idx = df.index
+            date_index = df.index
             records = []
             for _, ev in events.iterrows():
                 bi = int(ev["broken_bar_index"])
@@ -397,7 +397,7 @@ class SMCAccessor:
                     "structure_type": ev["structure_type"],
                     "direction": int(ev["direction"]),
                     "broken_bar_index": bi,
-                    "broken_time": idx[bi],
+                    "broken_time": date_index[bi],
                     "pivot_bar_index": int(ev["pivot_bar_index"]),
                     "pivot_level": float(ev["pivot_level"]),
                 })
@@ -524,7 +524,7 @@ class SMCAccessor:
 
         if as_records:
             df = self._df
-            idx = df.index
+            date_index = df.index
             records = []
             for part in (bullish, bearish):
                 for _, row in part.iterrows():
@@ -532,7 +532,7 @@ class SMCAccessor:
                         "top": row["top"],
                         "bottom": row["bottom"],
                         "timestamp": row.name,
-                        "bar_index": int(idx.get_indexer([row.name])[0]),
+                        "bar_index": int(date_index.get_indexer([row.name])[0]),
                         "direction": row["direction"],
                         "mitigated": row["mitigated"],
                     })

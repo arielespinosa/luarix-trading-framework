@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import importlib.util
 import logging
-import sys
 import time
 from collections import defaultdict
 from datetime import datetime, timezone as dt_timezone
@@ -10,9 +8,9 @@ from datetime import datetime, timezone as dt_timezone
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle as FrameworkCandle
 from app.core.models.signals import Side
+from app.rendering.stats import BacktestStats
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
-from django.conf import settings
 from django.utils import timezone
 
 from backtesting.models import (
@@ -35,23 +33,6 @@ from workflows.execution.log_utils import curate_and_append_logs
 from workflows.models import WorkflowRunMode
 
 logger = logging.getLogger(__name__)
-
-
-def _load_root_module(name: str, relative_path: str):
-    """backtesting/stats.py del framework Python (raíz del repo) choca de
-    nombre con esta app Django `backtesting` — sys.path siempre resuelve
-    `import backtesting` a esta app (ver settings.py), así que el módulo del
-    framework se carga por ruta de archivo explícita en vez de un import
-    normal."""
-    path = settings.BASE_DIR.parent / relative_path
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module  # dataclasses necesita cls.__module__ resoluble en sys.modules
-    spec.loader.exec_module(module)
-    return module
-
-
-BacktestStats = _load_root_module("_framework_backtesting_stats", "backtesting/stats.py").BacktestStats
 
 PAUSE_POLL_SECONDS = 0.2
 
@@ -420,8 +401,8 @@ class PaperBacktestRunner:
         directo (NO llama a `stats.finish()`, que tiene efectos
         secundarios sobre `_exposure_start`/`total_exposure` que no deben
         dispararse antes de tiempo) -- `trades_per_day`/`avg_monthly_return`/
-        `apr`/`backtest_duration` de `BacktestStats` (raíz del repo, no se
-        toca) dependen de `end_time`, que es `None` hasta el final.
+        `apr`/`backtest_duration` de `BacktestStats` (app/rendering/stats.py,
+        no se toca) dependen de `end_time`, que es `None` hasta el final.
         No reusa `stats.to_dict()` porque ese redondea win_rate/
         long_win_rate/short_win_rate a 1 decimal, no 2 (inconsistente con
         `_r()`, ya usado en `_persist_results`)."""

@@ -6,12 +6,11 @@ from uuid import uuid4
 from binance import Client
 from binance.exceptions import BinanceAPIException, BinanceOrderException
 
-from app.core.models.orders import Fill, OrderAck, OrderRequest, OrderStatus, OrderType
+from app.core.models.orders import Entry, Fill, OrderAck, OrderRequest, OrderStatus, OrderType
 from app.core.models.signals import Side
 from app.brokers.account_data.binance import BinanceAccountDataProvider
 from app.brokers.base import Broker
 from app.brokers.market_data.binance import BinanceMarketDataProvider
-from contexts import Entry
 
 
 @dataclass

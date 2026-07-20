@@ -14,7 +14,7 @@ from app.strategy.conditions import (
 from app.strategy.scoring import IPDAScoreCalculator
 from app.strategy.types import ConditionResult, MarketState
 from app.tradingview.types import EqualLevel, Trend
-from contexts import IPDAStrategyContext
+from app.contexts import IPDAStrategyContext
 
 
 def make_context(trend: Trend, side: Side) -> IPDAStrategyContext:

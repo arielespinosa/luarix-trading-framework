@@ -7,10 +7,10 @@ from datetime import datetime, timedelta
 import pandas as pd
 from lightweight_charts import Chart
 
-from backtesting.colors import Colors
-from backtesting.renders.level_renderer import LevelRenderer
-from backtesting.renders.structure_renderer import StructureRenderer
-from backtesting.utils import candle_to_bar, prep_df
+from app.rendering.colors import Colors
+from app.rendering.renders.base_renderer import StructureRenderer
+from app.rendering.renders.level_renderer import LevelRenderer
+from app.rendering.utils import candle_to_bar, prep_df
 
 
 _UTC_FMT = (
@@ -25,11 +25,11 @@ _UTC_FMT = (
 class ChartManager:
     """
     Gestiona el layout dual (diario izquierda / 4h derecha) usando los
-    renderers desacoplados de backtesting/renders/.
+    renderers desacoplados de app/rendering/renders/.
     """
 
     def __init__(self, config):
-        self._cfg = config
+        self._config = config
 
         self._chart_1d = None
         self._chart_4h = None
@@ -95,8 +95,8 @@ class ChartManager:
 
         # ── Layout dual ──────────────────────────────────────────────────────
         self._chart_1d = Chart(
-            width=self._cfg.CHART_WIDTH,
-            height=self._cfg.CHART_HEIGHT,
+            width=self._config.CHART_WIDTH,
+            height=self._config.CHART_HEIGHT,
             inner_width=0.5,
             inner_height=1.0,
         )
@@ -123,10 +123,10 @@ class ChartManager:
             )
 
         # ── Topbar ───────────────────────────────────────────────────────────
-        self._chart_1d.topbar.textbox("sym",     f"  {self._cfg.SYMBOL} · Diario")
-        self._chart_1d.topbar.textbox("capital", f"Capital: ${self._cfg.INITIAL_CAPITAL:.2f}")
+        self._chart_1d.topbar.textbox("sym",     f"  {self._config.SYMBOL} · Diario")
+        self._chart_1d.topbar.textbox("capital", f"Capital: ${self._config.INITIAL_CAPITAL:.2f}")
         self._chart_1d.topbar.textbox("stats",   "TP: 0W  SL: 0L  PnL: $0.00")
-        self._chart_4h.topbar.textbox("sym4h",   f"  {self._cfg.SYMBOL} · 4h")
+        self._chart_4h.topbar.textbox("sym4h",   f"  {self._config.SYMBOL} · 4h")
         self._chart_4h.topbar.textbox("score",   "Score: —")
 
         # Fila 2 en chart_1d: controles alineados a la derecha (CSS los moverá a fila 2)
@@ -335,9 +335,9 @@ class ChartManager:
         self._trade_4h[entry_id] = td
 
     def _update_stats(self):
-        pnl = self._capital - self._cfg.INITIAL_CAPITAL
-        wr  = self._n_tp / max(self._n_tp + self._n_sl, 1) * 100
+        pnl = self._capital - self._config.INITIAL_CAPITAL
+        win_rate_pct = self._n_tp / max(self._n_tp + self._n_sl, 1) * 100
         self._chart_1d.topbar["capital"].set(f"Capital: ${self._capital:.2f}")
         self._chart_1d.topbar["stats"].set(
-            f"TP: {self._n_tp}W  SL: {self._n_sl}L  WR: {wr:.0f}%  PnL: ${pnl:+.2f}"
+            f"TP: {self._n_tp}W  SL: {self._n_sl}L  WR: {win_rate_pct:.0f}%  PnL: ${pnl:+.2f}"
         )

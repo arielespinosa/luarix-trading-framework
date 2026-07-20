@@ -5,13 +5,15 @@ from datetime import datetime
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 
+from app.brokers.credentials import BrokerCredentials
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Fractal
 from app.tradingview.types import Trend
-from backtester import LocalBacktester
-from contexts import IPDAStrategyContext
-from strategies import IPDAStrategy
+from app.backtester import LocalBacktester
+from app.contexts import IPDAStrategyContext
+from app.strategies import IPDAStrategy
+from config import settings
 
 from .schemas import BacktestRequest
 
@@ -23,7 +25,7 @@ _ws_connection: WebSocket | None = None
 _ws_lock = threading.Lock()
 
 
-HTML_PATH = "backtesting_api/templates/test_ws.html"
+HTML_PATH = "backtesting/api/templates/test_ws.html"
 
 @app.get("/test-ws", response_class=HTMLResponse)
 def show_test_page():
@@ -70,7 +72,14 @@ def run_backtest_async(request: BacktestRequest) -> None:
             broker = PaperBroker(initial_balance=request.initial_capital, speed=0.0)
             broker.prepare_data(request.symbol)
         elif broker_name == "BINANCE":
-            broker = BrokerFactory.get_broker(AvailableBrokers.BINANCE)
+            broker = BrokerFactory.get_broker(
+                AvailableBrokers.BINANCE,
+                credentials=BrokerCredentials(
+                    api_key=settings.BINANCE_API_KEY, api_secret=settings.BINANCE_API_SECRET,
+                    test_api_key=settings.TEST_BINANCE_API_KEY, test_api_secret=settings.TEST_BINANCE_API_SECRET,
+                ),
+                trading_mode=settings.TRADING_MODE, allow_live_trading=settings.ALLOW_LIVE_TRADING,
+            )
         else:
             send_result({"type": "error", "detail": f"Broker '{request.broker}' no soportado."})
             return

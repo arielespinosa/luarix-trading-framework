@@ -20,12 +20,14 @@ from dotenv import load_dotenv
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Raíz de nexora-trading-framework (padre de luarix_rest_api) en sys.path para
-# poder importar app.*/pandas_luarix directo desde workflows/execution/ — el
-# motor de ejecución de nodos reusa esos módulos en vez de reimplementarlos.
-# Se AGREGA AL FINAL (no insert(0, ...)): la raíz del repo tiene módulos con
-# nombres que chocan con apps Django de este proyecto (backtesting/, y el
-# archivo strategies.py) — deben perder siempre contra el paquete local.
+# Raíz de nexora-trading-framework (padre de luarix_rest_api) en sys.path.
+# `app`/`pandas_luarix` ya están pip-installed (-e) en este entorno y NO
+# necesitan esto -- se mantiene porque `app.strategy_conditions` (reusado por
+# workflows/execution/nodes/execution.py) importa `config.settings`, y
+# `config/` sigue viviendo en la raíz del repo (fuera de cualquier paquete
+# instalable), sin equivalente Django. Se AGREGA AL FINAL (no insert(0, ...)):
+# si algún nombre de la raíz llegara a chocar con una app Django de este
+# proyecto, la app local debe ganar siempre.
 REPO_ROOT = BASE_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))

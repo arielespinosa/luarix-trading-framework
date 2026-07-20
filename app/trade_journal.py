@@ -3,7 +3,7 @@ import os
 from datetime import datetime, timezone
 
 from app.core.models.market import Candle
-from contexts import Entry
+from app.contexts import Entry
 
 
 _DT_FMT = "%Y-%m-%d %H:%M:%S"

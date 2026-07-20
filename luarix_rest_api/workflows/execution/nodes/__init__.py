@@ -8,6 +8,7 @@ from workflows.execution.nodes import (  # noqa: F401
     events,
     execution,
     flow_control,
+    mock,
     risk,
     smc,
     strategy_logic,

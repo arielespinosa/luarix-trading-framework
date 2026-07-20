@@ -13,7 +13,7 @@ from app.core.models.signals import Side
 from app.tradingview.bbands import bb50
 from app.tradingview.types import OrderBlock, Pivot, SwingType
 from config.settings import ATR_FACTOR
-from contexts import Entry, StrategyContext
+from app.contexts import Entry, StrategyContext
 
 
 stop_loss_percent = settings.STOP_LOSS_PERCENT

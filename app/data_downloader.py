@@ -2,13 +2,21 @@ from datetime import datetime
 import os
 
 import pandas as pd
+from app.brokers.credentials import BrokerCredentials
 from app.brokers.factory import AvailableBrokers, BrokerFactory
 from app.brokers.market_data.provider import DataFormat
 from config import settings
 
 
 def download_data(symbol: str, start: datetime, output:str, broker_name=AvailableBrokers.BINANCE, intervals=["1d", "4h", "1M"]):
-    broker = BrokerFactory.get_broker(broker_name=broker_name, testnet=False, test_order=True)
+    credentials = BrokerCredentials(
+        api_key=settings.BINANCE_API_KEY, api_secret=settings.BINANCE_API_SECRET,
+        test_api_key=settings.TEST_BINANCE_API_KEY, test_api_secret=settings.TEST_BINANCE_API_SECRET,
+    )
+    broker = BrokerFactory.get_broker(
+        broker_name=broker_name, testnet=False, test_order=True,
+        credentials=credentials, trading_mode=settings.TRADING_MODE, allow_live_trading=settings.ALLOW_LIVE_TRADING,
+    )
     os.makedirs(output, exist_ok=True)
     for interval in intervals:
         df = broker.market_data_provider.get_historical_candles(symbol, start=start, interval=interval, format=DataFormat.OHLCV)

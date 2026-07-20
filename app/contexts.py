@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
 from typing import TYPE_CHECKING, List
 import numpy as np
 import pandas as pd
@@ -13,60 +12,11 @@ if TYPE_CHECKING:
     from app.brokers.base import Broker
 
 from app.core.models.market import Fractal
-from app.core.models.orders import Fill, OrderAck
+from app.core.models.orders import Entry, EntryStatus  # noqa: F401 — backward-compat shim, real definition lives in app.core.models.orders
 from app.core.models.signals import Side
 from app.tradingview.types import (Direction, EqualLevel, FairValueGap, OrderBlock, Pivot,  StructureEvent,
     StructureType, Trend, TrendZone,
 )
-
-
-class EntryStatus(Enum):
-    NEW = "NEW"
-    FILLED = "FILLED"
-    STOP_lOSS_BROKEN = "STOP_lOSS_BROKEN"
-    TAKED = "TAKED"
-
-
-@dataclass
-class Entry:
-    symbol: str
-    side: Side
-    price: float
-    quantity: float
-    start: datetime
-    end: datetime | None = None
-    ack: OrderAck | None = None
-    fills: List[Fill] = field(default_factory=list)
-    status: EntryStatus = EntryStatus.NEW
-    score: int | None = None
-
-    # --- Identificadores ---
-    client_order_id: str | None = None
-    exchange_order_id: str | None = None
-
-    # --- TP/SL dinámicos ---
-    tp_price: float | None = None
-    sl_price: float | None = None
-    tp_ack: OrderAck | None = None
-    sl_ack: OrderAck | None = None
-
-    # --- OCO asociado ---
-    oco_list_id: int | None = None
-    oco_tp_order_id: int | None = None
-    oco_sl_order_id: int | None = None
-
-    # --- Métodos útiles ---
-    def add_fill(self, fill: Fill):
-        self.fills.append(fill)
-
-    def update_tp(self, new_tp: float):
-        self.tp_price = new_tp
-
-    def update_sl(self, new_sl: float):
-        self.sl_price = new_sl
-
-    def is_open(self) -> bool:
-        return self.status == EntryStatus.NEW
 
 
 @dataclass

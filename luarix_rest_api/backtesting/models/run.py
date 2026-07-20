@@ -14,7 +14,7 @@ class BacktestRunStatus(models.TextChoices):
 
 
 class BacktestRun(OwnedModel, TimestampedModel):
-    """Mirror de BacktestStats (backtesting/stats.py del framework) — las métricas
+    """Mirror de BacktestStats (app/rendering/stats.py del framework) — las métricas
     resumen se rellenan al llamar BacktestStats.finish(), por eso son
     null/blank hasta status=COMPLETED."""
 

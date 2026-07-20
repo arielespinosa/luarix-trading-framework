@@ -52,7 +52,7 @@ class SMCIndicator:
     """
 
     def __init__(self, config: Optional[SMCConfig] = None) -> None:
-        self.cfg = config or SMCConfig()
+        self.config = config or SMCConfig()
         self._reset()
 
     # ------------------------------------------------------------------
@@ -112,15 +112,15 @@ class SMCIndicator:
 
         for i in range(n):
             o, h, l, c = opens[i], highs[i], lows[i], closes[i]
-            atr = atr_series[i]
-            ts  = int(df.index[i].timestamp() * 1000) if hasattr(df.index[i], "timestamp") else i
+            bar_atr = atr_series[i]
+            bar_timestamp_ms  = int(df.index[i].timestamp() * 1000) if hasattr(df.index[i], "timestamp") else i
 
             # ----------------------------------------------------------------
             # Pine lines 315-330 (executed at every bar)
             # ----------------------------------------------------------------
             # volatilityMeasure / highVolatilityBar / parsedHigh / parsedLow
-            if self.cfg.ob_filter == ATR:
-                vol = atr
+            if self.config.ob_filter == ATR:
+                vol = bar_atr
             else:
                 # ta.cum(ta.tr) / bar_index  — cumulative mean true range
                 tr = self._true_range(highs, lows, closes, i)
@@ -135,29 +135,29 @@ class SMCIndicator:
             self._parsed_lows.append(parsed_low)
             self._highs.append(h)
             self._lows.append(l)
-            self._timestamps.append(ts)
+            self._timestamps.append(bar_timestamp_ms)
 
             # ----------------------------------------------------------------
             # updateTrailingExtremes()
             # Pine lines 709-713
             # ----------------------------------------------------------------
-            self._update_trailing_extremes(h, l, ts, i)
+            self._update_trailing_extremes(h, l, bar_timestamp_ms, i)
 
             # ----------------------------------------------------------------
             # getCurrentStructure calls
             # Pine lines 782-786
             # ----------------------------------------------------------------
             swing_ph, swing_pl = self._get_current_structure(
-                i, self.cfg.swing_length, highs, lows, atr,
+                i, self.config.swing_length, highs, lows, bar_atr,
                 equal_high_low=False, internal=False
             )
             int_ph, int_pl = self._get_current_structure(
-                i, self.cfg.internal_length, highs, lows, atr,
+                i, self.config.internal_length, highs, lows, bar_atr,
                 equal_high_low=False, internal=True
             )
-            if self.cfg.detect_equal_hl:
+            if self.config.detect_equal_hl:
                 eq_h, eq_l = self._get_current_structure(
-                    i, self.cfg.equal_length, highs, lows, atr,
+                    i, self.config.equal_length, highs, lows, bar_atr,
                     equal_high_low=True, internal=False
                 )
                 sig_equal_high[i] = not math.isnan(eq_h)
@@ -218,7 +218,7 @@ class SMCIndicator:
             # Fair Value Gaps
             # Pine lines 779-780, 800-801
             # ----------------------------------------------------------------
-            if self.cfg.detect_fvg and i >= 2:
+            if self.config.detect_fvg and i >= 2:
                 self._detect_fair_value_gaps(i, highs, lows, closes, opens)
                 self._delete_fair_value_gaps(i, h, l)
 
@@ -233,7 +233,7 @@ class SMCIndicator:
             ))
 
         # Build signals DataFrame
-        idx = df.index
+        date_index = df.index
         signals = pd.DataFrame(
             {
                 "swing_bos":        sig_swing_bos,
@@ -247,7 +247,7 @@ class SMCIndicator:
                 "equal_high":       sig_equal_high,
                 "equal_low":        sig_equal_low,
             },
-            index=idx,
+            index=date_index,
         )
 
         return SMCResult(
@@ -407,7 +407,7 @@ class SMCIndicator:
 
             # Equal lows detection
             if equal_high_low and not math.isnan(p_ivot.level):
-                if abs(p_ivot.level - pivot_price) < self.cfg.equal_threshold * atr:
+                if abs(p_ivot.level - pivot_price) < self.config.equal_threshold * atr:
                     self._equal_lows.append(
                         EqualLevel(
                             c1=self.df.iloc[p_ivot.bar_index],
@@ -457,7 +457,7 @@ class SMCIndicator:
 
             # Equal highs detection
             if equal_high_low and not math.isnan(p_ivot.level):
-                if abs(p_ivot.level - pivot_price) < self.cfg.equal_threshold * atr:
+                if abs(p_ivot.level - pivot_price) < self.config.equal_threshold * atr:
                     self._equal_highs.append(
                         EqualLevel(
                             c1=self.df.iloc[p_ivot.bar_index],
@@ -521,7 +521,7 @@ class SMCIndicator:
         # Confluence filter (Pine lines 555-557)
         bullish_bar = True
         bearish_bar = True
-        if self.cfg.confluence_filter:
+        if self.config.confluence_filter:
             body_top    = max(c, o)
             body_bottom = min(c, o)
             bullish_bar = (h - body_top)  > (body_bottom - l)
@@ -673,7 +673,7 @@ class SMCIndicator:
 
         parsed_idx = pivot_idx + local_idx
 
-        ob = OrderBlock(
+        order_block = OrderBlock(
             top=self._parsed_highs[parsed_idx],
             bottom=self._parsed_lows[parsed_idx],
             timestamp=self._date_at(parsed_idx),
@@ -683,7 +683,7 @@ class SMCIndicator:
 
         if len(obs) >= 100:
             obs.pop()
-        obs.insert(0, ob)
+        obs.insert(0, order_block)
 
     # ------------------------------------------------------------------
     # _delete_order_blocks — Pine: deleteOrderBlocks(internal)
@@ -704,8 +704,8 @@ class SMCIndicator:
         """
         obs = self._internal_obs if internal else self._swing_obs
 
-        bear_src = c if self.cfg.ob_mitigation == CLOSE else h
-        bull_src = c if self.cfg.ob_mitigation == CLOSE else l
+        bear_src = c if self.config.ob_mitigation == CLOSE else h
+        bull_src = c if self.config.ob_mitigation == CLOSE else l
 
         to_remove = []
         for idx, ob in enumerate(obs):

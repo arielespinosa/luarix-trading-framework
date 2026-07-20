@@ -5,13 +5,14 @@ from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 from time import sleep
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import Callable, Optional
 
 import pandas as pd
 
 from app.brokers.base import Broker
 from app.core.models.market import Candle
 from app.core.models.orders import (
+    Entry,
     Fill,
     OrderAck,
     OrderRequest,
@@ -19,9 +20,6 @@ from app.core.models.orders import (
     OrderType as CoreOrderType,
 )
 from app.core.models.signals import Side
-
-if TYPE_CHECKING:
-    from contexts import Entry
 
 
 # ============================================================================

@@ -15,7 +15,7 @@ class TradeExitReasonChoices(models.TextChoices):
 
 
 class Trade(TimestampedModel):
-    """Mirror de TradeRecord (backtesting/stats.py del framework)."""
+    """Mirror de TradeRecord (app/rendering/stats.py del framework)."""
 
     backtest_run = models.ForeignKey(BacktestRun, on_delete=models.CASCADE, related_name="trades")
     entry_id = models.CharField(max_length=64)

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexora-app"
+version = "0.1.0"
+description = "Nexora hand-rolled trading framework: brokers, indicators wrapper, tradingview SMC port, strategy conditions, rendering utilities."
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=3.0",
+    "numpy>=2.4",
+    "pandas_ta_classic>=0.5.44",
+    "pandas_luarix",
+    "python-binance>=1.0.36",
+    "bitunix>=0.1.2",
+    "yfinance>=1.4.1",
+    "lightweight-charts>=2.1",
+    "matplotlib>=3.10",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]

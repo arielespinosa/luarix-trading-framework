@@ -1,6 +1,6 @@
 from app.core.models.orders import OrderRequest, OrderType
 from app.core.models.signals import Side
-from strategy_conditions import calc_quantity
+from app.strategy_conditions import calc_quantity
 from workflows.execution.base import NodeExecutor
 from workflows.execution.context_ns import internal_ns
 from workflows.execution.nodes._shared import (

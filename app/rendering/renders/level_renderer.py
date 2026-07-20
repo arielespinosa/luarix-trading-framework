@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from backtesting.colors import Colors
+from app.rendering.colors import Colors
 from .base_renderer import BaseRenderer
 
 

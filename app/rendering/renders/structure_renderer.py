@@ -6,7 +6,7 @@ from app.tradingview.types import EqualLevel, OrderBlock, StructureEvent
 from dataclasses import dataclass
 from lightweight_charts import Chart
 
-from backtesting.colors import Colors
+from app.rendering.colors import Colors
 
 
 

@@ -1,7 +1,7 @@
 import json
 import pandas as pd
 
-from backtesting_analizer.trade_plot import plot_trade
+from backtesting.analizer.trade_plot import plot_trade
 
 # ── Configuración ─────────────────────────────────────────────────────────────
 JOURNAL_PATH = "logs/BTCUSDT_journal.json"

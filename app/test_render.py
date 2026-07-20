@@ -14,8 +14,8 @@ import pandas as pd
 from app.core.models.signals import Side
 from app.tradingview.smc_indicator import SMCIndicator
 from app.tradingview.types import SMCConfig
-from backtesting.render_graph import RenderGraph
-from contexts import Entry, EntryStatus, StrategyContext
+from app.rendering.render_graph import RenderGraph
+from app.contexts import Entry, EntryStatus, StrategyContext
 
 CSV_DIR = r"D:\Trabajo\nexora-trading-framework\backtests_data\BTCUSDT"
 

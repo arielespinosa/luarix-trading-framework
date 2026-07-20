@@ -4,9 +4,8 @@ from typing import Callable
 import MetaTrader5 as mt5
 
 from app.brokers.base import Broker
-from app.core.models.orders import Fill, OrderAck, OrderRequest, OrderStatus, OrderType
+from app.core.models.orders import Entry, Fill, OrderAck, OrderRequest, OrderStatus, OrderType
 from app.core.models.signals import Side
-from contexts import Entry
 
 
 class MT5Broker(Broker):
@@ -191,22 +190,22 @@ class MT5Broker(Broker):
             rejected = OrderAck(symbol=symbol, side=side, status=OrderStatus.REJECTED, raw={"error": "no position"})
             return "", rejected, rejected
 
-        pos = positions[0]  # tomamos la primera
+        position = positions[0]  # tomamos la primera
 
         # Armar SL y TP según dirección de la posición
-        if pos.type == 0:  # BUY
-            sl = stop_price
-            tp = take_profit_price
+        if position.type == 0:  # BUY
+            stop_loss = stop_price
+            take_profit = take_profit_price
         else:  # SELL
-            sl = stop_price
-            tp = take_profit_price
+            stop_loss = stop_price
+            take_profit = take_profit_price
 
         request = {
             "action": mt5.TRADE_ACTION_SLTP,
-            "position": pos.ticket,
+            "position": position.ticket,
             "symbol": symbol,
-            "sl": sl,
-            "tp": tp,
+            "sl": stop_loss,
+            "tp": take_profit,
             "magic": self._magic,
         }
 
@@ -219,22 +218,22 @@ class MT5Broker(Broker):
             return "", rejected, rejected
 
         ack = OrderAck(
-            exchange_order_id=str(pos.ticket),
+            exchange_order_id=str(position.ticket),
             symbol=symbol, side=side,
             status=OrderStatus.NEW,
-            raw={"sl": sl, "tp": tp},
+            raw={"sl": stop_loss, "tp": take_profit},
         )
-        return str(pos.ticket), ack, ack
+        return str(position.ticket), ack, ack
 
     def cancel_oco(self, symbol: str, oco_list_id: int) -> OrderAck:
         positions = mt5.positions_get(symbol=symbol)
         if positions is None or len(positions) == 0:
             return OrderAck(symbol=symbol, status=OrderStatus.CANCELED)
 
-        pos = positions[0]
+        position = positions[0]
         request = {
             "action": mt5.TRADE_ACTION_SLTP,
-            "position": pos.ticket,
+            "position": position.ticket,
             "symbol": symbol,
             "sl": 0.0,
             "tp": 0.0,

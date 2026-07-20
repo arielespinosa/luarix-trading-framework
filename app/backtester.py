@@ -10,10 +10,10 @@ from app.core.models.market import Fractal
 from app.core.models.signals import Side
 from app.strategy.conditions import build_ipda_conditions
 from app.tradingview.types import Trend
-from contexts import EntryStatus, IPDAStrategyContext
-from strategies import IPDAStrategy, TradingStrategy
-from backtesting.render_graph import RenderGraph
-from backtesting.stats import BacktestStats
+from app.contexts import EntryStatus, IPDAStrategyContext
+from app.strategies import IPDAStrategy, TradingStrategy
+from app.rendering.render_graph import RenderGraph
+from app.rendering.stats import BacktestStats
 
 
 BASE_DATA_PATH = "backtests_data"

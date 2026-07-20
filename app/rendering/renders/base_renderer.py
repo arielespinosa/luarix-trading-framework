@@ -5,10 +5,10 @@ from typing import Any
 
 import pandas as pd
 
+from app.contexts import StrategyContext
+from app.rendering.colors import Colors
+from app.rendering.renders.structure_renderer import OrderBlockRender
 from app.tradingview.types import Direction
-from backtesting.colors import Colors
-from backtesting.renders.structure_renderer import OrderBlockRender
-from contexts import StrategyContext
 
 
 class BaseRenderer:

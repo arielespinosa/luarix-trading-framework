@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import pandas_luarix  # noqa: F401 (import registers the .analysis accessor)
+
 from app.core.models.signals import Side
 from app.strategy.base import StrategyCondition
 from app.strategy.types import ConditionResult, MarketState
 from app.tradingview.bbands import bb50
 from app.tradingview.stochastic_oscillator import stochastic_oscillator
 from app.tradingview.types import EqualLevel, OrderBlock, Trend
-from pandas_luarix._core.divergence import detect_divergence
 
 
 class LiquiditySweepCondition(StrategyCondition):
@@ -91,11 +92,10 @@ class StochasticDivergenceCondition(StrategyCondition):
             k = stoch["slow_k"].dropna()
 
             if len(k) >= 12:
-                high = recent["high"].iloc[-len(k):].reset_index(drop=True)
-                low = recent["low"].iloc[-len(k):].reset_index(drop=True)
+                aligned = recent.iloc[-len(k):].reset_index(drop=True)
                 k = k.reset_index(drop=True)
 
-                events = detect_divergence(high, low, k, length=5)
+                events = aligned.analysis.divergence(k, length=5)
 
                 if not events.empty:
                     last = events.iloc[-1]

@@ -178,5 +178,14 @@
       "icon": "PlugSocketIcon",
       "color_var": "var(--chart-2)"
     }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "mock",
+    "fields": {
+      "label": "Mock",
+      "icon": "Note01Icon",
+      "color_var": "var(--muted-foreground)"
+    }
   }
 ]
