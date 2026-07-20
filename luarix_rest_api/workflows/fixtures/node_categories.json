@@ -169,5 +169,14 @@
       "icon": "TelegramIcon",
       "color_var": "var(--profit)"
     }
+  },
+  {
+    "model": "workflows.nodecategory",
+    "pk": "connections",
+    "fields": {
+      "label": "Connections",
+      "icon": "PlugSocketIcon",
+      "color_var": "var(--chart-2)"
+    }
   }
 ]

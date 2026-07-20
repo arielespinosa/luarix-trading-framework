@@ -3,8 +3,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from brokers.models import Broker
-from workflows.models import NodeCategory, NodeDefinition
-from workflows.serializers.catalog import NodeCategorySerializer, NodeDefinitionSerializer
+from workflows.models import NodeCategory, NodeDefinition, NodeGroup
+from workflows.serializers.catalog import NodeCategorySerializer, NodeDefinitionSerializer, NodeGroupSerializer
 
 
 class NodeCatalogView(APIView):
@@ -17,8 +17,9 @@ class NodeCatalogView(APIView):
 
     def get(self, request):
         categories = NodeCategorySerializer(NodeCategory.objects.all(), many=True).data
+        groups = NodeGroupSerializer(NodeGroup.objects.all(), many=True).data
         definitions = NodeDefinitionSerializer(
-            NodeDefinition.objects.select_related("category").all(), many=True
+            NodeDefinition.objects.select_related("category", "group").all(), many=True
         ).data
 
         # El param "exchange" (market-stream/ticker) refleja el catálogo real
@@ -33,4 +34,4 @@ class NodeCatalogView(APIView):
                 if param.get("key") == "exchange":
                     param["options"] = broker_options
 
-        return Response({"categories": categories, "definitions": definitions})
+        return Response({"categories": categories, "groups": groups, "definitions": definitions})

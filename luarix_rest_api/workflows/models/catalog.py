@@ -6,6 +6,17 @@ class NodeTierChoices(models.TextChoices):
     ADVANCED = "advanced", "Advanced"
 
 
+class NodeKindChoices(models.TextChoices):
+    STANDARD = "standard", "Standard"
+    # n8n-style sub-node: doesn't run/produce data flowing through the graph
+    # on its own -- feeds capability/configuration into whichever "standard"
+    # node it's connected to (ver `inputs`' `is_subnode_slot`/`required` más
+    # abajo). Primer caso: "Broker" alimentando al nodo "On Candle" — ver
+    # docs/plans/ para el diseño completo (root/sub-node, Type Graph
+    # reusado vía un nuevo `PortDataType` en vez de un mecanismo paralelo).
+    SUBNODE = "subnode", "Sub-node"
+
+
 class NodeCategory(models.Model):
     """Mirror de CategoryMeta (lib/builder-nodes.ts, luarix-web-client) — la
     paleta de categorías del constructor visual de estrategias. `id` es el
@@ -27,6 +38,27 @@ class NodeCategory(models.Model):
         return self.label
 
 
+class NodeGroup(models.Model):
+    """Segundo nivel de agrupación DENTRO de una NodeCategory -- hoy solo
+    "Broker" (bajo "connections": Binance/Kucoin como hijos concretos). No
+    usa django-mptt ni ningún mecanismo de árbol de profundidad arbitraria:
+    la jerarquía real es de 3 niveles fijos y conocidos de antemano
+    (Category -> Group -> NodeDefinition), así que un FK más alcanza sin la
+    complejidad de lft/rght/tree_id que aportaría una librería de árboles."""
+
+    id = models.CharField(max_length=32, primary_key=True)
+    label = models.CharField(max_length=64)
+    category = models.ForeignKey(NodeCategory, on_delete=models.PROTECT, related_name="groups")
+    icon = models.CharField(max_length=64)
+    color_var = models.CharField(max_length=32)
+
+    class Meta:
+        ordering = ["category_id", "label"]
+
+    def __str__(self):
+        return f"{self.label} ({self.category_id})"
+
+
 class NodeDefinition(models.Model):
     """Mirror de NodeDefinition (lib/builder-nodes.ts). Catálogo de tipos de
     nodo del constructor visual — `WorkflowNode.type` es FK a esta tabla, y
@@ -36,6 +68,11 @@ class NodeDefinition(models.Model):
     type = models.CharField(max_length=64, primary_key=True)
     label = models.CharField(max_length=128)
     category = models.ForeignKey(NodeCategory, on_delete=models.PROTECT, related_name="node_definitions")
+    # Tercer nivel opcional de agrupación dentro de la categoría (ver
+    # NodeGroup arriba) -- SET_NULL porque perder el grupo no debe bloquear
+    # borrar la definición: simplemente degrada a agrupamiento plano por
+    # categoría en el picker, igual criterio que WorkflowGraph.data_broker_account.
+    group = models.ForeignKey(NodeGroup, null=True, blank=True, on_delete=models.SET_NULL, related_name="node_definitions")
     tier = models.CharField(max_length=8, choices=NodeTierChoices.choices, default=NodeTierChoices.BASIC)
     icon = models.CharField(max_length=64)  # nombre del ícono en @hugeicons/core-free-icons
     description = models.TextField(blank=True)
@@ -45,13 +82,21 @@ class NodeDefinition(models.Model):
     # para EMA, "{label} {value}%" para Stop Loss. Vacío = usar `label` tal cual, sin sufijo. A diferencia de
     # `summary_key` (que alimenta el SUBTÍTULO de la tarjeta), esto alimenta el TÍTULO de una instancia nueva --
     # ver workflows/models/node_label.py::format_node_label y lib/builder-nodes.ts's formatNodeLabel (mismo cliente).
-    inputs = models.JSONField(default=list, blank=True)  # [{id, label}]
-    outputs = models.JSONField(default=list, blank=True)  # [{id, label}]
+    inputs = models.JSONField(default=list, blank=True)  # [{id, label, data_type?, is_subnode_slot?, required?}]
+    outputs = models.JSONField(default=list, blank=True)  # [{id, label, data_type?}]
     params = models.JSONField(default=list, blank=True)  # [{key, label, type, default, options?, hint?, unit?}]
     dynamic_inputs = models.BooleanField(null=True, blank=True)  # override de canAddInputs(); None = sin override
     is_executable = models.BooleanField(default=False)  # True solo si hay un NodeExecutor real registrado (ver
     # workflows/execution/registry.py y management command check_node_catalog_consistency) — el resto del catálogo
     # es visible en la paleta pero deshabilitado para agregar al grafo, porque quedaría SKIPPED al ejecutar.
+    node_kind = models.CharField(max_length=10, choices=NodeKindChoices.choices, default=NodeKindChoices.STANDARD)
+    # Sub-nodos (node_kind=SUBNODE) se dibujan con una tarjeta redonda en vez
+    # de la rectangular normal (ver flow-node.tsx/sub-node-card.tsx) y no
+    # producen output ejecutable propio -- solo alimentan al nodo "raíz" al
+    # que se conectan. Un input con `is_subnode_slot: true` en un nodo
+    # ESTÁNDAR (ver `inputs` arriba) es lo que activa, en ESE nodo, el
+    # conector especial de abajo con el botón "+" y el label+asterisco de
+    # obligatorio (`required: true`) — ver On Candle -> Broker.
 
     class Meta:
         ordering = ["category_id", "type"]

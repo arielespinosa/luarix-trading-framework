@@ -4,8 +4,10 @@
 from workflows.execution.nodes import (  # noqa: F401
     classic,
     context,
+    debug,
     events,
     execution,
+    flow_control,
     risk,
     smc,
     strategy_logic,

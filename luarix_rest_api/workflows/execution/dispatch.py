@@ -1,12 +1,59 @@
 from __future__ import annotations
 
 import pandas as pd
+from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle
 
+from workflows.execution.broadcast import broadcast_workflow_run_event
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.indicator_persistence import persist_smc_elements
 from workflows.execution.log_utils import curate_and_append_logs
+from workflows.execution.operations_snapshot import sync_operations_snapshot
+from workflows.execution.types import ExecutionState
 from workflows.models import WorkflowGraph, WorkflowGraphStatus, WorkflowRun, WorkflowRunMode
+
+# Un PaperBroker por grafo LIVE, con vida igual de larga que el proceso que
+# corre `dispatch_candle` (ver workflows/execution/live_manager.py) — así el
+# balance/las órdenes pendientes persisten de una vela a la siguiente, igual
+# que `PaperBacktestRunner` mantiene UNA instancia propia durante toda la
+# corrida (ver backtesting/execution/paper_runner.py). `discard_execution_broker`
+# lo limpia en `stop()` (workflows/execution/lifecycle.py) para que un deploy()
+# posterior arranque con contexto/balance nuevos, igual que `active_run`.
+_live_paper_brokers: dict[int, PaperBroker] = {}
+
+
+def _execution_broker_for(graph: WorkflowGraph) -> PaperBroker:
+    broker = _live_paper_brokers.get(graph.pk)
+    if broker is None:
+        broker = PaperBroker(initial_balance=graph.strategy.capital)
+        broker.on_kline = lambda tick: None
+        _live_paper_brokers[graph.pk] = broker
+    return broker
+
+
+def discard_execution_broker(graph_id: int) -> None:
+    """Llamado por `lifecycle.py::stop()` — el próximo `deploy()` de este
+    grafo debe arrancar con un `PaperBroker` nuevo (balance inicial, sin
+    órdenes pendientes), igual que arranca con un `active_run` nuevo."""
+    _live_paper_brokers.pop(graph_id, None)
+
+
+def _broadcast_node_events(run_id: int, state: ExecutionState, tick: Candle) -> None:
+    """Un evento por nodo ejecutado con éxito en esta pasada — mismo shape
+    que `backtesting/execution/paper_runner.py::_send_node_events` emite
+    para que el frontend reutilice el mismo `applyNodeEvent`/`describeEvent`
+    (pulso visual del nodo activo en el canvas, ver flow-node.tsx)."""
+    for node in state.executed_nodes.values():
+        result = state.node_outputs.get(node.pk)
+        raw_output = result.output if result else None
+        output = raw_output if isinstance(raw_output, (dict, list, str, int, float, bool, type(None))) else str(raw_output)
+        broadcast_workflow_run_event(run_id, "workflow_node", {
+            "node_client_id": node.client_id,
+            "node_type_id": node.type_id,
+            "status": "success",
+            "output": output,
+            "tick_time": tick.open_time.isoformat(),
+        })
 
 
 def dispatch_manual(graph: WorkflowGraph, tick: Candle, df: pd.DataFrame) -> WorkflowRun:
@@ -36,20 +83,40 @@ def dispatch_candle(tick: Candle, df: pd.DataFrame) -> list[WorkflowRun]:
     acumulado a lo largo de todo el despliegue, no uno nuevo por vela). El
     timeframe se normaliza a minúscula por robustez (el fixture del catálogo
     ya usa el mismo casing que TimeframeChoices, pero un WorkflowNode.config
-    guardado antes de esa corrección podría traer "1D"/"1W")."""
+    guardado antes de esa corrección podría traer "1D"/"1W").
+
+    Cada grafo ejecuta con su propio `PaperBroker` persistente
+    (`_execution_broker_for`) — mismo comportamiento que un backtest, la
+    única diferencia real es la fuente de las velas (aquí: en vivo, vía
+    `workflows/execution/live_manager.py`)."""
     runs: list[WorkflowRun] = []
     candidates = WorkflowGraph.objects.filter(
         status=WorkflowGraphStatus.LIVE, strategy__symbol=tick.symbol
     ).prefetch_related("nodes")
 
     for graph in candidates:
+        matching_nodes = [
+            node
+            for node in graph.nodes.filter(type_id="on-candle")
+            if str(node.config.get("timeframe", "")).lower() == tick.timeframe.lower()
+        ]
+        if not matching_nodes:
+            continue
+
         engine = WorkflowEngine(graph)
-        for node in graph.nodes.filter(type_id="on-candle"):
-            configured_timeframe = str(node.config.get("timeframe", "")).lower()
-            if configured_timeframe == tick.timeframe.lower():
-                state = engine.execute(graph.active_run, node, tick, df)
-                persist_smc_elements(graph.active_run, state, owner=graph.strategy.owner)
-                curate_and_append_logs(graph.active_run, graph.strategy, "logs")
-                runs.append(graph.active_run)
+        broker = _execution_broker_for(graph)
+        broker.on_candle(symbol=tick.symbol, interval=tick.timeframe, tick=df.iloc[-1])
+
+        for node in matching_nodes:
+            state = engine.execute(graph.active_run, node, tick, df, broker=broker)
+            persist_smc_elements(graph.active_run, state, owner=graph.strategy.owner)
+            curate_and_append_logs(graph.active_run, graph.strategy, "logs")
+            _broadcast_node_events(graph.active_run_id, state, tick)
+            runs.append(graph.active_run)
+
+        # Después de resolver los fills de esta vela (`on_candle`) Y de que
+        # los nodos de ejecución hayan podido colocar órdenes nuevas — el
+        # snapshot más actualizado posible para el tab "Operations".
+        sync_operations_snapshot(graph.active_run, broker)
 
     return runs

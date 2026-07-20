@@ -2,6 +2,7 @@ from app.core.models.orders import OrderRequest, OrderType
 from app.core.models.signals import Side
 from strategy_conditions import calc_quantity
 from workflows.execution.base import NodeExecutor
+from workflows.execution.context_ns import internal_ns
 from workflows.execution.nodes._shared import (
     _upstream_triggered,
     gate_triggered,
@@ -143,7 +144,7 @@ class StopLossExecutor(NodeExecutor):
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
         level = _compute_exit_level(node, state, direction=-1)
-        state.run.context_data["_pending_stop_loss"] = level
+        internal_ns(state.run.context_data)["_pending_stop_loss"] = level
         return NodeExecutionResult(output=level)
 
 
@@ -157,7 +158,7 @@ class TakeProfitExecutor(NodeExecutor):
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
         level = _compute_exit_level(node, state, direction=1)
-        state.run.context_data["_pending_take_profit"] = level
+        internal_ns(state.run.context_data)["_pending_take_profit"] = level
         return NodeExecutionResult(output=level)
 
 
@@ -171,7 +172,7 @@ class TrancheEntryExecutor(NodeExecutor):
     a la entrada -- sin eso, no coloca nada.
 
     A diferencia de `limit-order` (una sola orden), coloca 3 `LIMIT` reales
-    y guarda el grupo en `context_data["_tranche_groups"]` -- lo lee
+    y guarda el grupo en `context_data["_internal"]["_tranche_groups"]` -- lo lee
     `PaperBacktestRunner._on_execution_report` para cancelar las que sigan
     pendientes en cuanto CUALQUIERA de las 3 toque su TP y resetear el
     ciclo (mismo comportamiento que `cancel_pending_entries`/
@@ -194,7 +195,7 @@ class TrancheEntryExecutor(NodeExecutor):
         # verificación: docenas de tramos apilados al mismo precio). Esta
         # guarda usa `_tranche_groups` (vivo desde que se coloca hasta que
         # `cancel_pending_entries`/reset lo borra), no el conteo de fills.
-        if state.run.context_data.get("_tranche_groups"):
+        if internal_ns(state.run.context_data).get("_tranche_groups"):
             return NodeExecutionResult(output=None)
 
         ob = latest_record(upstream_output_by_type(node, state, _OB_TYPES))
@@ -233,7 +234,7 @@ class TrancheEntryExecutor(NodeExecutor):
         tp_level = _compute_exit_level(node, state, direction=1, cfg=tp_cfg)
 
         group_key = order_ids[0]
-        state.run.context_data.setdefault("_tranche_groups", {})[group_key] = {
+        internal_ns(state.run.context_data).setdefault("_tranche_groups", {})[group_key] = {
             "order_ids": order_ids, "sl": sl_level, "tp": tp_level,
         }
         return NodeExecutionResult(output={"order_ids": order_ids, "quantities": quantities, "side": strategy.side})

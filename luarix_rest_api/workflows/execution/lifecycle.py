@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 from django.utils import timezone
 
 from indicators.models import DetectionRun, DetectionRunStatus
+from workflows.execution.broadcast import broadcast_workflow_run_event
+from workflows.execution.dispatch import discard_execution_broker
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.validation import validate_for_deploy
 from workflows.models import (
@@ -47,6 +49,7 @@ def _deploy_or_resume(graph: "WorkflowGraph", action: str, performed_by=None) ->
         graph, reason=WorkflowGraphSnapshotReason.DEPLOY, created_by=performed_by
     )
     _record_deployment(graph, action, performed_by, [], resulting_run=graph.active_run, snapshot=snapshot)
+    broadcast_workflow_run_event(graph.active_run_id, "workflow_status", {"status": WorkflowGraphStatus.LIVE})
     return []
 
 
@@ -62,6 +65,7 @@ def pause(graph: "WorkflowGraph", performed_by=None) -> None:
     graph.status = WorkflowGraphStatus.PAUSED
     graph.save(update_fields=["status"])
     _record_deployment(graph, WorkflowDeploymentAction.PAUSE, performed_by, [], resulting_run=graph.active_run)
+    broadcast_workflow_run_event(graph.active_run_id, "workflow_status", {"status": WorkflowGraphStatus.PAUSED})
 
 
 def resume(graph: "WorkflowGraph", performed_by=None) -> list[str]:
@@ -78,6 +82,7 @@ def stop(graph: "WorkflowGraph", performed_by=None) -> None:
     persistidos, ver indicator_persistence.py) de este run se cierran acá
     también, mismo momento — `pause()` no los toca, igual que no toca
     `active_run`."""
+    stopped_run_id = graph.active_run_id
     if graph.active_run_id is not None:
         WorkflowEngine(graph).finish_run(graph.active_run)
         DetectionRun.objects.filter(
@@ -86,4 +91,7 @@ def stop(graph: "WorkflowGraph", performed_by=None) -> None:
         graph.active_run = None
     graph.status = WorkflowGraphStatus.DRAFT
     graph.save(update_fields=["status", "active_run"])
+    discard_execution_broker(graph.pk)
     _record_deployment(graph, WorkflowDeploymentAction.STOP, performed_by, [])
+    if stopped_run_id is not None:
+        broadcast_workflow_run_event(stopped_run_id, "workflow_status", {"status": WorkflowGraphStatus.DRAFT})

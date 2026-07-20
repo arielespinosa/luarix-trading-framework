@@ -29,6 +29,7 @@ from backtesting.execution.speed_control import get_speed
 from marketdata.models import Candle
 from marketdata.partition_utils import partition_key
 from marketdata.services import ensure_coverage, get_history
+from workflows.execution.context_ns import internal_ns
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.log_utils import curate_and_append_logs
 from workflows.models import WorkflowRunMode
@@ -284,7 +285,7 @@ class PaperBacktestRunner:
     def _find_tranche_group(context: dict, order_id: str) -> tuple[str | None, dict | None]:
         """Busca a qué grupo de tramos (`TrancheEntryExecutor`) pertenece
         `order_id`, si a alguno."""
-        for group_key, group in context.get("_tranche_groups", {}).items():
+        for group_key, group in context.get("_internal", {}).get("_tranche_groups", {}).items():
             if order_id in group["order_ids"]:
                 return group_key, group
         return None, None
@@ -321,7 +322,7 @@ class PaperBacktestRunner:
         # pata quedó cancelada (ver `_send_order_cancelled`).
         if exec_type == "CANCELED" and oco_list_id is not None:
             context = self.workflow_run.context_data
-            entry_id = context.get("_oco_entry_map", {}).get(oco_list_id)
+            entry_id = context.get("_internal", {}).get("_oco_entry_map", {}).get(oco_list_id)
             if entry_id:
                 cancelled_side = "tp" if order_type == "LIMIT" else "sl"
                 self._send_order_cancelled(entry_id, cancelled_side, event_time)
@@ -336,6 +337,7 @@ class PaperBacktestRunner:
         if oco_list_id is None:
             direction = "LONG" if side == "BUY" else "SHORT"
             context = self.workflow_run.context_data
+            internal = internal_ns(context)
             tranche_key, tranche_group = self._find_tranche_group(context, order_id)
             if tranche_group is not None:
                 # Grupo de tramos (TrancheEntryExecutor) -- sl/tp propios del
@@ -345,8 +347,8 @@ class PaperBacktestRunner:
                 sl_level = tranche_group.get("sl")
                 tp_level = tranche_group.get("tp")
             else:
-                sl_level = context.get("_pending_stop_loss")
-                tp_level = context.get("_pending_take_profit")
+                sl_level = internal.get("_pending_stop_loss")
+                tp_level = internal.get("_pending_take_profit")
             self.stats.on_fill(entry_id=order_id, fill_price=fill_price, tp_price=tp_level,
                                 sl_price=sl_level, fill_time=event_time, quantity=qty, direction=direction)
             self._pending_trade_events[order_id].append({
@@ -355,17 +357,17 @@ class PaperBacktestRunner:
             })
             # Contador leido por MaxOpenPositionsExecutor (workflows/execution/
             # nodes/risk.py) -- solo backtesting, no hay equivalente en vivo.
-            context["_open_positions_count"] = context.get("_open_positions_count", 0) + 1
+            internal["_open_positions_count"] = internal.get("_open_positions_count", 0) + 1
             if sl_level is not None and tp_level is not None:
                 closing_side = Side.SELL if side == "BUY" else Side.BUY
                 new_oco_list_id, _, _ = self.broker.place_oco_order(
                     symbol=self.backtest_run.symbol_id, side=closing_side, quantity=qty,
                     take_profit_price=tp_level, stop_price=sl_level, stop_limit_price=sl_level,
                 )
-                context.setdefault("_oco_entry_map", {})[str(new_oco_list_id)] = order_id
+                internal.setdefault("_oco_entry_map", {})[str(new_oco_list_id)] = order_id
                 if tranche_group is None:
-                    context.pop("_pending_stop_loss", None)
-                    context.pop("_pending_take_profit", None)
+                    internal.pop("_pending_stop_loss", None)
+                    internal.pop("_pending_take_profit", None)
                 self._send_position_opened(
                     entry_id=order_id, direction=direction, fill_price=fill_price,
                     tp_price=tp_level, sl_price=sl_level, fill_time=event_time,
@@ -373,7 +375,7 @@ class PaperBacktestRunner:
             self.workflow_run.save(update_fields=["context_data"])
         else:
             context = self.workflow_run.context_data
-            entry_id = context.get("_oco_entry_map", {}).get(oco_list_id)
+            entry_id = context.get("_internal", {}).get("_oco_entry_map", {}).get(oco_list_id)
             if not entry_id:
                 return
             if order_type == "LIMIT":
@@ -399,12 +401,13 @@ class PaperBacktestRunner:
             # (LIMIT de entrada sin llenar) y se cierra el ciclo. Antes esto
             # nunca corría porque solo se colocaba 1 de los 3 tramos.
             tranche_key, tranche_group = self._find_tranche_group(context, entry_id)
+            internal = internal_ns(context)
             if tranche_group is not None:
                 for sibling_id in tranche_group["order_ids"]:
                     if sibling_id != entry_id:
                         self.broker.cancel_order(self.backtest_run.symbol_id, sibling_id)
-                del context["_tranche_groups"][tranche_key]
-            context["_open_positions_count"] = max(0, context.get("_open_positions_count", 0) - 1)
+                del internal["_tranche_groups"][tranche_key]
+            internal["_open_positions_count"] = max(0, internal.get("_open_positions_count", 0) - 1)
             self.workflow_run.save(update_fields=["context_data"])
 
     # --- WebSocket -------------------------------------------------------------

@@ -4,9 +4,12 @@ from rest_framework.routers import DefaultRouter
 from workflows.viewsets import (
     NodeCatalogView,
     WorkflowDeploymentViewSet,
+    WorkflowGraphContextView,
     WorkflowGraphLifecycleView,
+    WorkflowGraphOperationsView,
     WorkflowGraphSnapshotViewSet,
     WorkflowGraphView,
+    WorkflowNodeExecuteView,
 )
 
 router = DefaultRouter()
@@ -19,6 +22,21 @@ urlpatterns = [
         "workflows/strategies/<int:strategy_id>/graph/lifecycle/",
         WorkflowGraphLifecycleView.as_view(),
         name="workflow-graph-lifecycle",
+    ),
+    path(
+        "workflows/strategies/<int:strategy_id>/graph/operations/",
+        WorkflowGraphOperationsView.as_view(),
+        name="workflow-graph-operations",
+    ),
+    path(
+        "workflows/strategies/<int:strategy_id>/graph/context/",
+        WorkflowGraphContextView.as_view(),
+        name="workflow-graph-context",
+    ),
+    path(
+        "workflows/strategies/<int:strategy_id>/graph/nodes/<str:node_client_id>/execute/",
+        WorkflowNodeExecuteView.as_view(),
+        name="workflow-node-execute",
     ),
     path("workflows/node-catalog/", NodeCatalogView.as_view(), name="node-catalog"),
 ] + router.urls

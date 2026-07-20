@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import uuid
 
+from django.utils import timezone
+
+from workflows.execution.broadcast import broadcast_workflow_run_event
 from workflows.models import NodeExecutionLog, NodeExecutionLogStatus, WorkflowRun
+
+# Cuántas entradas recientes de `Strategy.logs` se revisan para deduplicar un
+# aviso de validación repetido (ver `append_validation_logs`).
+VALIDATION_DEDUP_WINDOW = 50
 
 
 def summarize_log_entry(node_type_id: str, output) -> str:
@@ -13,6 +20,8 @@ def summarize_log_entry(node_type_id: str, output) -> str:
         return f"Orden {node_type_id.replace('-', ' ')} colocada"
     if node_type_id in ("stop-loss", "take-profit"):
         return f"{node_type_id.replace('-', ' ').capitalize()} calculado en {output}"
+    if node_type_id == "performance-timer":
+        return f"Performance timer: {output}s elapsed"
     if isinstance(output, list):
         return f"Detectado {len(output)} evento(s) de {node_type_id}"
     return f"{node_type_id}: {output}"
@@ -32,27 +41,82 @@ def curate_and_append_logs(run: WorkflowRun, target, field_name: str = "logs") -
     `backtesting/execution/run_log.py::append_run_log` usa para el log de
     ciclo de vida de una corrida (inicio, progreso, trades, errores), así
     ambas fuentes conviven en el mismo array cronológico y el frontend las
-    renderiza con un solo componente. `level` siempre es "success" acá
-    porque solo se curan filas `status=SUCCESS`."""
+    renderiza con un solo componente. Se curan tanto filas `SUCCESS`
+    (`level: "success"`, narradas vía `summarize_log_entry`) como `FAILED`
+    (`level: "error"`, narradas con `error_message` tal cual) -- antes solo
+    se curaban las exitosas y las fallidas se borraban en silencio, así que
+    un `AssertExecutor` (o cualquier otro nodo) fallando nunca llegaba al
+    tab "Logs". El frontend ya soporta `level: "error"` sin cambios
+    (`ServerLogLevel`)."""
     if run is None:
         return
 
     logs_qs = (
-        NodeExecutionLog.objects.filter(run=run, status=NodeExecutionLogStatus.SUCCESS)
+        NodeExecutionLog.objects.filter(
+            run=run, status__in=[NodeExecutionLogStatus.SUCCESS, NodeExecutionLogStatus.FAILED]
+        )
         .select_related("node")
         .order_by("id")
     )
-    new_entries = [
-        {
-            "id": uuid.uuid4().hex,
-            "time": log.tick_time.isoformat() if log.tick_time else None,
-            "level": "success",
-            "message": f"[{log.node.client_id}] {summarize_log_entry(log.node.type_id, log.output)}",
-        }
-        for log in logs_qs
-        if log.output
-    ]
+    new_entries = []
+    for log in logs_qs:
+        if log.status == NodeExecutionLogStatus.FAILED:
+            new_entries.append({
+                "id": uuid.uuid4().hex,
+                "time": log.tick_time.isoformat() if log.tick_time else None,
+                "level": "error",
+                "message": f"[{log.node.client_id}] {log.error_message}",
+            })
+        elif log.output:
+            new_entries.append({
+                "id": uuid.uuid4().hex,
+                "time": log.tick_time.isoformat() if log.tick_time else None,
+                "level": "success",
+                "message": f"[{log.node.client_id}] {summarize_log_entry(log.node.type_id, log.output)}",
+            })
     if new_entries:
         setattr(target, field_name, getattr(target, field_name) + new_entries)
         target.save(update_fields=[field_name])
+        for entry in new_entries:
+            broadcast_workflow_run_event(run.pk, "workflow_log", entry)
     NodeExecutionLog.objects.filter(run=run).delete()
+
+
+def _validation_entry_id(level: str, message: str) -> str:
+    """Id ESTABLE (no un uuid random) derivado del contenido -- así el MISMO
+    problema sin resolver produce el MISMO id en cada guardado/autosave,
+    dejando que tanto la deduplicación acá (por ventana reciente) como la
+    del cliente (`run-store.ts::applyServerLog`, que ya ignora un id
+    repetido) funcionen sin coordinación extra."""
+    return uuid.uuid5(uuid.NAMESPACE_OID, f"{level}:{message}").hex
+
+
+def append_validation_logs(strategy, results: list[dict]) -> list[dict]:
+    """Persiste los resultados de `workflows.execution.validation
+    .validate_graph_health` a `Strategy.logs` -- mismo shape `{id, time,
+    level, message}` que `curate_and_append_logs`, pero sin un `WorkflowRun`
+    (un grafo recién guardado puede no tener uno activo todavía), así que
+    escribe directo a `strategy.logs`, mismo patrón que
+    `strategies/tasks.py` ya usa para mutar ese campo fuera de un run.
+
+    Devuelve el shape COMPLETO (`{id, time, level, message}` por cada
+    resultado de `results`, con id estable) para que el caller lo use tal
+    cual en la respuesta HTTP -- pero solo AGREGA a `strategy.logs` (con
+    broadcast) las entradas cuyo id no esté ya entre las últimas
+    `VALIDATION_DEDUP_WINDOW`, para no apilar el mismo aviso sin resolver en
+    cada guardado/autosave."""
+    if not results:
+        return []
+
+    now = timezone.now().isoformat()
+    entries = [
+        {"id": _validation_entry_id(r["level"], r["message"]), "time": now, "level": r["level"], "message": r["message"]}
+        for r in results
+    ]
+
+    recent_ids = {entry["id"] for entry in strategy.logs[-VALIDATION_DEDUP_WINDOW:]}
+    new_entries = [e for e in entries if e["id"] not in recent_ids]
+    if new_entries:
+        strategy.logs = strategy.logs + new_entries
+        strategy.save(update_fields=["logs"])
+    return entries

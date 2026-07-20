@@ -19,6 +19,8 @@ class GraphNodeSerializer(serializers.Serializer):
     position = serializers.JSONField(default=dict)
     config = serializers.JSONField(default=dict)
     inputOverrides = serializers.JSONField(required=False, allow_null=True, default=None)
+    disabled = serializers.BooleanField(required=False, default=False)
+    onError = serializers.ChoiceField(choices=["stop", "continue"], required=False, default="stop")
 
 
 class GraphEdgeSerializer(serializers.Serializer):
@@ -39,18 +41,20 @@ class WorkflowGraphSyncSerializer(serializers.Serializer):
     edges = GraphEdgeSerializer(many=True)
 
     @transaction.atomic
-    def save(self, strategy, performed_by=None):
+    def save(self, strategy, performed_by=None, snapshot_reason=WorkflowGraphSnapshotReason.MANUAL_SAVE):
         data = self.validated_data
 
         # Snapshot del grafo tal como estaba ANTES de pisarlo — solo si ya
         # existía (el primer PUT que lo crea no tiene nada previo que
         # preservar). Se toma ANTES de update_or_create(): si se tomara
         # después, ya reflejaría name/version NUEVOS del payload, no los
-        # viejos que se están reemplazando.
+        # viejos que se están reemplazando. `snapshot_reason` distingue un
+        # autosave (podado agresivamente, ver WorkflowGraphSnapshotManager)
+        # de un guardado manual/deploy real (nunca podado).
         existing = WorkflowGraph.objects.filter(strategy=strategy).first()
         if existing is not None:
             WorkflowGraphSnapshot.objects.create_from_graph(
-                existing, reason=WorkflowGraphSnapshotReason.MANUAL_SAVE, created_by=performed_by
+                existing, reason=snapshot_reason, created_by=performed_by
             )
 
         graph, _ = WorkflowGraph.objects.update_or_create(
@@ -68,6 +72,8 @@ class WorkflowGraphSyncSerializer(serializers.Serializer):
                 position=node_data.get("position", {}),
                 config=node_data.get("config", {}),
                 input_overrides=node_data.get("inputOverrides"),
+                disabled=node_data.get("disabled", False),
+                on_error=node_data.get("onError", "stop"),
             )
             nodes_by_client_id[node_data["id"]] = node
 

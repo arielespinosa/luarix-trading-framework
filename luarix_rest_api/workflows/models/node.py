@@ -4,6 +4,11 @@ from core.models import TimestampedModel
 from workflows.models.graph import WorkflowGraph
 
 
+class NodeErrorPolicy(models.TextChoices):
+    STOP = "stop", "Stop"
+    CONTINUE = "continue", "Continue"
+
+
 class WorkflowNode(TimestampedModel):
     """Mirror de GraphNode (lib/ai-copilot/graphAdapter.ts). `type` es FK al
     catálogo real (workflows.NodeDefinition, ya poblado vía fixtures) —
@@ -26,6 +31,17 @@ class WorkflowNode(TimestampedModel):
     config = models.JSONField(default=dict, blank=True)
     draw_config = models.JSONField(default=dict, blank=True)
     input_overrides = models.JSONField(null=True, blank=True)  # mirror de GraphNode.inputOverrides
+
+    # Bypass real: el motor (engine.py) salta este nodo sin llamar a su
+    # executor (mismo camino que "no hay executor registrado", status
+    # SKIPPED) -- antes existía solo como estado visual del lado del
+    # cliente (node.data.disabled), sin efecto real en el servidor.
+    disabled = models.BooleanField(default=False)
+    # Qué hacer con el RESTO de la pasada si este nodo lanza una excepción
+    # -- STOP (default) corta la ejecución del resto de ordered_nodes en esa
+    # pasada; CONTINUE preserva el comportamiento histórico (seguir con el
+    # siguiente nodo). Mismo concepto que "Continue On Fail" de n8n.
+    on_error = models.CharField(max_length=10, choices=NodeErrorPolicy.choices, default=NodeErrorPolicy.STOP)
 
     class Meta:
         unique_together = ("graph", "client_id")

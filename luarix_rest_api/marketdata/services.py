@@ -3,15 +3,51 @@ from __future__ import annotations
 from datetime import datetime, timezone as dt_timezone
 
 import pandas as pd
+from app.brokers.base import Broker
 from app.brokers.binance import BinanceBroker
 from app.brokers.bitunix import BitunixBroker
 from app.brokers.market_data.provider import DataFormat
+from app.brokers.market_data.live_feed import LiveMarketDataFeed, PollingMarketDataFeed, WebSocketMarketDataFeed
 from django.utils import timezone as dj_timezone
+
+from app.core.models.market import Candle as FrameworkCandle
 
 from brokers.models import BrokerAccount
 from core.choices import TIMEFRAME_PANDAS_FREQ
 from marketdata.models import Candle
 from marketdata.partition_utils import ensure_partition_exists, partition_key
+
+
+def _instantiate_broker(broker_account: BrokerAccount) -> Broker:
+    """Único punto que sabe construir un `Broker` real a partir de una
+    `BrokerAccount` — antes vivía inline dentro de `ensure_coverage`;
+    factorizado para que `get_live_feed_for` (abajo) no tenga que repetir el
+    mismo `if/elif` por proveedor. Agregar un broker nuevo a live trading es
+    agregar UN `elif` acá, no uno acá y otro en cada lugar que necesite
+    instanciarlo."""
+    if broker_account.broker_id == "BINANCE":
+        return BinanceBroker(
+            api_key=broker_account.api_key, api_secret=broker_account.api_secret, testnet=broker_account.testnet
+        )
+    if broker_account.broker_id == "BITUNIX":
+        return BitunixBroker(api_key=broker_account.api_key, api_secret=broker_account.api_secret)
+    raise NotImplementedError(f"'{broker_account.broker_id}' todavía no tiene una implementación de Broker real.")
+
+
+def get_live_feed_for(broker_account: BrokerAccount) -> LiveMarketDataFeed:
+    """Resuelve el feed de velas en vivo para una `BrokerAccount` — push real
+    por websocket cuando el broker lo soporta (hoy: Binance), y un fallback
+    de polling genérico (`PollingMarketDataFeed`) sobre el `MarketDataProvider`
+    REST que ese broker ya tiene para cualquier otro caso. `PaperBroker`
+    nunca es la fuente de datos (ver `ensure_coverage`) — este feed siempre
+    corresponde a la cuenta REAL elegida para abastecer de datos a una
+    estrategia en vivo, nunca a la cuenta de ejecución paper."""
+    if broker_account.broker_id == "BINANCE":
+        return WebSocketMarketDataFeed(
+            api_key=broker_account.api_key, api_secret=broker_account.api_secret, testnet=broker_account.testnet
+        )
+    broker = _instantiate_broker(broker_account)
+    return PollingMarketDataFeed(broker.market_data_provider)
 
 
 def _aware(dt: datetime) -> datetime:
@@ -90,17 +126,10 @@ def ensure_coverage(broker_account: BrokerAccount, symbol: str, timeframe: str, 
     if not missing:
         return
 
-    # Antes esto instanciaba SIEMPRE BinanceBroker sin mirar broker_account.broker_id
-    # -- una BrokerAccount de Bitunix (u otro proveedor) traía datos de Binance por
-    # error. NOTA: BitunixMarketDataProvider.get_historical_candles() ignora
+    # NOTA: BitunixMarketDataProvider.get_historical_candles() ignora
     # start/end (solo devuelve las últimas N velas, ver app/brokers/market_data/
     # bitunix.py) -- limitación real de esa integración, no se resuelve acá.
-    if broker_account.broker_id == "BINANCE":
-        broker = BinanceBroker(api_key=broker_account.api_key, api_secret=broker_account.api_secret, testnet=broker_account.testnet)
-    elif broker_account.broker_id == "BITUNIX":
-        broker = BitunixBroker(api_key=broker_account.api_key, api_secret=broker_account.api_secret)
-    else:
-        raise NotImplementedError(f"ensure_coverage no soporta el proveedor '{broker_account.broker_id}' todavía")
+    broker = _instantiate_broker(broker_account)
 
     for gap_start, gap_end in _group_contiguous(missing, freq):
         df = broker.market_data_provider.get_historical_candles(
@@ -123,4 +152,47 @@ def get_history(symbol: str, timeframe: str, start: datetime, end: datetime, pro
         filters["symbol"] = symbol
     qs = Candle.objects.filter(**filters).order_by("time")
     df = pd.DataFrame(list(qs.values("time", "open", "high", "low", "close", "volume", "close_time")))
+    return df.rename(columns={"time": "date"})
+
+
+def upsert_candle(broker_account: BrokerAccount, candle: FrameworkCandle) -> None:
+    """Inserta/actualiza una única vela ya cerrada recibida en vivo (feed real
+    o polling — ver `app/brokers/market_data/live_feed.py` y
+    `workflows/execution/live_manager.py`). Mismo upsert que `ensure_coverage`
+    usa para huecos históricos, sólo que para "una vela nueva a la vez"."""
+    df = pd.DataFrame([{
+        "date": candle.open_time,
+        "open": candle.open,
+        "high": candle.high,
+        "low": candle.low,
+        "close": candle.close,
+        "volume": candle.volume,
+        "close_time": candle.close_time,
+    }])
+    _bulk_upsert_candles(broker_account.broker_id.lower(), candle.symbol, candle.timeframe, df)
+
+
+def get_recent_history(
+    symbol: str, timeframe: str, upto: datetime, limit: int = 500, provider: str | None = None
+) -> pd.DataFrame:
+    """Últimas `limit` velas hasta `upto` (inclusive) — ventana de lookback
+    para que los nodos indicadores tengan suficiente historia al procesar
+    una vela en vivo (ver `workflows/execution/live_manager.py`).
+    Equivalente a `get_history` pero acotado por cantidad en vez de un rango
+    `start`/`end` explícito."""
+    upto = _aware(upto)
+    filters: dict = {"interval_code": timeframe, "time__lte": upto}
+    if provider:
+        filters["provider_symbol"] = partition_key(provider, symbol)
+    else:
+        filters["symbol"] = symbol
+    rows = list(
+        Candle.objects.filter(**filters)
+        .order_by("-time")[:limit]
+        .values("time", "open", "high", "low", "close", "volume", "close_time")
+    )
+    rows.reverse()
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
     return df.rename(columns={"time": "date"})

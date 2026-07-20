@@ -28,6 +28,12 @@ class WorkflowGraph(TimestampedModel):
     active_run = models.ForeignKey(
         "workflows.WorkflowRun", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )  # el run que persiste mientras el grafo está live/paused — creado en deploy(), cerrado en stop()
+    data_broker_account = models.ForeignKey(
+        "brokers.BrokerAccount", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )  # Cuenta REAL (nunca PAPER) elegida al lanzar en vivo — solo abastece de
+    # velas (marketdata.services.ensure_coverage/get_live_feed_for); la
+    # ejecución de órdenes sigue yendo siempre por PaperBroker. Elegida desde
+    # el modal de lanzamiento, ver workflows/execution/live_manager.py.
 
     def __str__(self):
         return f"{self.name} (v{self.version})"

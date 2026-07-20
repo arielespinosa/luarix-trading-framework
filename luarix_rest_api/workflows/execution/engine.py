@@ -12,6 +12,7 @@ from workflows.execution.graph_utils import reachable_from
 from workflows.execution.registry import get_executor
 from workflows.execution.types import ExecutionState
 from workflows.models import (
+    NodeErrorPolicy,
     NodeExecutionLog,
     NodeExecutionLogStatus,
     WorkflowGraph,
@@ -70,6 +71,15 @@ class WorkflowEngine:
             outgoing_by_source[edge.source_node_id].append(edge)
 
         for node in ordered_nodes:
+            # Bypass real de "Disable node" (antes solo un estado visual del
+            # cliente, nunca respetado acá) -- mismo camino de log que "no
+            # hay executor registrado", el nodo simplemente no corre.
+            if node.disabled:
+                NodeExecutionLog.objects.create(
+                    run=run, node=node, status=NodeExecutionLogStatus.SKIPPED, tick_time=tick.open_time
+                )
+                continue
+
             executor = get_executor(node.type_id)
             if executor is None:
                 NodeExecutionLog.objects.create(
@@ -80,9 +90,23 @@ class WorkflowEngine:
             try:
                 result = executor.execute(node, state)
             except Exception as exc:
+                # `on_error="stop"` (nuevo default, antes el motor SIEMPRE
+                # seguía en silencio) corta el resto de `ordered_nodes` para
+                # esta pasada -- para un motor que coloca órdenes reales,
+                # seguir tras el fallo de un nodo de riesgo/entrada es
+                # peligroso. El aviso de "detenido" viaja en el mismo
+                # error_message (curate_and_append_logs ya narra las filas
+                # FAILED como entradas nivel "error" en el tab Logs, no hace
+                # falta un mecanismo nuevo).
+                halted = node.on_error != NodeErrorPolicy.CONTINUE
+                message = str(exc)
+                if halted:
+                    message = f"{message} — execution halted, remaining nodes in this pass were not run."
                 NodeExecutionLog.objects.create(
-                    run=run, node=node, status=NodeExecutionLogStatus.FAILED, error_message=str(exc), tick_time=tick.open_time
+                    run=run, node=node, status=NodeExecutionLogStatus.FAILED, error_message=message, tick_time=tick.open_time
                 )
+                if halted:
+                    break
                 continue
 
             state.node_outputs[node.pk] = result
@@ -96,7 +120,12 @@ class WorkflowEngine:
                 for edge in outgoing_by_source.get(node.pk, []):
                     target = nodes_by_pk.get(edge.target_node_id)
                     if target is not None and target.type_id == "context":
-                        bucket = run.context_data.setdefault(result.context_key, [])
+                        # Namespaced under "detectors" so it can't collide
+                        # with user variables (see nodes/variables.py) or
+                        # engine-internal bookkeeping (see context_ns.py) --
+                        # all three used to share one flat top-level dict.
+                        detectors = run.context_data.setdefault("detectors", {})
+                        bucket = detectors.setdefault(result.context_key, [])
                         if isinstance(result.output, list):
                             bucket.extend(result.output)
                         else:

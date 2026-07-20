@@ -39,6 +39,16 @@ class WorkflowRun(TimestampedModel):
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     error_message = models.TextField(blank=True)
+    # Snapshot del estado operativo del PaperBroker de esta corrida (ver
+    # workflows/execution/operations_snapshot.py) — mismo patrón que
+    # Strategy.logs: un JSONField que se sincroniza en cada dispatch_candle,
+    # para que la pestaña "Operations" del builder pueda hidratarse por REST
+    # al cargar/recargar, además de recibir novedades en vivo por WS.
+    # pending_orders/open_positions se SOBREESCRIBEN completos en cada pasada
+    # (reflejan el estado actual del PaperBroker); closed_trades se acumula.
+    pending_orders = models.JSONField(default=list, blank=True)
+    open_positions = models.JSONField(default=list, blank=True)
+    closed_trades = models.JSONField(default=list, blank=True)
 
     def __str__(self):
         return f"WorkflowRun({self.graph_id}, {self.run_mode}, {self.status})"

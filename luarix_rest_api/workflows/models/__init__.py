@@ -1,7 +1,7 @@
 from workflows.models.graph import WorkflowGraph, WorkflowGraphStatus
-from workflows.models.node import WorkflowNode
+from workflows.models.node import NodeErrorPolicy, WorkflowNode
 from workflows.models.edge import WorkflowEdge
-from workflows.models.catalog import NodeCategory, NodeDefinition, NodeTierChoices
+from workflows.models.catalog import NodeCategory, NodeDefinition, NodeGroup, NodeTierChoices
 from workflows.models.execution import (
     NodeExecutionLog,
     NodeExecutionLogStatus,
@@ -16,9 +16,11 @@ __all__ = [
     "WorkflowGraph",
     "WorkflowGraphStatus",
     "WorkflowNode",
+    "NodeErrorPolicy",
     "WorkflowEdge",
     "NodeCategory",
     "NodeDefinition",
+    "NodeGroup",
     "NodeTierChoices",
     "WorkflowRun",
     "WorkflowRunMode",

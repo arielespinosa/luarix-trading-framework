@@ -78,6 +78,20 @@ def latest_record(output) -> dict | None:
     return None
 
 
+def upstream_value(node, state: ExecutionState):
+    """El valor conectado a la (primera) entrada de `node` -- el motor ya
+    ejecutó ese nodo antes (orden topológico), su resultado está en
+    `state.node_outputs`. Genérico sobre cualquier nodo de un solo puerto de
+    entrada (Set/Get Variable, los de Debug) -- a diferencia de
+    `upstream_output_by_type`, no desambigua por tipo, toma el primer
+    upstream con resultado."""
+    for edge in node.incoming_edges.all():
+        upstream = state.node_outputs.get(edge.source_node_id)
+        if upstream is not None:
+            return upstream.output
+    return None
+
+
 def _upstream_triggered(node, state: ExecutionState) -> bool:
     """El motor no poda el sub-grafo según resultados condicionales (sin
     if/switch reales) — los nodos de ejecución/gate se auto-gatillan mirando

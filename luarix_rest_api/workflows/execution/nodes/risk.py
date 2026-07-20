@@ -1,4 +1,5 @@
 from workflows.execution.base import NodeExecutor
+from workflows.execution.context_ns import internal_ns
 from workflows.execution.nodes._shared import _upstream_triggered
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
@@ -13,8 +14,8 @@ class FractalKillSwitchExecutor(NodeExecutor):
     automática"), sin executor hasta ahora.
 
     Si una vela rompe el rango high/low del fractal, se apaga la estrategia
-    PARA SIEMPRE (`context_data["_kill_switch_triggered"]`, nunca se
-    resetea) -- mismo comportamiento que `tick_broke_fractal()` +
+    PARA SIEMPRE (`context_data["_internal"]["_kill_switch_triggered"]`,
+    nunca se resetea) -- mismo comportamiento que `tick_broke_fractal()` +
     `feed.stop()` del framework legacy (`strategy_conditions.py`), portado acá
     sin importar ese módulo (no acoplar el motor de nodos al framework raíz).
 
@@ -27,8 +28,8 @@ class FractalKillSwitchExecutor(NodeExecutor):
     type_key = "fractal"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        context = state.run.context_data
-        if context.get("_kill_switch_triggered"):
+        internal = internal_ns(state.run.context_data)
+        if internal.get("_kill_switch_triggered"):
             return NodeExecutionResult(output=False)
 
         fractal = state.run.graph.strategy.fractal
@@ -37,7 +38,7 @@ class FractalKillSwitchExecutor(NodeExecutor):
 
         tick = state.tick
         if tick.high > fractal.high or tick.low < fractal.low:
-            context["_kill_switch_triggered"] = True
+            internal["_kill_switch_triggered"] = True
             return NodeExecutionResult(output=False)
 
         return NodeExecutionResult(output=True)
@@ -64,5 +65,5 @@ class MaxOpenPositionsExecutor(NodeExecutor):
         if not _upstream_triggered(node, state):
             return NodeExecutionResult(output=False)
         max_positions = int(node.config.get("value", 5))
-        open_count = state.run.context_data.get("_open_positions_count", 0)
+        open_count = internal_ns(state.run.context_data).get("_open_positions_count", 0)
         return NodeExecutionResult(output=open_count < max_positions)

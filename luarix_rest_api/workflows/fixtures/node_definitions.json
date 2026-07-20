@@ -105,7 +105,15 @@
       "icon": "ChartCandlestickIcon",
       "description": "Apertura o cierre de vela.",
       "summary_key": "event",
-      "inputs": [],
+      "inputs": [
+        {
+          "id": "broker",
+          "label": "Broker",
+          "data_type": "broker",
+          "is_subnode_slot": true,
+          "required": true
+        }
+      ],
       "outputs": [
         {
           "id": "out",
@@ -482,7 +490,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {expression}"
+      "label_template": "{label}"
     }
   },
   {
@@ -514,7 +522,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {seconds} s"
+      "label_template": "{label}"
     }
   },
   {
@@ -546,7 +554,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {seconds} s"
+      "label_template": "{label}"
     }
   },
   {
@@ -687,7 +695,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {cases}"
+      "label_template": "{label}"
     }
   },
   {
@@ -762,7 +770,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {iterations}"
+      "label_template": "{label}"
     }
   },
   {
@@ -833,7 +841,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {condition}"
+      "label_template": "{label}"
     }
   },
   {
@@ -872,7 +880,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {count}"
+      "label_template": "{label}"
     }
   },
   {
@@ -943,7 +951,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -979,7 +987,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -1052,7 +1060,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {ms} ms"
+      "label_template": "{label}"
     }
   },
   {
@@ -1087,7 +1095,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {condition}"
+      "label_template": "{label}"
     }
   },
   {
@@ -1122,7 +1130,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {maxAttempts}"
+      "label_template": "{label}"
     }
   },
   {
@@ -1271,7 +1279,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {pair}"
+      "label_template": "{label}"
     }
   },
   {
@@ -1330,7 +1338,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {pair}"
+      "label_template": "{label}"
     }
   },
   {
@@ -1913,7 +1921,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {period} bars"
+      "label_template": "{label}"
     }
   },
   {
@@ -1951,7 +1959,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period} bars"
+      "label_template": "{label}"
     }
   },
   {
@@ -1989,7 +1997,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period} bars"
+      "label_template": "{label}"
     }
   },
   {
@@ -2027,7 +2035,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period} bars"
+      "label_template": "{label}"
     }
   },
   {
@@ -2065,7 +2073,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period} bars"
+      "label_template": "{label}"
     }
   },
   {
@@ -2108,7 +2116,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2250,7 +2258,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {period} bars"
+      "label_template": "{label}"
     }
   },
   {
@@ -2379,7 +2387,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2416,7 +2424,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2453,7 +2461,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2490,7 +2498,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2527,7 +2535,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2570,7 +2578,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2650,7 +2658,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2747,7 +2755,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2784,7 +2792,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2864,7 +2872,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2901,7 +2909,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -2938,7 +2946,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {period}"
+      "label_template": "{label}"
     }
   },
   {
@@ -3344,7 +3352,7 @@
     "pk": "bos",
     "fields": {
       "label": "BOS",
-      "category": "market-structure",
+      "category": "smart-money",
       "tier": "basic",
       "icon": "ArrowExpand01Icon",
       "description": "Break of Structure.",
@@ -3412,7 +3420,7 @@
     "pk": "choch",
     "fields": {
       "label": "CHOCH",
-      "category": "market-structure",
+      "category": "smart-money",
       "tier": "basic",
       "icon": "GitCompareIcon",
       "description": "Change of Character.",
@@ -3480,7 +3488,7 @@
     "pk": "mss",
     "fields": {
       "label": "MSS",
-      "category": "market-structure",
+      "category": "smart-money",
       "tier": "basic",
       "icon": "GitCompareArrowsIcon",
       "description": "Market Structure Shift.",
@@ -4917,7 +4925,8 @@
           "key": "field",
           "label": "Field",
           "type": "text",
-          "default": ""
+          "default": "",
+          "required": true
         },
         {
           "key": "comparator",
@@ -5186,7 +5195,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {maxSpread} pips"
+      "label_template": "{label}"
     }
   },
   {
@@ -5280,7 +5289,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {riskPct} %"
+      "label_template": "{label}"
     }
   },
   {
@@ -5402,7 +5411,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {value} %"
+      "label_template": "{label}"
     }
   },
   {
@@ -5507,7 +5516,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {value} %"
+      "label_template": "{label}"
     }
   },
   {
@@ -5544,7 +5553,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {lots}"
+      "label_template": "{label}"
     }
   },
   {
@@ -5582,7 +5591,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {riskPct} %"
+      "label_template": "{label}"
     }
   },
   {
@@ -5732,7 +5741,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {distance} %"
+      "label_template": "{label}"
     }
   },
   {
@@ -5807,7 +5816,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {trigger} %"
+      "label_template": "{label}"
     }
   },
   {
@@ -5844,7 +5853,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {ratio}"
+      "label_template": "{label}"
     }
   },
   {
@@ -5882,7 +5891,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {value} %"
+      "label_template": "{label}"
     }
   },
   {
@@ -5920,7 +5929,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {value} %"
+      "label_template": "{label}"
     }
   },
   {
@@ -5957,7 +5966,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {value}"
+      "label_template": "{label}"
     }
   },
   {
@@ -6405,7 +6414,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {price}"
+      "label_template": "{label}"
     }
   },
   {
@@ -6442,7 +6451,8 @@
           "key": "tranches",
           "label": "Tranche Percents",
           "type": "text",
-          "default": "30,40,30"
+          "default": "30,40,30",
+          "required": true
         },
         {
           "key": "sl_type",
@@ -6565,7 +6575,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {price}"
+      "label_template": "{label}"
     }
   },
   {
@@ -7047,12 +7057,13 @@
           "key": "name",
           "label": "Name",
           "type": "text",
-          "default": "myVar"
+          "default": "myVar",
+          "required": true
         }
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {name}"
+      "label_template": "{label}"
     }
   },
   {
@@ -7078,12 +7089,13 @@
           "key": "name",
           "label": "Name",
           "type": "text",
-          "default": "myVar"
+          "default": "myVar",
+          "required": true
         }
       ],
       "dynamic_inputs": null,
       "is_executable": true,
-      "label_template": "{label} {name}"
+      "label_template": "{label}"
     }
   },
   {
@@ -7148,7 +7160,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {name}"
+      "label_template": "{label}"
     }
   },
   {
@@ -7183,7 +7195,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {name}"
+      "label_template": "{label}"
     }
   },
   {
@@ -8035,7 +8047,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {periods}"
+      "label_template": "{label}"
     }
   },
   {
@@ -8070,7 +8082,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {window}"
+      "label_template": "{label}"
     }
   },
   {
@@ -8105,7 +8117,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {window}"
+      "label_template": "{label}"
     }
   },
   {
@@ -8140,7 +8152,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {window}"
+      "label_template": "{label}"
     }
   },
   {
@@ -8300,7 +8312,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {condition}"
+      "label_template": "{label}"
     }
   },
   {
@@ -8472,7 +8484,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {key}"
+      "label_template": "{label}"
     }
   },
   {
@@ -8647,7 +8659,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {k}"
+      "label_template": "{label}"
     }
   },
   {
@@ -8801,7 +8813,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {clusters}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9094,7 +9106,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {algorithm}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9223,7 +9235,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {model}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9264,7 +9276,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {model}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9305,7 +9317,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {model}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9346,7 +9358,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {model}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9387,7 +9399,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {model}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9428,7 +9440,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {model}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9491,7 +9503,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {topK}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9582,7 +9594,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {url}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9617,7 +9629,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {url}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9652,7 +9664,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {url}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9687,7 +9699,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {url}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9722,7 +9734,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {url}"
+      "label_template": "{label}"
     }
   },
   {
@@ -9787,7 +9799,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {url}"
+      "label_template": "{label}"
     }
   },
   {
@@ -10160,7 +10172,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {generations}"
+      "label_template": "{label}"
     }
   },
   {
@@ -10251,7 +10263,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {runs}"
+      "label_template": "{label}"
     }
   },
   {
@@ -10418,7 +10430,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -10446,7 +10458,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -10474,7 +10486,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -10502,7 +10514,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -10537,8 +10549,8 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false,
-      "label_template": "{label} {condition}"
+      "is_executable": true,
+      "label_template": "{label}"
     }
   },
   {
@@ -10565,7 +10577,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -10614,7 +10626,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {price}"
+      "label_template": "{label}"
     }
   },
   {
@@ -10717,7 +10729,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {text}"
+      "label_template": "{label}"
     }
   },
   {
@@ -10770,7 +10782,7 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "label_template": "{label} {text}"
+      "label_template": "{label}"
     }
   },
   {
@@ -11006,6 +11018,91 @@
       "dynamic_inputs": null,
       "is_executable": true,
       "label_template": ""
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "broker",
+    "fields": {
+      "label": "Broker",
+      "category": "connections",
+      "tier": "basic",
+      "icon": "Plug01Icon",
+      "description": "Which real broker/exchange feeds live candles to the trigger it's connected to.",
+      "summary_key": "broker",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Broker",
+          "data_type": "broker"
+        }
+      ],
+      "params": [
+        {
+          "key": "broker",
+          "label": "Broker",
+          "type": "select",
+          "default": "",
+          "dynamic_options": "brokerCatalog"
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": false,
+      "label_template": "{label}",
+      "node_kind": "subnode"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "binance",
+    "fields": {
+      "label": "Binance",
+      "category": "connections",
+      "group": "broker",
+      "tier": "basic",
+      "icon": "CoinsBitcoinIcon",
+      "description": "Connect a Binance account to feed live candles.",
+      "summary_key": "",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Broker",
+          "data_type": "broker"
+        }
+      ],
+      "params": [],
+      "dynamic_inputs": null,
+      "is_executable": false,
+      "label_template": "",
+      "node_kind": "subnode"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "kucoin",
+    "fields": {
+      "label": "Kucoin",
+      "category": "connections",
+      "group": "broker",
+      "tier": "basic",
+      "icon": "CoinsSwapIcon",
+      "description": "Connect a Kucoin account to feed live candles.",
+      "summary_key": "",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Broker",
+          "data_type": "broker"
+        }
+      ],
+      "params": [],
+      "dynamic_inputs": null,
+      "is_executable": false,
+      "label_template": "",
+      "node_kind": "subnode"
     }
   }
 ]

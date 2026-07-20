@@ -35,6 +35,68 @@ def _port_type_errors(edges: list) -> list[str]:
     return errors
 
 
+def _missing_subnode_errors(graph: "WorkflowGraph", edges: list) -> list[str]:
+    """n8n-style sub-nodes: an input port with `is_subnode_slot` + `required`
+    (ver `workflows/models/catalog.py::NodeDefinition.node_kind`) must have a
+    connected edge before going LIVE — ej. "On Candle" necesita su sub-nodo
+    "Broker" conectado. Puramente estructural (mismo Type Graph que
+    `_port_type_errors` ya valida arriba se encarga de que solo un sub-nodo
+    del `data_type` correcto pueda conectarse ahí en primer lugar).
+
+    Una arista cuyo nodo origen está `disabled=True` NO cuenta como conexión
+    real acá -- el motor (engine.py) salta ese nodo sin ejecutarlo, así que
+    "conectado pero deshabilitado" debe leer como "no conectado" para la
+    validación, o el usuario ve luz verde mientras el motor igual bloquea/
+    ignora esa entrada."""
+    errors: list[str] = []
+    connected_slots = {
+        (edge.target_node_id, edge.target_port) for edge in edges if not edge.source_node.disabled
+    }
+    for node in graph.nodes.select_related("type").all():
+        for port in node.type.inputs:
+            if port.get("is_subnode_slot") and port.get("required"):
+                if (node.pk, port["id"]) not in connected_slots:
+                    node_label = node.label or node.type.label
+                    errors.append(
+                        f"'{node_label}' necesita un sub-nodo '{port['label']}' conectado antes de desplegar."
+                    )
+    return errors
+
+
+def _required_param_warnings(graph: "WorkflowGraph") -> list[str]:
+    """Nodos cuyo tipo declara `required: true` en un param (ver fixture,
+    conjunto acotado a los tipos ya ejecutables -- ver plan) pero cuyo
+    `config` no tiene un valor real puesto (falta la clave, o está vacío/
+    None/"")."""
+    warnings: list[str] = []
+    for node in graph.nodes.select_related("type").all():
+        for param in node.type.params:
+            if not param.get("required"):
+                continue
+            value = node.config.get(param["key"])
+            if value in (None, ""):
+                node_label = node.label or node.type.label
+                warnings.append(f"'{node_label}' necesita un valor para '{param['label']}'.")
+    return warnings
+
+
+def _orphan_node_warnings(graph: "WorkflowGraph", edges: list) -> list[str]:
+    """Nodo sin NINGUNA arista (ni entrante ni saliente) -- no es candidato a
+    trigger legítimo (esos ya se cubren en `validate_for_deploy`), es
+    simplemente un nodo suelto en el canvas que nunca corre ni aporta nada."""
+    connected_pks: set[int] = set()
+    for edge in edges:
+        connected_pks.add(edge.source_node_id)
+        connected_pks.add(edge.target_node_id)
+
+    warnings: list[str] = []
+    for node in graph.nodes.select_related("type").all():
+        if node.pk not in connected_pks:
+            node_label = node.label or node.type.label
+            warnings.append(f"'{node_label}' no está conectado a nada.")
+    return warnings
+
+
 def validate_for_deploy(graph: "WorkflowGraph") -> list[str]:
     """Validación mínima antes de permitir status=LIVE: al menos un trigger
     conectado a algo más, sin ciclos, y sin conexiones de tipo incompatible
@@ -63,5 +125,23 @@ def validate_for_deploy(graph: "WorkflowGraph") -> list[str]:
         errors.append("El grafo tiene un ciclo.")
 
     errors.extend(_port_type_errors(edges))
+    errors.extend(_missing_subnode_errors(graph, edges))
 
     return errors
+
+
+def validate_graph_health(graph: "WorkflowGraph") -> list[dict]:
+    """Superset de `validate_for_deploy` pensado para correr en CADA guardado
+    del grafo (no solo antes de deploy/resume) y terminar en el tab Logs
+    (ver `workflows/viewsets/graph.py::WorkflowGraphView.put`) -- devuelve
+    tanto los bloqueantes de siempre (`level: "error"`, los mismos que ya
+    frenan un deploy) como avisos nuevos no bloqueantes (`level: "warning"`:
+    param requerido vacío, nodo sin conectar). `validate_for_deploy` en sí
+    NO cambia -- sigue devolviendo solo los errores, para no alterar el
+    comportamiento de deploy()/resume()."""
+    edges = list(graph.edges.select_related("source_node__type", "target_node__type").all())
+
+    results: list[dict] = [{"level": "error", "message": msg} for msg in validate_for_deploy(graph)]
+    results.extend({"level": "warning", "message": msg} for msg in _required_param_warnings(graph))
+    results.extend({"level": "warning", "message": msg} for msg in _orphan_node_warnings(graph, edges))
+    return results
