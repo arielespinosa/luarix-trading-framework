@@ -11,6 +11,7 @@ from workflows.viewsets import (
     WorkflowGraphView,
     WorkflowNodeExecuteView,
 )
+from workflows.viewsets.manual_run import WorkflowManualRunView
 
 router = DefaultRouter()
 router.register("workflows/snapshots", WorkflowGraphSnapshotViewSet, basename="workflow-graph-snapshot")
@@ -37,6 +38,11 @@ urlpatterns = [
         "workflows/strategies/<int:strategy_id>/graph/nodes/<str:node_client_id>/execute/",
         WorkflowNodeExecuteView.as_view(),
         name="workflow-node-execute",
+    ),
+    path(
+        "workflows/strategies/<int:strategy_id>/graph/manual-run/",
+        WorkflowManualRunView.as_view(),
+        name="workflow-manual-run",
     ),
     path("workflows/node-catalog/", NodeCatalogView.as_view(), name="node-catalog"),
 ] + router.urls

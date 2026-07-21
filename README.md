@@ -19,4 +19,7 @@ celery -A luarix_rest_api worker -l info --pool=solo
 terminal 3: backend
 python manage.py runserver
 
+terminal 4: correr estrategias en vivo
+python manage.py run_live_market_feeds
+
 ruta docs /docs

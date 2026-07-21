@@ -104,3 +104,27 @@ class AssertExecutor(NodeExecutor):
         if not passed:
             raise AssertionError(f"Assert failed: {condition or value}")
         return NodeExecutionResult(output=value)
+
+
+@register_executor
+class LogExecutor(NodeExecutor):
+    """Escribe una línea al log de ejecución de la estrategia. El mensaje
+    puede interpolarse con `${upstream}` para referenciar el valor de entrada,
+    o ser un texto literal. El nivel (info/warn/error) se configura en
+    node.config["level"]."""
+
+    type_key = "log"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        level = node.config.get("level", "info")
+        message_template = node.config.get("message", "")
+        upstream = upstream_value(node, state)
+
+        if message_template and "${upstream}" in message_template:
+            message = message_template.replace("${upstream}", str(upstream))
+        elif message_template:
+            message = message_template
+        else:
+            message = str(upstream) if upstream is not None else "(no input)"
+
+        return NodeExecutionResult(output={"level": level, "message": message})

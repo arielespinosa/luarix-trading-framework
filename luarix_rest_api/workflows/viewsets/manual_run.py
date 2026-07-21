@@ -1,0 +1,112 @@
+from django.utils import timezone
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from app.brokers.paper import PaperBroker
+from app.core.models.market import Candle
+from marketdata.services import get_recent_history
+from workflows.execution.broadcast import broadcast_workflow_run_event
+from workflows.execution.engine import WorkflowEngine
+from workflows.execution.graph_utils import trigger_nodes
+from workflows.execution.log_utils import curate_and_append_logs
+from workflows.models import WorkflowRun, WorkflowRunMode, WorkflowRunStatus
+from workflows.viewsets.mixins import StrategyScopedMixin
+
+
+class WorkflowManualRunView(StrategyScopedMixin, APIView):
+    """Ejecuta el grafo UNA sola vez desde el nodo trigger más adecuado
+    (manual-trigger si existe, on-candle como fallback). No despliega ni
+    cambia el status del grafo -- corre en un WorkflowRun temporal que se
+    cierra al final.
+
+    Devuelve los nodos ejecutados y logs directamente en la respuesta HTTP
+    para que el frontend los muestre inmediatamente sin depender del timing
+    del WebSocket."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, strategy_id):
+        strategy = self._get_strategy(strategy_id)
+        graph = getattr(strategy, "workflow_graph", None)
+        if graph is None:
+            return Response({"error": "This strategy has no saved graph yet."}, status=422)
+
+        triggers = list(trigger_nodes(graph))
+        if not triggers:
+            return Response({"error": "No trigger node found in the graph."}, status=422)
+
+        trigger = next(
+            (t for t in triggers if t.type_id == "manual-trigger"),
+            triggers[0],
+        )
+
+        timeframe = trigger.config.get("timeframe") or "4h"
+        symbol = graph.strategy.symbol_id
+        df = get_recent_history(symbol, timeframe, timezone.now())
+        if df.empty:
+            return Response(
+                {"error": f"No recent {timeframe} history for {symbol}. Deploy first or wait for live data."},
+                status=422,
+            )
+
+        last_row = df.iloc[-1]
+        tick = Candle(
+            symbol=symbol,
+            timeframe=timeframe,
+            open_time=last_row["date"] if "date" in df.columns else df.index[-1],
+            open=float(last_row["open"]),
+            high=float(last_row["high"]),
+            low=float(last_row["low"]),
+            close=float(last_row["close"]),
+            volume=float(last_row.get("volume", 0) or 0),
+        )
+
+        seed_context = dict(graph.active_run.context_data) if graph.active_run is not None else {}
+        run = WorkflowRun.objects.create(
+            graph=graph,
+            run_mode=WorkflowRunMode.MANUAL,
+            status=WorkflowRunStatus.RUNNING,
+            started_at=timezone.now(),
+            context_data=seed_context,
+        )
+
+        engine = WorkflowEngine(graph)
+        broker = PaperBroker(initial_balance=graph.strategy.capital)
+        broker.on_kline = lambda tick: None
+        broker.on_candle(symbol=symbol, interval=timeframe, tick=df.iloc[-1])
+
+        state = engine.execute(run, trigger, tick, df, broker=broker)
+        curate_and_append_logs(run, strategy, "logs")
+
+        executed = {}
+        for node in state.executed_nodes.values():
+            result = state.node_outputs.get(node.pk)
+            raw_output = result.output if result else None
+            output = raw_output if isinstance(raw_output, (dict, list, str, int, float, bool, type(None))) else str(raw_output)
+            executed[node.client_id] = {
+                "type": node.type_id,
+                "output": output,
+            }
+            broadcast_workflow_run_event(run.pk, "workflow_node", {
+                "node_client_id": node.client_id,
+                "node_type_id": node.type_id,
+                "status": "success",
+                "output": output,
+                "tick_time": tick.open_time.isoformat(),
+            })
+
+        logs = [
+            {"id": entry["id"], "time": entry["time"], "level": entry["level"], "message": entry["message"]}
+            for entry in strategy.logs[-20:]
+        ]
+
+        engine.finish_run(run)
+        broadcast_workflow_run_event(run.pk, "workflow_status", {"status": "completed"})
+
+        return Response({
+            "run_id": run.pk,
+            "tick_time": tick.open_time.isoformat(),
+            "executed": executed,
+            "logs": logs,
+        })
