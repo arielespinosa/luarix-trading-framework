@@ -20,7 +20,7 @@ HISTORY_LOOKBACK_CANDLES = 500
 # the provider, so the mapping is explicit here rather than derived from
 # `type_id.upper()` (which would silently break for a future type whose id
 # doesn't uppercase-match its broker code).
-_CONCRETE_BROKER_PROVIDER = {"binance": "BINANCE", "kucoin": "KUCOIN"}
+_CONCRETE_BROKER_PROVIDER = {"binance": "BINANCE", "bitunix": "BITUNIX", "kucoin": "KUCOIN"}
 
 
 def _connected_broker_subnode(node):
@@ -107,6 +107,7 @@ class LiveFeedManager:
 
     def _resync(self) -> None:
         needed = self._compute_needed_subscriptions()
+        print(f"[LIVE_DEBUG] _resync: needed={needed}, already_subscribed={self._subscribed}")
 
         for key in needed - self._subscribed:
             broker_account_id, symbol, timeframe = key
@@ -130,8 +131,10 @@ class LiveFeedManager:
             .select_related("strategy", "data_broker_account")
             .prefetch_related("nodes")
         )
+        print(f"[LIVE_DEBUG] _compute_needed: found {graphs.count()} LIVE graphs")
         for graph in graphs:
             symbol = graph.strategy.symbol_id
+            print(f"[LIVE_DEBUG]   graph #{graph.id}: strategy.symbol={symbol}, data_broker_account={graph.data_broker_account_id}")
             for node in graph.nodes.filter(type_id="on-candle"):
                 timeframe = str(node.config.get("timeframe", "")).lower()
                 if not timeframe:
@@ -159,6 +162,7 @@ class LiveFeedManager:
         return on_new_candle
 
     def _handle_new_candle(self, broker_account_id: int, candle: FrameworkCandle) -> None:
+        print(f"[LIVE_DEBUG] VELA RECIBIDA: {candle.symbol} {candle.timeframe} open={candle.open} high={candle.high} low={candle.low} close={candle.close}")
         account = BrokerAccount.objects.get(pk=broker_account_id)
         upsert_candle(account, candle)
         df = get_recent_history(

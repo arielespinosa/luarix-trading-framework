@@ -69,5 +69,17 @@ class BitunixBroker(Broker):
         status = OrderStatus(data.get("status", "NEW"))
         return OrderAck(order_id=order_id, symbol=symbol, status=status, side=Side.BUY, quantity=float(data.get("volume", 0)))
 
+    def list_active(self) -> list:
+        return []
+
+    def place_oco_order(self, symbol, side, quantity, take_profit_price, stop_price, stop_limit_price):
+        raise NotImplementedError("Bitunix OCO orders not yet implemented")
+
+    def cancel_oco(self, symbol, oco_list_id):
+        raise NotImplementedError("Bitunix OCO cancel not yet implemented")
+
+    def update_oco(self, entry, new_tp, new_sl, new_sl_limit):
+        raise NotImplementedError("Bitunix OCO update not yet implemented")
+
     def get_positions(self) -> dict:
         return {}

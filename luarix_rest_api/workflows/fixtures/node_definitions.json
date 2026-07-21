@@ -11107,6 +11107,32 @@
   },
   {
     "model": "workflows.nodedefinition",
+    "pk": "bitunix",
+    "fields": {
+      "label": "Bitunix",
+      "category": "connections",
+      "group": "broker",
+      "tier": "basic",
+      "icon": "PlugSocketIcon",
+      "description": "Connect a Bitunix account to feed live candles.",
+      "summary_key": "",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Broker",
+          "data_type": "broker"
+        }
+      ],
+      "params": [],
+      "dynamic_inputs": null,
+      "is_executable": false,
+      "label_template": "",
+      "node_kind": "subnode"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
     "pk": "note",
     "fields": {
       "label": "Note",
