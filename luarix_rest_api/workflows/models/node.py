@@ -31,6 +31,11 @@ class WorkflowNode(TimestampedModel):
     config = models.JSONField(default=dict, blank=True)
     draw_config = models.JSONField(default=dict, blank=True)
     input_overrides = models.JSONField(null=True, blank=True)  # mirror de GraphNode.inputOverrides
+    # Notas libres del usuario, sin efecto en la ejecución -- mirror de
+    # GraphNode.comment / FlowNodeData.comment (properties dialog, tab
+    # Settings). A diferencia de `label`, no tiene fallback calculado: vacío
+    # simplemente significa "sin comentarios".
+    comment = models.TextField(blank=True, null=True, default=None)
 
     # Bypass real: el motor (engine.py) salta este nodo sin llamar a su
     # executor (mismo camino que "no hay executor registrado", status

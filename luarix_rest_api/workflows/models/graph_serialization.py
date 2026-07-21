@@ -25,6 +25,7 @@ def nodes_to_json(graph) -> list[dict]:
             "inputOverrides": node.input_overrides,
             "disabled": node.disabled,
             "onError": node.on_error,
+            "comment": node.comment,
         }
         for node in graph.nodes.select_related("type").all()
     ]

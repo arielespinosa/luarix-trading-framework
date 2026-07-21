@@ -1,0 +1,74 @@
+"""Resolves `{{ $node["<client_id>"].json.<key>}}` tokens (the drag-and-drop
+expression tokens authored in the builder UI, see
+`lib/expression-preview.ts`/`node-input-data-panel.tsx::fieldToken` in the
+frontend) against a running graph's already-computed node outputs.
+
+First real backend consumer of this token syntax -- neither of its two
+existing frontend-only consumers (IF conditions, Telegram's `chatId`) have a
+registered `NodeExecutor` yet, so nothing has ever resolved these at runtime
+before `SetVariableExecutor` (see `execution/nodes/variables.py`).
+
+Addressed by the upstream node's stable `client_id`, never its display
+`label` -- node renaming is disabled (see `FlowNodeData.label` in the
+frontend's `builder-context.tsx`), so two nodes of the same type sharing a
+label feeding the same downstream node is the common case now, not an edge
+case. Resolution is scoped to `node`'s own incoming edges only (mirrors the
+frontend's `PortConnection[]` scoping in `node-properties-dialog.tsx`) --
+never a graph-wide lookup.
+"""
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from workflows.execution.types import ExecutionState
+    from workflows.models import WorkflowNode
+
+_TOKEN_RE_GLOBAL = re.compile(r'\{\{\s*\$node\[\s*"([^"]+)"\s*\]\.json\.([A-Za-z0-9_]+)\s*\}\}')
+_TOKEN_RE_ANCHORED = re.compile(r'^\{\{\s*\$node\[\s*"([^"]+)"\s*\]\.json\.([A-Za-z0-9_]+)\s*\}\}$')
+
+
+def _resolve_one(client_id: str, key: str, node: "WorkflowNode", state: "ExecutionState") -> Any:
+    """Looks up `client_id` among `node`'s incoming edges' source nodes --
+    not graph-wide. A dangling reference (disconnected/removed upstream node,
+    or a key that isn't in its output) resolves to `None` rather than
+    raising, so one stale token degrades gracefully instead of failing the
+    whole node's execution."""
+    for edge in node.incoming_edges.select_related("source_node").all():
+        if edge.source_node.client_id != client_id:
+            continue
+        result = state.node_outputs.get(edge.source_node_id)
+        if result is None:
+            return None
+        output = result.output
+        if isinstance(output, dict):
+            return output.get(key)
+        # Non-dict outputs (list/scalar/bool) surface as a single synthetic
+        # "value" key -- mirrors the frontend's `fieldsFromOutput` convention
+        # (`node-properties-dialog.tsx`) so a dragged token from a list-
+        # shaped output (e.g. an Order Block node) resolves here too.
+        return output if key == "value" else None
+    return None
+
+
+def resolve_node_template(template: str, node: "WorkflowNode", state: "ExecutionState") -> Any:
+    """Whole-string-single-token -> the raw resolved value (preserves type,
+    e.g. a real `dict`/`list`/`float`, not a stringified copy) -- matches
+    n8n showing a bare value rather than `"[object]"` for a field that's
+    nothing but one expression token. Anything else (no tokens, multiple
+    tokens, a token plus surrounding text) falls back to stringified
+    substitution, leaving any unresolved token's original text untouched.
+    Mirrors `resolveExpressionValue`/`resolveExpressionString` in the
+    frontend's `lib/expression-preview.ts` exactly."""
+    trimmed = template.strip()
+    anchored = _TOKEN_RE_ANCHORED.match(trimmed)
+    if anchored:
+        value = _resolve_one(anchored.group(1), anchored.group(2), node, state)
+        return template if value is None else value
+
+    def _sub(m: "re.Match[str]") -> str:
+        value = _resolve_one(m.group(1), m.group(2), node, state)
+        return m.group(0) if value is None else str(value)
+
+    return _TOKEN_RE_GLOBAL.sub(_sub, template)

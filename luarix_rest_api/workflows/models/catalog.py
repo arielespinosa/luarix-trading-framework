@@ -83,7 +83,15 @@ class NodeDefinition(models.Model):
     # `summary_key` (que alimenta el SUBTÍTULO de la tarjeta), esto alimenta el TÍTULO de una instancia nueva --
     # ver workflows/models/node_label.py::format_node_label y lib/builder-nodes.ts's formatNodeLabel (mismo cliente).
     inputs = models.JSONField(default=list, blank=True)  # [{id, label, data_type?, is_subnode_slot?, required?}]
-    outputs = models.JSONField(default=list, blank=True)  # [{id, label, data_type?}]
+    # {id, label, data_type?, fields?}] -- `data_type` is a coarse port-
+    # compatibility tag only (see execution/validation.py::_port_type_errors),
+    # NOT a field-level shape. `fields?: [{key, type, description?}]` is the
+    # real per-type output SHAPE (hand-authored to mirror each executor's
+    # actual columns, e.g. smart-money detector nodes) -- optional, absent
+    # for most types today. Consumed by the frontend's `sampleFieldsFor`
+    # (schema-first branch) and the Strategy Context tab's schema-preview
+    # rows for a not-yet-run `set-variable`.
+    outputs = models.JSONField(default=list, blank=True)
     params = models.JSONField(default=list, blank=True)  # [{key, label, type, default, options?, hint?, unit?}]
     dynamic_inputs = models.BooleanField(null=True, blank=True)  # override de canAddInputs(); None = sin override
     is_executable = models.BooleanField(default=False)  # True solo si hay un NodeExecutor real registrado (ver

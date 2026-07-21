@@ -21,6 +21,7 @@ class GraphNodeSerializer(serializers.Serializer):
     inputOverrides = serializers.JSONField(required=False, allow_null=True, default=None)
     disabled = serializers.BooleanField(required=False, default=False)
     onError = serializers.ChoiceField(choices=["stop", "continue"], required=False, default="stop")
+    comment = serializers.CharField(required=False, allow_blank=True, allow_null=True, default=None)
 
 
 class GraphEdgeSerializer(serializers.Serializer):
@@ -74,6 +75,7 @@ class WorkflowGraphSyncSerializer(serializers.Serializer):
                 input_overrides=node_data.get("inputOverrides"),
                 disabled=node_data.get("disabled", False),
                 on_error=node_data.get("onError", "stop"),
+                comment=node_data.get("comment") or None,
             )
             nodes_by_client_id[node_data["id"]] = node
 

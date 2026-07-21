@@ -3100,7 +3100,16 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
         }
       ],
       "params": [
@@ -3174,7 +3183,16 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
         }
       ],
       "params": [
@@ -3368,7 +3386,17 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "structure_type", "type": "string"},
+            {"key": "direction", "type": "number"}
+          ]
         }
       ],
       "params": [
@@ -3436,7 +3464,17 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "structure_type", "type": "string"},
+            {"key": "direction", "type": "number"}
+          ]
         }
       ],
       "params": [
@@ -3692,7 +3730,16 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
         }
       ],
       "params": [
@@ -3760,7 +3807,16 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
         }
       ],
       "params": [
@@ -3828,7 +3884,18 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "swept_level", "type": "number"},
+            {"key": "swept_level_type", "type": "string"},
+            {"key": "direction", "type": "number"}
+          ]
         }
       ],
       "params": [],
@@ -3888,7 +3955,18 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "top", "type": "number"},
+            {"key": "bottom", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
         }
       ],
       "params": [
@@ -3956,7 +4034,18 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "top", "type": "number"},
+            {"key": "bottom", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
         }
       ],
       "params": [
@@ -4160,7 +4249,19 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "top", "type": "number"},
+            {"key": "bottom", "type": "number"},
+            {"key": "direction", "type": "number"},
+            {"key": "filled", "type": "boolean"}
+          ]
         }
       ],
       "params": [
@@ -4228,7 +4329,19 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "top", "type": "number"},
+            {"key": "bottom", "type": "number"},
+            {"key": "direction", "type": "number"},
+            {"key": "filled", "type": "boolean"}
+          ]
         }
       ],
       "params": [
@@ -7054,11 +7167,25 @@
       ],
       "params": [
         {
+          "key": "write_context",
+          "label": "Write to context",
+          "type": "switch",
+          "default": true,
+          "hint": "When on, this variable is written into the strategy's execution context - visible in Strategy Settings -> Context."
+        },
+        {
           "key": "name",
           "label": "Name",
           "type": "text",
           "default": "myVar",
           "required": true
+        },
+        {
+          "key": "value",
+          "label": "Value",
+          "type": "expression",
+          "default": "",
+          "hint": "Blank uses the connected Input node's value as-is."
         }
       ],
       "dynamic_inputs": null,
@@ -7076,7 +7203,13 @@
       "icon": "VariableIcon",
       "description": "Lee el valor de una variable.",
       "summary_key": "name",
-      "inputs": [],
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input",
+          "data_type": "any"
+        }
+      ],
       "outputs": [
         {
           "id": "out",
@@ -7086,11 +7219,25 @@
       ],
       "params": [
         {
+          "key": "read_context",
+          "label": "Read from context",
+          "type": "switch",
+          "default": true,
+          "hint": "When off, extracts one field from the connected Input node's output instead of reading the strategy context."
+        },
+        {
           "key": "name",
           "label": "Name",
           "type": "text",
           "default": "myVar",
           "required": true
+        },
+        {
+          "key": "field_key",
+          "label": "Field",
+          "type": "text",
+          "default": "",
+          "hint": "Used only when \"Read from context\" is off - the key to extract from the connected node's output."
         }
       ],
       "dynamic_inputs": null,
