@@ -22,6 +22,10 @@ def summarize_log_entry(node_type_id: str, output) -> str:
         return f"{node_type_id.replace('-', ' ').capitalize()} calculado en {output}"
     if node_type_id == "performance-timer":
         return f"Performance timer: {output}s elapsed"
+    if node_type_id == "log" and isinstance(output, dict):
+        level = output.get("level", "info")
+        message = output.get("message", str(output))
+        return f"[{level.upper()}] {message}"
     if isinstance(output, list):
         return f"Detectado {len(output)} evento(s) de {node_type_id}"
     return f"{node_type_id}: {output}"

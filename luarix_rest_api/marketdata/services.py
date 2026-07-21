@@ -42,13 +42,11 @@ def get_live_feed_for(broker_account: BrokerAccount) -> LiveMarketDataFeed:
     nunca es la fuente de datos (ver `ensure_coverage`) — este feed siempre
     corresponde a la cuenta REAL elegida para abastecer de datos a una
     estrategia en vivo, nunca a la cuenta de ejecución paper."""
-    print(f"[LIVE_DEBUG] get_live_feed_for: broker={broker_account.broker_id}, account={broker_account.id}")
     if broker_account.broker_id == "BINANCE":
         return WebSocketMarketDataFeed(
             api_key=broker_account.api_key, api_secret=broker_account.api_secret, testnet=broker_account.testnet
         )
     broker = _instantiate_broker(broker_account)
-    print(f"[LIVE_DEBUG] get_live_feed_for: using PollingMarketDataFeed for {broker_account.broker_id}")
     return PollingMarketDataFeed(broker.market_data_provider)
 
 

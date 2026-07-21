@@ -1,3 +1,4 @@
+import json
 from unittest import TestCase
 
 from workflows.execution.nodes.variables import GetVariableExecutor, SetVariableExecutor
@@ -57,6 +58,60 @@ class SetVariableExecutorTests(TestCase):
         self.assertEqual(result.output, 111.5)
         self.assertEqual(state.run.context_data["variables"]["myOb"], 111.5)
 
+    def test_multi_row_variables_each_resolve_and_write_context(self):
+        rows = [
+            {"name": "obTop", "value": '{{ $node["ob"].json.top }}'},
+            {"name": "obBottom", "value": '{{ $node["ob"].json.bottom }}'},
+        ]
+        node = FakeNode(
+            config={"variables": json.dumps(rows)},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="ob")],
+        )
+        state = make_state(node_outputs={1: NodeExecutionResult(output={"top": 10.0, "bottom": 5.0})})
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"obTop": 10.0, "obBottom": 5.0})
+        self.assertEqual(state.run.context_data["variables"]["obTop"], 10.0)
+        self.assertEqual(state.run.context_data["variables"]["obBottom"], 5.0)
+
+    def test_multi_row_variables_write_context_false_skips_context_write(self):
+        rows = [{"name": "obTop", "value": '{{ $node["ob"].json.top }}'}]
+        node = FakeNode(
+            config={"variables": json.dumps(rows), "write_context": False},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="ob")],
+        )
+        state = make_state(node_outputs={1: NodeExecutionResult(output={"top": 10.0})})
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"obTop": 10.0})
+        self.assertNotIn("variables", state.run.context_data)
+
+    def test_multi_row_blank_value_falls_back_to_upstream_passthrough(self):
+        rows = [{"name": "raw", "value": ""}]
+        node = FakeNode(
+            config={"variables": json.dumps(rows)},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="ob")],
+        )
+        state = make_state(node_outputs={1: NodeExecutionResult(output={"top": 1.0})})
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"raw": {"top": 1.0}})
+
+    def test_malformed_variables_json_falls_back_to_legacy(self):
+        node = FakeNode(
+            config={"name": "score", "variables": "not json"},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="upstream")],
+        )
+        state = make_state(node_outputs={1: NodeExecutionResult(output=73)})
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, 73)
+        self.assertEqual(state.run.context_data["variables"]["score"], 73)
+
 
 class GetVariableExecutorTests(TestCase):
     def test_default_reads_from_context(self):
@@ -74,6 +129,32 @@ class GetVariableExecutorTests(TestCase):
         result = GetVariableExecutor().execute(node, state)
 
         self.assertIsNone(result.output)
+
+    def test_multi_row_reads_merge_into_one_object(self):
+        rows = [{"name": "score"}, {"name": "myOb"}]
+        node = FakeNode(config={"variables": json.dumps(rows)})
+        state = make_state(context_data={"variables": {"score": 42, "myOb": {"top": 1.0}, "extra": "ignored"}})
+
+        result = GetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"score": 42, "myOb": {"top": 1.0}})
+
+    def test_multi_row_read_of_missing_name_is_none_in_merged_output(self):
+        rows = [{"name": "missing"}]
+        node = FakeNode(config={"variables": json.dumps(rows)})
+        state = make_state(context_data={"variables": {}})
+
+        result = GetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"missing": None})
+
+    def test_malformed_variables_json_falls_back_to_legacy_read(self):
+        node = FakeNode(config={"name": "score", "variables": "not json"})
+        state = make_state(context_data={"variables": {"score": 42}})
+
+        result = GetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, 42)
 
     def test_pass_through_field_filter_mode(self):
         node = FakeNode(

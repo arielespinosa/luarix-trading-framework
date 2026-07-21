@@ -9,15 +9,27 @@ call chain, which is trivial to fake."""
 from workflows.execution.types import ExecutionState
 
 
+class FakeNodeType:
+    def __init__(self, node_kind: str = "standard"):
+        self.node_kind = node_kind
+
+
 class FakeSourceNode:
-    def __init__(self, client_id: str):
+    def __init__(self, client_id: str, type_id: str = "", node_kind: str = "standard", config=None):
         self.client_id = client_id
+        self.type_id = type_id
+        self.type = FakeNodeType(node_kind)
+        self.config = config or {}
 
 
 class FakeEdge:
-    def __init__(self, source_node_id, client_id: str):
+    def __init__(
+        self, source_node_id, client_id: str, target_port: str = "in",
+        type_id: str = "", node_kind: str = "standard", config=None,
+    ):
         self.source_node_id = source_node_id
-        self.source_node = FakeSourceNode(client_id)
+        self.target_port = target_port
+        self.source_node = FakeSourceNode(client_id, type_id=type_id, node_kind=node_kind, config=config)
 
 
 class FakeEdgeQuerySet:
@@ -29,6 +41,13 @@ class FakeEdgeQuerySet:
 
     def all(self):
         return self._edges
+
+    def filter(self, **kwargs):
+        matches = [e for e in self._edges if all(getattr(e, k, None) == v for k, v in kwargs.items())]
+        return FakeEdgeQuerySet(matches)
+
+    def first(self):
+        return self._edges[0] if self._edges else None
 
 
 class FakeNode:

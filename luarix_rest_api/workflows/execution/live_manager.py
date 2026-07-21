@@ -86,6 +86,7 @@ class LiveFeedManager:
         self.resync_seconds = resync_seconds
         self._feeds: dict[int, LiveMarketDataFeed] = {}  # BrokerAccount.pk -> feed
         self._subscribed: set[tuple[int, str, str]] = set()  # (broker_account_id, symbol, timeframe)
+        self._last_seen: dict[tuple[int, str, str], str] = {}  # key -> last open_time processed
         self._running = False
 
     def run_forever(self) -> None:
@@ -104,10 +105,10 @@ class LiveFeedManager:
             feed.stop()
         self._feeds.clear()
         self._subscribed.clear()
+        self._last_seen.clear()
 
     def _resync(self) -> None:
         needed = self._compute_needed_subscriptions()
-        print(f"[LIVE_DEBUG] _resync: needed={needed}, already_subscribed={self._subscribed}")
 
         for key in needed - self._subscribed:
             broker_account_id, symbol, timeframe = key
@@ -131,10 +132,8 @@ class LiveFeedManager:
             .select_related("strategy", "data_broker_account")
             .prefetch_related("nodes")
         )
-        print(f"[LIVE_DEBUG] _compute_needed: found {graphs.count()} LIVE graphs")
         for graph in graphs:
             symbol = graph.strategy.symbol_id
-            print(f"[LIVE_DEBUG]   graph #{graph.id}: strategy.symbol={symbol}, data_broker_account={graph.data_broker_account_id}")
             for node in graph.nodes.filter(type_id="on-candle"):
                 timeframe = str(node.config.get("timeframe", "")).lower()
                 if not timeframe:
@@ -163,6 +162,11 @@ class LiveFeedManager:
 
     def _handle_new_candle(self, broker_account_id: int, candle: FrameworkCandle) -> None:
         print(f"[LIVE_DEBUG] VELA RECIBIDA: {candle.symbol} {candle.timeframe} open={candle.open} high={candle.high} low={candle.low} close={candle.close}")
+        key = (broker_account_id, candle.symbol, candle.timeframe)
+        open_time = str(candle.open_time)
+        if self._last_seen.get(key) == open_time:
+            return
+        self._last_seen[key] = open_time
         account = BrokerAccount.objects.get(pk=broker_account_id)
         upsert_candle(account, candle)
         df = get_recent_history(

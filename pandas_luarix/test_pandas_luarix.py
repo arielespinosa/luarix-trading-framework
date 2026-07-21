@@ -232,6 +232,53 @@ def test_liquidity_sweep_detects_engineered_stop_hunt(synthetic_ohlc):
     assert row["direction"] == 1
 
 
+# ---- smc.demand_zone ----
+
+
+def test_demand_zone_support_extends_below_the_fractal_bottom(synthetic_ohlc):
+    df = synthetic_ohlc
+    fractals = df.smc.fractal(length=5, include_mitigated=True)
+    zones = df.smc.demand_zone(length=5, side="support", offset_pct=1.0, include_mitigated=True)
+    assert len(zones) == len(fractals)
+    if len(zones):
+        # top == the fractal's own bottom edge; band extends further down.
+        assert zones["top"].to_numpy() == pytest.approx(fractals["bottom"].to_numpy())
+        assert (zones["bottom"] < zones["top"]).all()
+        assert (zones["direction"] == 1).all()
+
+
+def test_demand_zone_resistance_extends_above_the_fractal_top(synthetic_ohlc):
+    df = synthetic_ohlc
+    fractals = df.smc.fractal(length=5, include_mitigated=True)
+    zones = df.smc.demand_zone(length=5, side="resistance", offset_pct=1.0, include_mitigated=True)
+    assert len(zones) == len(fractals)
+    if len(zones):
+        # bottom == the fractal's own top edge; band extends further up.
+        assert zones["bottom"].to_numpy() == pytest.approx(fractals["top"].to_numpy())
+        assert (zones["top"] > zones["bottom"]).all()
+        assert (zones["direction"] == -1).all()
+
+
+def test_demand_zone_wider_offset_produces_a_wider_band(synthetic_ohlc):
+    df = synthetic_ohlc
+    narrow = df.smc.demand_zone(length=5, side="support", offset_pct=0.5, include_mitigated=True)
+    wide = df.smc.demand_zone(length=5, side="support", offset_pct=2.0, include_mitigated=True)
+    if len(narrow) and len(wide):
+        narrow_band = (narrow["top"] - narrow["bottom"]).mean()
+        wide_band = (wide["top"] - wide["bottom"]).mean()
+        assert wide_band > narrow_band
+
+
+def test_demand_zone_unrecognized_origin_string_raises_value_error():
+    # "order_block" isn't a valid `ZoneOrigin` member yet (only FRACTAL is
+    # implemented) -- Enum coercion itself rejects it before `build_zone`'s
+    # own `NotImplementedError` dispatch ever gets a chance to run. That
+    # branch becomes reachable only once a second `ZoneOrigin` member exists.
+    df = _base_ohlc()
+    with pytest.raises(ValueError):
+        df.smc.demand_zone(origin="order_block", length=5)
+
+
 # ---- Real-data smoke test ----
 
 

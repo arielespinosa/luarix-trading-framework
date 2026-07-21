@@ -1782,88 +1782,6 @@
   },
   {
     "model": "workflows.nodedefinition",
-    "pk": "semester-range",
-    "fields": {
-      "label": "Semester High/Low",
-      "category": "market-data",
-      "tier": "basic",
-      "icon": "ChartHighLowIcon",
-      "description": "Alto y bajo de la vela semestral vigente — contexto macro IPDA para el primer semestre del año.",
-      "summary_key": "",
-      "inputs": [],
-      "outputs": [
-        {
-          "id": "out",
-          "label": "Output",
-          "data_type": "candles"
-        }
-      ],
-      "params": [
-        {
-          "key": "timeframe",
-          "label": "Timeframe",
-          "type": "select",
-          "default": "1d",
-          "options": [
-            {
-              "label": "1 day",
-              "value": "1d"
-            },
-            {
-              "label": "1 week",
-              "value": "1w"
-            }
-          ]
-        }
-      ],
-      "dynamic_inputs": null,
-      "is_executable": true,
-      "label_template": ""
-    }
-  },
-  {
-    "model": "workflows.nodedefinition",
-    "pk": "yearly-range",
-    "fields": {
-      "label": "Yearly High/Low",
-      "category": "market-data",
-      "tier": "basic",
-      "icon": "ChartHighLowIcon",
-      "description": "Alto y bajo de la vela anual vigente — contexto macro IPDA para el segundo semestre del año.",
-      "summary_key": "",
-      "inputs": [],
-      "outputs": [
-        {
-          "id": "out",
-          "label": "Output",
-          "data_type": "candles"
-        }
-      ],
-      "params": [
-        {
-          "key": "timeframe",
-          "label": "Timeframe",
-          "type": "select",
-          "default": "1d",
-          "options": [
-            {
-              "label": "1 day",
-              "value": "1d"
-            },
-            {
-              "label": "1 week",
-              "value": "1w"
-            }
-          ]
-        }
-      ],
-      "dynamic_inputs": null,
-      "is_executable": true,
-      "label_template": ""
-    }
-  },
-  {
-    "model": "workflows.nodedefinition",
     "pk": "ema",
     "fields": {
       "label": "EMA",
@@ -3266,12 +3184,23 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
         }
       ],
-      "params": [],
+      "params": [
+        {"key": "lookback", "label": "Lookback", "type": "number", "default": 5}
+      ],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -3356,12 +3285,23 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
         }
       ],
-      "params": [],
+      "params": [
+        {"key": "lookback", "label": "Lookback", "type": "number", "default": 5}
+      ],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -3610,12 +3550,17 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "direction", "type": "string"},
+            {"key": "structure_type", "type": "string"},
+            {"key": "time", "type": "timestamp"}
+          ]
         }
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -4090,6 +4035,96 @@
       "dynamic_inputs": null,
       "is_executable": true,
       "label_template": ""
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "demand-zone",
+    "fields": {
+      "label": "Demand Zone",
+      "category": "smart-money",
+      "tier": "basic",
+      "icon": "BoxIcon",
+      "description": "Zona de oferta/demanda anclada a un origen (fractal por ahora) con un margen porcentual.",
+      "summary_key": "",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input",
+          "data_type": "candles"
+        },
+        {
+          "id": "origin",
+          "label": "Origin",
+          "data_type": "demand-zone-origin",
+          "is_subnode_slot": true,
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Output",
+          "data_type": "structure",
+          "fields": [
+            {"key": "time", "type": "timestamp"},
+            {"key": "open", "type": "number"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "close", "type": "number"},
+            {"key": "volume", "type": "number"},
+            {"key": "top", "type": "number"},
+            {"key": "bottom", "type": "number"},
+            {"key": "direction", "type": "number"},
+            {"key": "mitigated", "type": "boolean"}
+          ]
+        }
+      ],
+      "params": [
+        {"key": "color", "label": "Color", "type": "color", "default": "var(--profit)"},
+        {"key": "lineWidth", "label": "Line Width", "type": "number", "default": 1, "unit": "px"},
+        {"key": "lineStyle", "label": "Line Style", "type": "select", "default": "solid", "options": [
+          {"label": "Solid", "value": "solid"},
+          {"label": "Dotted", "value": "dotted"},
+          {"label": "Dashed", "value": "dashed"},
+          {"label": "Large Dashed", "value": "large-dashed"}
+        ]}
+      ],
+      "dynamic_inputs": false,
+      "is_executable": true,
+      "label_template": ""
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "demand-zone-origin-fractal",
+    "fields": {
+      "label": "Fractal",
+      "category": "smart-money",
+      "tier": "basic",
+      "icon": "ArrowExpandDiagonal01Icon",
+      "description": "Origen: ancla la Demand Zone al nivel de un fractal (swing high/low) detectado, con un margen porcentual por encima o por debajo segun el lado.",
+      "summary_key": "offsetPercent",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Origin",
+          "data_type": "demand-zone-origin"
+        }
+      ],
+      "params": [
+        {"key": "length", "label": "Length", "type": "number", "default": 5},
+        {"key": "side", "label": "Side", "type": "select", "default": "support", "options": [
+          {"label": "Support (Bullish)", "value": "support"},
+          {"label": "Resistance (Bearish)", "value": "resistance"}
+        ]},
+        {"key": "offsetPercent", "label": "Offset %", "type": "number", "default": 0.5, "unit": "%"}
+      ],
+      "dynamic_inputs": null,
+      "is_executable": false,
+      "label_template": "",
+      "node_kind": "subnode"
     }
   },
   {
@@ -7171,21 +7206,15 @@
           "label": "Write to context",
           "type": "switch",
           "default": true,
-          "hint": "When on, this variable is written into the strategy's execution context - visible in Strategy Settings -> Context."
+          "hint": "When on, these variables are written into the strategy's execution context - visible in Strategy Settings -> Context."
         },
         {
-          "key": "name",
-          "label": "Name",
-          "type": "text",
-          "default": "myVar",
-          "required": true
-        },
-        {
-          "key": "value",
-          "label": "Value",
-          "type": "expression",
+          "key": "variables",
+          "label": "Variables",
+          "type": "variable-list",
           "default": "",
-          "hint": "Blank uses the connected Input node's value as-is."
+          "variable_list_mode": "name-value",
+          "hint": "Blank Value uses the connected Input node's value as-is."
         }
       ],
       "dynamic_inputs": null,
@@ -7226,11 +7255,12 @@
           "hint": "When off, extracts one field from the connected Input node's output instead of reading the strategy context."
         },
         {
-          "key": "name",
-          "label": "Name",
-          "type": "text",
-          "default": "myVar",
-          "required": true
+          "key": "variables",
+          "label": "Variables",
+          "type": "variable-list",
+          "default": "",
+          "variable_list_mode": "name-only",
+          "hint": "Each name is fetched from context and merged into one output object. Used only when \"Read from context\" is on."
         },
         {
           "key": "field_key",

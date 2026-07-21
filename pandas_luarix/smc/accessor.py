@@ -1,6 +1,13 @@
 import pandas as pd
 
-from pandas_luarix._core.enums import IPDA_LABELS, EqualLevelMethod, LiquidityLevels, ObMitigation, VolatilityMethod
+from pandas_luarix._core.enums import (
+    IPDA_LABELS,
+    EqualLevelMethod,
+    LiquidityLevels,
+    ObMitigation,
+    VolatilityMethod,
+    ZoneOrigin,
+)
 from pandas_luarix._core.expansion import fib_expansion
 from pandas_luarix._core.fair_value_gaps import detect_fair_value_gaps, mark_filled_fvgs
 from pandas_luarix._core.fractals import detect_ipda_expansions
@@ -17,6 +24,7 @@ from pandas_luarix._core.order_blocks import build_order_blocks, mitigate_order_
 from pandas_luarix._core.pivots import find_pivots
 from pandas_luarix._core.trend import track_structure_events
 from pandas_luarix._core.volatility import parsed_high_low
+from pandas_luarix._core.zones import build_zone
 
 
 @pd.api.extensions.register_dataframe_accessor("smc")
@@ -605,6 +613,21 @@ class SMCAccessor:
         result["direction"] = events["direction"].to_numpy()
         result["mitigated"] = events["mitigated"].to_numpy()
         return result
+
+    def demand_zone(
+        self,
+        origin: ZoneOrigin | str = ZoneOrigin.FRACTAL,
+        length: int = 5,
+        side: str = "support",
+        offset_pct: float = 0.5,
+        include_mitigated: bool = False,
+    ) -> pd.DataFrame:
+        """Percentage-offset zone band anchored to an origin price level
+        (Fractal today; extensible -- see `_core/zones.py::build_zone`)."""
+        return build_zone(
+            self._df, origin=origin, length=length, side=side,
+            offset_pct=offset_pct, include_mitigated=include_mitigated,
+        )
 
     def _attach_point_times(self, result, date_index):
         """Añade p{i}_time por cada p{i}_pos no-NaN (correction deja p4/p5 = NaT)."""

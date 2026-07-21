@@ -22,6 +22,15 @@ class LiquidityLevels(str, Enum):
     BOTH = "both"
 
 
+class ZoneOrigin(str, Enum):
+    """Which detected level a demand/supply zone (`_core/zones.py::build_zone`)
+    is anchored to. Only FRACTAL is implemented today -- the extensibility
+    seam for future origins (e.g. an Order-Block-anchored zone) is
+    `build_zone`'s dispatch, not this enum growing alone."""
+
+    FRACTAL = "fractal"
+
+
 IPDA_LABELS = {
     "impulse": ("X", "1", "2", "3", "4", "5"),
     "correction": ("X", "A", "B", "C"),
