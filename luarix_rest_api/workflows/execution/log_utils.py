@@ -51,6 +51,20 @@ def curate_and_append_logs(run: WorkflowRun, target, field_name: str = "logs") -
     if run is None:
         return
 
+    def _normalize_level(level: str) -> str:
+        if not level:
+            return "info"
+        lvl = level.lower()
+        if lvl in ("success", "ok", "passed"):
+            return "success"
+        if lvl in ("warn", "warning"):
+            return "warning"
+        if lvl in ("err", "error", "failed", "failure"):
+            return "error"
+        if lvl in ("normal", "info", "debug"):
+            return "info" if lvl == "debug" else lvl
+        return "info"
+
     logs_qs = (
         NodeExecutionLog.objects.filter(
             run=run, status__in=[NodeExecutionLogStatus.SUCCESS, NodeExecutionLogStatus.FAILED]
@@ -60,18 +74,23 @@ def curate_and_append_logs(run: WorkflowRun, target, field_name: str = "logs") -
     )
     new_entries = []
     for log in logs_qs:
+        entry_time = log.tick_time.isoformat() if getattr(log, "tick_time", None) else timezone.now().isoformat()
         if log.status == NodeExecutionLogStatus.FAILED:
+            level = _normalize_level("error")
             new_entries.append({
                 "id": uuid.uuid4().hex,
-                "time": log.tick_time.isoformat() if log.tick_time else None,
-                "level": "error",
+                "time": entry_time,
+                "level": level,
+                "node_client_id": getattr(log.node, "client_id", None),
                 "message": f"[{log.node.client_id}] {log.error_message}",
             })
         elif log.output:
+            level = _normalize_level("success")
             new_entries.append({
                 "id": uuid.uuid4().hex,
-                "time": log.tick_time.isoformat() if log.tick_time else None,
-                "level": "success",
+                "time": entry_time,
+                "level": level,
+                "node_client_id": getattr(log.node, "client_id", None),
                 "message": f"[{log.node.client_id}] {summarize_log_entry(log.node.type_id, log.output)}",
             })
     if new_entries:
@@ -109,8 +128,22 @@ def append_validation_logs(strategy, results: list[dict]) -> list[dict]:
         return []
 
     now = timezone.now().isoformat()
+    def _normalize_level(level: str) -> str:
+        if not level:
+            return "info"
+        lvl = level.lower()
+        if lvl in ("success", "ok", "passed"):
+            return "success"
+        if lvl in ("warn", "warning"):
+            return "warning"
+        if lvl in ("err", "error", "failed", "failure"):
+            return "error"
+        if lvl in ("normal", "info", "debug"):
+            return "info" if lvl == "debug" else lvl
+        return "info"
+
     entries = [
-        {"id": _validation_entry_id(r["level"], r["message"]), "time": now, "level": r["level"], "message": r["message"]}
+        {"id": _validation_entry_id(r["level"], r["message"]), "time": now, "level": _normalize_level(r["level"]), "message": r["message"]}
         for r in results
     ]
 

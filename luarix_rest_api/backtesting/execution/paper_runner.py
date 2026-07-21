@@ -494,6 +494,7 @@ class PaperBacktestRunner:
                     "status": "success",
                     "output": output,
                     "tick_time": tick.open_time.isoformat(),
+                    "time": tick.open_time.isoformat(),
                 },
             })
 

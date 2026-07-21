@@ -11009,6 +11009,18 @@
       ],
       "params": [
         {
+          "key": "high",
+          "label": "High",
+          "type": "number",
+          "default": 0
+        },
+        {
+          "key": "low",
+          "label": "Low",
+          "type": "number",
+          "default": 0
+        },
+        {
           "key": "color",
           "label": "Color",
           "type": "color",

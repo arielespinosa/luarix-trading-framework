@@ -53,6 +53,7 @@ def _broadcast_node_events(run_id: int, state: ExecutionState, tick: Candle) -> 
             "status": "success",
             "output": output,
             "tick_time": tick.open_time.isoformat(),
+            "time": tick.open_time.isoformat(),
         })
 
 

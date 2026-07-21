@@ -76,22 +76,29 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             engine = WorkflowEngine(graph)
             state = engine.execute(sandbox_run, trigger_node, tick, df, broker=PaperBroker())
 
+            # Build response using NodeExecutionLog rows so we can include
+            # the backend-generated timestamp (`tick_time`) for each node.
             executed: dict[str, dict] = {}
+            logs = NodeExecutionLog.objects.filter(run=sandbox_run).select_related("node")
+            for log in logs:
+                cid = log.node.client_id
+                ts = log.tick_time.isoformat() if getattr(log, "tick_time", None) else timezone.now().isoformat()
+                if log.status == NodeExecutionLogStatus.SUCCESS:
+                    result = state.node_outputs.get(log.node.pk)
+                    executed[cid] = {"status": "success", "output": result.output if result else None, "time": ts}
+                elif log.status == NodeExecutionLogStatus.FAILED:
+                    executed[cid] = {"status": "failed", "error": log.error_message, "time": ts}
+                else:
+                    # SKIPPED and any other statuses
+                    executed.setdefault(cid, {"status": "skipped", "time": ts})
+
+            # Ensure any executed nodes that for some reason don't have a
+            # NodeExecutionLog row are still reported (fallback to now).
             for pk, node in state.executed_nodes.items():
-                result = state.node_outputs.get(pk)
-                executed[node.client_id] = {"status": "success", "output": result.output if result else None}
-
-            failed_logs = NodeExecutionLog.objects.filter(
-                run=sandbox_run, status=NodeExecutionLogStatus.FAILED
-            ).select_related("node")
-            for log in failed_logs:
-                executed[log.node.client_id] = {"status": "failed", "error": log.error_message}
-
-            skipped_logs = NodeExecutionLog.objects.filter(
-                run=sandbox_run, status=NodeExecutionLogStatus.SKIPPED
-            ).select_related("node")
-            for log in skipped_logs:
-                executed.setdefault(log.node.client_id, {"status": "skipped"})
+                cid = node.client_id
+                if cid not in executed:
+                    result = state.node_outputs.get(pk)
+                    executed[cid] = {"status": "success", "output": result.output if result else None, "time": timezone.now().isoformat()}
         finally:
             sandbox_run.delete()
 

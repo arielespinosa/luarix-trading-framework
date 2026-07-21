@@ -232,14 +232,17 @@ encaja razonablemente, aunque falta la capa de API):
   motor de simulación de juguete del frontend por algo real.
 
 **Colisión de nombre a resolver explícitamente, no asumir resuelta**:
-- `strategies.Strategy` (Django) = ancla de contexto IPDA: symbol, capital, fecha de
-  inicio, `fractal` (FK a un fractal marcado manualmente), side, is_active. Documentado
-  como espejo de `app/core/models/market.py::Fractal` de la capa legacy.
+- `strategies.Strategy` (Django) = symbol, capital, fecha de inicio, side, is_active.
+  **Ya NO tiene el FK `fractal`** (removido — IPDA no es un tipo/atributo especial de
+  Strategy, es una instancia más; el contexto macro/fractal ahora se configura en el
+  propio nodo del grafo, ver `workflows/execution/nodes/risk.py::FractalKillSwitchExecutor`
+  y el param `high`/`low` del `NodeDefinition` "fractal").
 - `Strategy` (frontend, sección 2.3) = un bot de trading con pnl/win rate/config DCA/tags.
-- Son dos conceptos distintos que comparten nombre. Probablemente el modelo correcto sea
-  algo como "un `strategies.Strategy` de Django puede tener 0..N bots/automatizaciones
-  corriendo con esa configuración de contexto IPDA", pero eso es una decisión de diseño,
-  no algo para asumir.
+- Siguen siendo dos conceptos distintos que comparten nombre — esa parte de la decisión
+  sigue abierta (no se resolvió acá, fue deliberadamente fuera de alcance). Probablemente
+  el modelo correcto sea algo como "un `strategies.Strategy` de Django puede tener 0..N
+  bots/automatizaciones corriendo con esa configuración", pero eso sigue siendo una
+  decisión de diseño pendiente, no algo para asumir.
 
 **Sin cobertura en absoluto** (requieren app(s)/modelos nuevos, sin propuesta de campos
 aquí — queda a criterio del agente de backend, siguiendo el estilo ya usado en el repo:
@@ -293,9 +296,12 @@ adelante, que suele ser más doloroso que separar código sin estado.
 
 ### 4b. Reconciliar el nombre `Strategy` duplicado
 
-Ver sección 3. Necesita una decisión explícita de modelado (¿son dos modelos con
-nombres distintos? ¿uno contiene al otro? ¿el "contexto IPDA" es un campo opcional del
-bot?) antes de tocar la app `strategies` de Django.
+Ver sección 3. Sigue sin resolverse (¿son dos modelos con nombres distintos? ¿uno
+contiene al otro?) — lo único que se corrigió fue quitar el FK `fractal` de
+`strategies.Strategy`, porque modelaba IPDA como si fuera un atributo/tipo especial de
+Strategy en vez de una instancia más (el contexto macro ahora vive en el grafo, como
+nodo). Esa corrección puntual no resuelve la colisión de nombre en sí, que sigue siendo
+una decisión de diseño pendiente antes de seguir tocando la app `strategies` de Django.
 
 ### 4c. ¿Django reemplaza a FastAPI para servir el chart, o FastAPI se queda como motor de cómputo?
 

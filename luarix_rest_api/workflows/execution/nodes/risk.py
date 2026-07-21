@@ -7,23 +7,23 @@ from workflows.execution.types import ExecutionState, NodeExecutionResult
 
 @register_executor
 class FractalKillSwitchExecutor(NodeExecutor):
-    """Kill-switch persistente del `Fractal` macro elegido a mano para la
-    estrategia (`Strategy.fractal`, ver `strategies/models/strategy.py`) --
-    NodeDefinition "fractal" ya existía en el catálogo (categoría
-    smart-money, "hoy siempre marcado manualmente, todavía no hay detección
-    automática"), sin executor hasta ahora.
+    """Kill-switch persistente del rango macro (Fractal institucional/IPDA)
+    elegido a mano para ESTE nodo -- `high`/`low` son params propios del
+    NodeDefinition "fractal" (categoría smart-money), no un atributo de
+    Strategy: una estrategia IPDA es una instancia de Strategy como cualquier
+    otra, el contexto macro vive en el grafo.
 
-    Si una vela rompe el rango high/low del fractal, se apaga la estrategia
+    Si una vela rompe el rango high/low configurado, se apaga la estrategia
     PARA SIEMPRE (`context_data["_internal"]["_kill_switch_triggered"]`,
     nunca se resetea) -- mismo comportamiento que `tick_broke_fractal()` +
     `feed.stop()` del framework legacy (`strategy_conditions.py`), portado acá
     sin importar ese módulo (no acoplar el motor de nodos al framework raíz).
 
-    Sin `Strategy.fractal` configurado, nunca bloquea (`output=True` siempre)
-    -- una estrategia sin kill-switch elegido a mano simplemente no lo tiene.
-    Debe conectarse EN SERIE antes de las señales de entrada (mismo criterio
-    que `max-trades`): en paralelo, `_upstream_triggered` (OR) dejaría pasar
-    la señal igual."""
+    Sin `high`/`low` configurados en el nodo, nunca bloquea (`output=True`
+    siempre) -- una estrategia sin kill-switch elegido a mano simplemente no
+    lo tiene. Debe conectarse EN SERIE antes de las señales de entrada (mismo
+    criterio que `max-trades`): en paralelo, `_upstream_triggered` (OR)
+    dejaría pasar la señal igual."""
 
     type_key = "fractal"
 
@@ -32,12 +32,13 @@ class FractalKillSwitchExecutor(NodeExecutor):
         if internal.get("_kill_switch_triggered"):
             return NodeExecutionResult(output=False)
 
-        fractal = state.run.graph.strategy.fractal
-        if fractal is None:
+        high = node.config.get("high")
+        low = node.config.get("low")
+        if high is None or low is None:
             return NodeExecutionResult(output=True)
 
         tick = state.tick
-        if tick.high > fractal.high or tick.low < fractal.low:
+        if tick.high > high or tick.low < low:
             internal["_kill_switch_triggered"] = True
             return NodeExecutionResult(output=False)
 

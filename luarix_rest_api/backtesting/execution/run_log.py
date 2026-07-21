@@ -39,10 +39,24 @@ def append_run_log(
     viewset), se resuelven acá, tolerando que channels_redis no esté
     disponible -- mismo patrón que `PaperBacktestRunner.__init__`.
     """
+    def _normalize_level(level: str) -> str:
+        if not level:
+            return "info"
+        lvl = level.lower()
+        if lvl in ("success", "ok", "passed"):
+            return "success"
+        if lvl in ("warn", "warning"):
+            return "warning"
+        if lvl in ("err", "error", "failed", "failure"):
+            return "error"
+        if lvl in ("normal", "info", "debug"):
+            return "info" if lvl == "debug" else lvl
+        return "info"
+
     entry = {
         "id": uuid.uuid4().hex,
         "time": timezone.now().isoformat(),
-        "level": level,
+        "level": _normalize_level(level),
         "message": message,
     }
 

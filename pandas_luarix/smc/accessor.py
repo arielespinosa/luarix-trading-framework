@@ -1,8 +1,9 @@
 import pandas as pd
 
-from pandas_luarix._core.enums import EqualLevelMethod, LiquidityLevels, ObMitigation, VolatilityMethod
+from pandas_luarix._core.enums import IPDA_LABELS, EqualLevelMethod, LiquidityLevels, ObMitigation, VolatilityMethod
 from pandas_luarix._core.expansion import fib_expansion
 from pandas_luarix._core.fair_value_gaps import detect_fair_value_gaps, mark_filled_fvgs
+from pandas_luarix._core.fractals import detect_ipda_expansions
 from pandas_luarix._core.liquidity import detect_liquidity_sweeps
 from pandas_luarix._core.validation import (
     check_non_negative_float,
@@ -604,3 +605,122 @@ class SMCAccessor:
         result["direction"] = events["direction"].to_numpy()
         result["mitigated"] = events["mitigated"].to_numpy()
         return result
+
+    def _attach_point_times(self, result, date_index):
+        """Añade p{i}_time por cada p{i}_pos no-NaN (correction deja p4/p5 = NaT)."""
+        for i in range(6):
+            pos_col = f"p{i}_pos"
+            time_col = f"p{i}_time"
+            times = pd.Series(pd.NaT, index=result.index, dtype="datetime64[ns]")
+            mask = result[pos_col].notna()
+            if mask.any():
+                pos = result.loc[mask, pos_col].astype(int).to_numpy()
+                times.loc[mask] = date_index[pos]
+            result[time_col] = times
+        return result
+ 
+ 
+    def ipda_fractal(self, length: int = 50, mode: str = "impulse", direction: int = 0, as_records: bool = False) -> pd.DataFrame:
+        """
+        Detecta expansiones fractales estilo IPDA sobre pivotes confirmados.
+    
+        Patrones:
+        - impulse    (X-1-2-3-4-5): 6 pivotes, 3 patas de impulso + 2 retrocesos.
+        - correction (X-A-B-C):     4 pivotes, 2 patas + 1 retroceso.
+    
+        Ruleset híbrido: la estructura (HH/HL alcista, LH/LL bajista) es el filtro
+        duro; las reglas de Elliott y las proporciones de Fibonacci se anexan como
+        metadata de confianza (`compliance` 0..1 + `rule2_ok`/`rule3_ok`/`rule4_ok`),
+        nunca como filtro.
+    
+        Args:
+            length: ventana de `find_pivots`.
+            mode: "impulse" | "correction" | "both".
+            direction: 1 alcista | -1 bajista | 0 ambas.
+            as_records: si True devuelve list[dict] con `points` anidado.
+    
+        DataFrame (fila en la vela de origen de X, respetando el contrato caja de
+        `fractal`: top/bottom/confirm_time/direction), columnas añadidas:
+            pattern, direction, n_points,
+            p0_pos..p5_pos, p0_price..p5_price, p0_time..p5_time  (p0 = X),
+            top, bottom, confirm_time,
+            wave2_retrace, wave3_ext, wave4_retrace,
+            rule2_ok, rule3_ok, rule4_ok, compliance,
+            invalidation_level, invalidated.
+    
+        as_records -> dicts con: pattern, direction, compliance, invalidated,
+            invalidation_level, bar_index (X), timestamp (X), y
+            points=[{label, pos, price, time}, ...].
+        """
+        mode = str(mode)
+        if mode not in ("impulse", "correction", "both"):
+            raise ValueError(f"mode inválido: {mode!r}")
+        if direction not in (-1, 0, 1):
+            raise ValueError(f"direction inválido: {direction!r}")
+        
+        print(mode)
+        
+        check_positive_int("length", length)
+        require_min_rows(self._df, length * 2 + 1, context=f"ipda_fractals(length={length})")
+        df = self._df
+    
+        pivot_high, pivot_low = find_pivots(df["high"], df["low"], length)
+       
+        result = detect_ipda_expansions(
+            pivot_high, pivot_low, df["close"], length, mode=mode, direction=direction
+        )
+
+    
+        if result.empty:
+            if as_records:
+                return []
+            empty = df.iloc[0:0].copy()
+            for col, dtype in (
+                ("pattern", object), ("direction", int), ("n_points", int),
+                ("top", float), ("bottom", float), ("confirm_time", object),
+                ("compliance", float), ("invalidation_level", float), ("invalidated", bool),
+            ):
+                empty[col] = pd.Series(dtype=dtype)
+            return empty
+    
+        date_index = df.index
+        result = self._attach_point_times(result, date_index)
+    
+        if as_records:
+            records = []
+            for _, row in result.iterrows():
+                labels = IPDA_LABELS[row["pattern"]]
+                points = [
+                    {
+                        "label": labels[i],
+                        "pos": int(row[f"p{i}_pos"]),
+                        "price": float(row[f"p{i}_price"]),
+                        "time": row[f"p{i}_time"],
+                    }
+                    for i in range(len(labels))
+                ]
+                records.append({
+                    "pattern": row["pattern"],
+                    "direction": int(row["direction"]),
+                    "compliance": float(row["compliance"]),
+                    "invalidated": bool(row["invalidated"]),
+                    "invalidation_level": float(row["invalidation_level"]),
+                    "bar_index": int(row["p0_pos"]),
+                    "timestamp": row["p0_time"],
+                    "points": points,
+                })
+            return records
+    
+        # Fila en la vela de origen de X, con OHLC (contrato caja de `fractal`)
+        x_pos = result["p0_pos"].astype(int).to_numpy()
+        out = df.iloc[x_pos].copy()
+        out["top"] = df.iloc[x_pos]["high"].to_numpy()
+        out["bottom"] = df.iloc[x_pos]["low"].to_numpy()
+        for col in result.columns:
+            out[col] = result[col].to_numpy()
+        
+        # confirm_time = cierre del patrón (último punto): p5 en impulse, p3 en correction
+        last_time = result["p5_time"].where(result["pattern"].eq("impulse"), result["p3_time"])
+        out["confirm_time"] = last_time.to_numpy()
+        return out
+    

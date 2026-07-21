@@ -20,3 +20,9 @@ class LiquidityLevels(str, Enum):
     SWINGS = "swings"
     EQUAL_HIGH_LOW = "equal_high_low"
     BOTH = "both"
+
+
+IPDA_LABELS = {
+    "impulse": ("X", "1", "2", "3", "4", "5"),
+    "correction": ("X", "A", "B", "C"),
+}
