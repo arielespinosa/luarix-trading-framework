@@ -18,3 +18,5 @@ celery -A luarix_rest_api worker -l info --pool=solo
 
 terminal 3: backend
 python manage.py runserver
+
+ruta docs /docs

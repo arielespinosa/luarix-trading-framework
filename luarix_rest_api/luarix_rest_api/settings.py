@@ -203,6 +203,11 @@ STATIC_URL = "static/"
 MEDIA_URL = 'media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
+# Sitio mkdocs-material de docs-site/ (documentación técnica para el equipo,
+# separada de /api/docs/ que es el Swagger de la API) -- requiere correr
+# `mkdocs build` en docs-site/ antes de levantar el servidor, ver urls.py.
+DOCS_SITE_ROOT = REPO_ROOT / "docs-site" / "site"
+
 SITE_ID = 1
 
 # Fallback = los dominios reales actuales, solo para no romper el deploy hoy

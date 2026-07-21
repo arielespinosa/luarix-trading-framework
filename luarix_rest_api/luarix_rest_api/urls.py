@@ -1,7 +1,9 @@
 from django.conf import settings
 from django.contrib import admin
-from django.urls import path, include
+from django.urls import path, re_path, include
 from django.conf.urls.static import static
+from django.views.generic.base import RedirectView
+from django.views.static import serve as serve_static
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularRedocView,
@@ -43,3 +45,11 @@ urlpatterns = [
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    # Documentación técnica (mkdocs-material, docs-site/) -- requiere haber
+    # corrido `mkdocs build` en docs-site/ primero (docs-site/site/ no se
+    # versiona, ver .gitignore). Servido solo en DEBUG, igual que MEDIA_URL
+    # arriba -- no pensado para producción.
+    urlpatterns += [
+        path("docs/", RedirectView.as_view(url="/docs/index.html")),
+        re_path(r"^docs/(?P<path>.*)$", serve_static, {"document_root": settings.DOCS_SITE_ROOT}),
+    ]
