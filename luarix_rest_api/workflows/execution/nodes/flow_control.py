@@ -50,8 +50,8 @@ _OPS = {
     "not_contains": lambda a, b: str(b) not in str(a),
     "starts_with": lambda a, b: str(a).startswith(str(b)),
     "ends_with": lambda a, b: str(a).endswith(str(b)),
-    "is_empty": lambda a, _b: a is None or a == "" or a == 0,
-    "is_not_empty": lambda a, _b: a is not None and a != "" and a != 0,
+    "is_empty": lambda a, _b: a is None or a == "" or a == 0 or (isinstance(a, (list, dict)) and len(a) == 0),
+    "is_not_empty": lambda a, _b: a is not None and a != "" and a != 0 and (not isinstance(a, (list, dict)) or len(a) > 0),
 }
 
 

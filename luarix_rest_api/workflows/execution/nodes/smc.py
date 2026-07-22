@@ -77,7 +77,8 @@ class BosExecutor(NodeExecutor):
     context_key = "structure_events"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = resolve_df(node, state).smc.bos_choch()
+        length = int(node.config.get("lookback", 50))
+        df = resolve_df(node, state).smc.bos_choch(length=length)
         return NodeExecutionResult(output=_records(df[df["structure_type"] == "BOS"]), context_key=self.context_key)
 
 
@@ -87,7 +88,8 @@ class ChochExecutor(NodeExecutor):
     context_key = "structure_events"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = resolve_df(node, state).smc.bos_choch()
+        length = int(node.config.get("lookback", 50))
+        df = resolve_df(node, state).smc.bos_choch(length=length)
         return NodeExecutionResult(output=_records(df[df["structure_type"] == "CHOCH"]), context_key=self.context_key)
 
 

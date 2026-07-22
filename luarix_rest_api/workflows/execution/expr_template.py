@@ -44,10 +44,18 @@ def _resolve_one(client_id: str, key: str, node: "WorkflowNode", state: "Executi
         output = result.output
         if isinstance(output, dict):
             return output.get(key)
-        # Non-dict outputs (list/scalar/bool) surface as a single synthetic
-        # "value" key -- mirrors the frontend's `fieldsFromOutput` convention
-        # (`node-properties-dialog.tsx`) so a dragged token from a list-
-        # shaped output (e.g. an Order Block node) resolves here too.
+        # List outputs (HH/LL/order-blocks etc.): expose the array under
+        # "value", and its length under "length"/"count"/"size".
+        if isinstance(output, (list, tuple)):
+            if key in ("value", "items"):
+                return output
+            if key in ("length", "count", "size"):
+                return len(output)
+            return None
+        # Non-dict non-list outputs (scalar/bool) surface as a single
+        # synthetic "value" key -- mirrors the frontend's `fieldsFromOutput`
+        # convention (`node-properties-dialog.tsx`) so a dragged token from
+        # a scalar-shaped output (e.g. Fractal's True/False) resolves here.
         return output if key == "value" else None
     return None
 
