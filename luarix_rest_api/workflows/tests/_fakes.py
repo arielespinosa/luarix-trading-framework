@@ -25,9 +25,11 @@ class FakeSourceNode:
 class FakeEdge:
     def __init__(
         self, source_node_id, client_id: str, target_port: str = "in",
-        type_id: str = "", node_kind: str = "standard", config=None,
+        source_port: str = "out", type_id: str = "", node_kind: str = "standard",
+        config=None,
     ):
         self.source_node_id = source_node_id
+        self.source_port = source_port
         self.target_port = target_port
         self.source_node = FakeSourceNode(client_id, type_id=type_id, node_kind=node_kind, config=config)
 

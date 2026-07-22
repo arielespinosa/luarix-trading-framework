@@ -1,6 +1,116 @@
+import re
+
 from workflows.execution.base import NodeExecutor
+from workflows.execution.expr_template import resolve_node_template
+from workflows.execution.nodes._shared import upstream_value
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
+
+_EXPR_RE = re.compile(r"\$\{(\w+)\}")
+
+
+def _resolve_value(raw, upstream_data: dict, node=None, state=None):
+    """Resuelve tokens de expresión contra el upstream:
+    - `{{ $node["id"].json.key }}` (frontend expression tokens) via
+      resolve_node_template
+    - `${key}` (legacy simple reference) via upstream_data lookup
+    - Valor literal como fallback"""
+    if not isinstance(raw, str):
+        return raw
+
+    # Frontend expression tokens: {{ $node["client_id"].json.field }}
+    if "{{" in raw and node is not None and state is not None:
+        resolved = resolve_node_template(raw, node, state)
+        # resolve_node_template returns the original string if unresolved
+        if resolved != raw:
+            return resolved
+
+    # Legacy ${key} reference
+    match = _EXPR_RE.fullmatch(raw.strip())
+    if match:
+        key = match.group(1)
+        val = upstream_data.get(key)
+        if val is not None:
+            return val
+
+    try:
+        return float(raw)
+    except (ValueError, TypeError):
+        return raw
+
+
+_OPS = {
+    "equals": lambda a, b: a == b,
+    "not_equals": lambda a, b: a != b,
+    "greater_than": lambda a, b: a > b,
+    "less_than": lambda a, b: a < b,
+    "greater_or_equal": lambda a, b: a >= b,
+    "less_or_equal": lambda a, b: a <= b,
+    "contains": lambda a, b: str(b) in str(a),
+    "not_contains": lambda a, b: str(b) not in str(a),
+    "starts_with": lambda a, b: str(a).startswith(str(b)),
+    "ends_with": lambda a, b: str(a).endswith(str(b)),
+    "is_empty": lambda a, _b: a is None or a == "" or a == 0,
+    "is_not_empty": lambda a, _b: a is not None and a != "" and a != 0,
+}
+
+
+@register_executor
+class IfExecutor(NodeExecutor):
+    """Evalúa condiciones del frontend (cond_* keys) contra el upstream y
+    produce un resultado booleano con detalle. El engine poda ramas según el
+    resultado (True/false output ports) — nodos conectados al puerto
+    incorrecto se saltan (ver engine.py::_should_skip_node)."""
+
+    type_key = "if"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        upstream = upstream_value(node, state)
+        upstream_data = upstream if isinstance(upstream, dict) else {}
+        config = node.config or {}
+
+        count = int(config.get("cond_count", 1))
+        logic = config.get("logic", "and")
+        results = []
+
+        for i in range(count):
+            left_raw = config.get(f"cond_{i}_left", "")
+            op_key = config.get(f"cond_{i}_operator", "equals")
+            right_raw = config.get(f"cond_{i}_right", "")
+
+            left = _resolve_value(left_raw, upstream_data, node, state)
+            right = _resolve_value(right_raw, upstream_data, node, state)
+
+            op_fn = _OPS.get(op_key)
+            if op_fn is None:
+                results.append(False)
+                continue
+
+            try:
+                results.append(bool(op_fn(left, right)))
+            except Exception:
+                results.append(False)
+
+        if logic == "and":
+            final = all(results) if results else False
+        else:
+            final = any(results) if results else False
+
+        details = []
+        for i in range(count):
+            left_raw = config.get(f"cond_{i}_left", "")
+            op_key = config.get(f"cond_{i}_operator", "equals")
+            right_raw = config.get(f"cond_{i}_right", "")
+            left = _resolve_value(left_raw, upstream_data, node, state)
+            right = _resolve_value(right_raw, upstream_data, node, state)
+            details.append(f"{left} {op_key} {right} -> {results[i]}")
+
+        return NodeExecutionResult(output={
+            "result": final,
+            "logic": logic,
+            "conditions": details,
+            "upstream": upstream_data,
+        })
 
 
 @register_executor

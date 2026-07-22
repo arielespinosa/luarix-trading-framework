@@ -9,7 +9,7 @@ from marketdata.services import get_recent_history
 from workflows.execution.broadcast import broadcast_workflow_run_event
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.graph_utils import trigger_nodes
-from workflows.execution.log_utils import curate_and_append_logs
+from workflows.execution.log_utils import curate_and_append_logs, summarize_log_entry
 from workflows.models import WorkflowRun, WorkflowRunMode, WorkflowRunStatus
 from workflows.viewsets.mixins import StrategyScopedMixin
 
@@ -77,29 +77,50 @@ class WorkflowManualRunView(StrategyScopedMixin, APIView):
         broker.on_candle(symbol=symbol, interval=timeframe, tick=df.iloc[-1])
 
         state = engine.execute(run, trigger, tick, df, broker=broker)
-        curate_and_append_logs(run, strategy, "logs")
+
+        # Single query for both executed dict AND logs list
+        log_entries = list(run.node_logs.select_related("node").order_by("pk"))
 
         executed = {}
-        for node in state.executed_nodes.values():
-            result = state.node_outputs.get(node.pk)
-            raw_output = result.output if result else None
+        logs = []
+        for log_entry in log_entries:
+            node = log_entry.node
+            raw_output = log_entry.output if log_entry.status == "success" else None
             output = raw_output if isinstance(raw_output, (dict, list, str, int, float, bool, type(None))) else str(raw_output)
+
             executed[node.client_id] = {
                 "type": node.type_id,
                 "output": output,
+                "status": log_entry.status,
             }
+
             broadcast_workflow_run_event(run.pk, "workflow_node", {
                 "node_client_id": node.client_id,
                 "node_type_id": node.type_id,
-                "status": "success",
+                "status": log_entry.status,
                 "output": output,
                 "tick_time": tick.open_time.isoformat(),
             })
 
-        logs = [
-            {"id": entry["id"], "time": entry["time"], "level": entry["level"], "message": entry["message"]}
-            for entry in strategy.logs[-20:]
-        ]
+            entry_time = log_entry.tick_time.isoformat() if log_entry.tick_time else timezone.now().isoformat()
+            if log_entry.status == "success":
+                level = "success"
+                message = f"[{node.client_id}] {summarize_log_entry(node.type_id, log_entry.output)}"
+            elif log_entry.status == "failed":
+                level = "error"
+                message = f"[{node.client_id}] {log_entry.error_message}"
+            else:
+                level = "info"
+                reason = log_entry.error_message or log_entry.status
+                message = f"[{node.client_id}] {node.type_id}: {reason}"
+            logs.append({
+                "id": f"{node.client_id}-{log_entry.pk}",
+                "time": entry_time,
+                "level": level,
+                "message": message,
+            })
+
+        curate_and_append_logs(run, strategy, "logs")
 
         engine.finish_run(run)
         broadcast_workflow_run_event(run.pk, "workflow_status", {"status": "completed"})

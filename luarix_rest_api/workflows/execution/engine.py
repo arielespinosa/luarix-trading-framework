@@ -71,19 +71,35 @@ class WorkflowEngine:
             outgoing_by_source[edge.source_node_id].append(edge)
 
         for node in ordered_nodes:
+            # Branch pruning: nodos conectados a un IF/IF-ELSE via un puerto
+            # que no coincide con el resultado del IF se saltan. Si TODOS los
+            # incoming edges de un nodo vienen de IFs con puerto bloqueado,
+            # el nodo no corre (ni sus descendientes, salvo que tengan otra
+            # ruta abierta).  Se pasan db_edges (solo aristas del sub-grafo
+            # actual) en vez de node.incoming_edges.all() (TODO el grafo) para
+            # no confundir aristas de fuera de la sub-red alcanzable.
+            if self._should_skip_node(node, state, db_edges):
+                NodeExecutionLog.objects.create(
+                    run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
+                    error_message="Pruned by IF branch (no open path)", tick_time=tick.open_time,
+                )
+                continue
+
             # Bypass real de "Disable node" (antes solo un estado visual del
             # cliente, nunca respetado acá) -- mismo camino de log que "no
             # hay executor registrado", el nodo simplemente no corre.
             if node.disabled:
                 NodeExecutionLog.objects.create(
-                    run=run, node=node, status=NodeExecutionLogStatus.SKIPPED, tick_time=tick.open_time
+                    run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
+                    error_message="Node is disabled in graph", tick_time=tick.open_time,
                 )
                 continue
 
             executor = get_executor(node.type_id)
             if executor is None:
                 NodeExecutionLog.objects.create(
-                    run=run, node=node, status=NodeExecutionLogStatus.SKIPPED, tick_time=tick.open_time
+                    run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
+                    error_message=f"No executor registered for '{node.type_id}'", tick_time=tick.open_time,
                 )
                 continue
 
@@ -147,7 +163,7 @@ class WorkflowEngine:
 
     @staticmethod
     def _topological_order(db_nodes, db_edges):
-        """Kahn's algorithm — mismo criterio que topologicalOrder() del
+        """Kahn's algorithm -- mismo criterio que topologicalOrder() del
         frontend (lib/builder-graph-ops.ts), aplicado sobre WorkflowNode.pk."""
         in_degree = {node.pk: 0 for node in db_nodes}
         adjacency = defaultdict(list)
@@ -169,3 +185,56 @@ class WorkflowEngine:
                     queue.append(neighbor)
 
         return order
+
+    @staticmethod
+    def _should_skip_node(node, state: ExecutionState, db_edges: list | None = None) -> bool:
+        """Branch pruning para IF/IF-ELSE: un nodo se salta si TODOS sus
+        incoming edges vienen de nodos IF/IF-ELSE cuyo source_port no
+        coincide con el resultado del IF (True -> puerto "true", False ->
+        puerto "false").
+
+        Si un nodo tiene al menos UN incoming edge de:
+        - un nodo que NO es IF/IF-ELSE, o
+        - un IF cuyo puerto coincide con su resultado,
+        el nodo SÍ se ejecuta (path abierto).
+
+        Trigger nodes (sin incoming edges) siempre corren.
+
+        `db_edges` es la lista de aristas del sub-grafo actual (alcanzable
+        desde el trigger). Si se pasa, solo se consideran edges de este
+        sub-grafo (evita que aristas de fuera interfieran).
+        """
+        all_edges = list(node.incoming_edges.all())
+        if not all_edges:
+            return False
+
+        # Si tenemos el sub-grafo, filtrar solo edges dentro de él
+        if db_edges is not None:
+            sub_graph_ids = {e.pk for e in db_edges}
+            edges = [e for e in all_edges if e.pk in sub_graph_ids]
+            if not edges:
+                return False  # ningún edge de este sub-grafo apunta al nodo
+        else:
+            edges = all_edges
+
+        for edge in edges:
+            source_node = state.executed_nodes.get(edge.source_node_id)
+            if source_node is None:
+                # Si no se ejecutó, no podemos saber su puerto → no bloquea
+                continue
+            if source_node.type_id not in ("if", "if-else"):
+                # Incoming de nodo no-IF = path abierto siempre
+                return False
+            source_output = state.node_outputs.get(edge.source_node_id)
+            if source_output is None:
+                continue
+            output = source_output.output
+            if_result = output.get("result") if isinstance(output, dict) else None
+            if if_result is None:
+                return False
+            # Si el puerto coincide con el resultado, hay path abierto
+            if (if_result and edge.source_port == "true") or (not if_result and edge.source_port == "false"):
+                return False
+
+        # No encontramos ningún path abierto → skip (pruning conservador)
+        return True

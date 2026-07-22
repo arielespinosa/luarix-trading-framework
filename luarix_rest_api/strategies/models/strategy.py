@@ -37,5 +37,13 @@ class Strategy(OwnedModel, TimestampedModel):
         graph = getattr(self, "workflow_graph", None)
         return graph.status if graph is not None else WorkflowGraphStatus.DRAFT
 
+    @property
+    def active_run_id(self):
+        """ID del `WorkflowRun` activo (deployed/paused) — `None` si el grafo
+        está en draft o no existe. Expuesto en el serializer para que el
+        frontend pueda reconectarse al WS al recargar la página."""
+        graph = getattr(self, "workflow_graph", None)
+        return graph.active_run_id if graph is not None else None
+
     def __str__(self):
         return self.name
