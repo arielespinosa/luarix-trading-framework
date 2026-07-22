@@ -4,6 +4,7 @@
 from workflows.execution.nodes import (  # noqa: F401
     classic,
     context,
+    database,
     debug,
     events,
     execution,

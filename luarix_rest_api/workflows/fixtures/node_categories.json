@@ -91,6 +91,15 @@
   },
   {
     "model": "workflows.nodecategory",
+    "pk": "database",
+    "fields": {
+      "label": "Database Operations",
+      "icon": "DatabaseIcon",
+      "color_var": "var(--chart-19)"
+    }
+  },
+  {
+    "model": "workflows.nodecategory",
     "pk": "processing",
     "fields": {
       "label": "Processing",

@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from indicators.models import DetectionRun, DetectionRunStatus
 from workflows.execution.broadcast import broadcast_workflow_run_event
-from workflows.execution.dispatch import discard_execution_broker
+from workflows.execution.dispatch import discard_execution_broker, dispatch_on_start
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.validation import validate_for_deploy
 from workflows.models import (
@@ -40,10 +40,17 @@ def _deploy_or_resume(graph: "WorkflowGraph", action: str, performed_by=None) ->
         _record_deployment(graph, action, performed_by, errors)
         return errors
 
-    if graph.active_run_id is None:
+    is_fresh_run = graph.active_run_id is None
+    if is_fresh_run:
         graph.active_run = WorkflowEngine(graph).start_run(WorkflowRunMode.ON_CANDLE)
     graph.status = WorkflowGraphStatus.LIVE
     graph.save(update_fields=["status", "active_run"])
+
+    if is_fresh_run:
+        # "On Start" fires exactly once per fresh deploy -- never on a
+        # resume() that reuses an existing active_run, since resuming is
+        # continuing, not starting again.
+        dispatch_on_start(graph, graph.active_run)
 
     snapshot = WorkflowGraphSnapshot.objects.create_from_graph(
         graph, reason=WorkflowGraphSnapshotReason.DEPLOY, created_by=performed_by

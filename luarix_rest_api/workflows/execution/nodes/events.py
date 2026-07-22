@@ -44,3 +44,18 @@ class ManualTriggerExecutor(NodeExecutor):
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         return NodeExecutionResult(output=True)
+
+
+@register_executor
+class OnStartExecutor(NodeExecutor):
+    """Trivial, igual que ManualTriggerExecutor -- el disparo real (una sola
+    vez, solo en un deploy fresco, nunca en un resume) lo hace
+    `execution/dispatch.py::dispatch_on_start`, llamado desde
+    `execution/lifecycle.py`. Este executor no necesita saber nada de eso,
+    solo produce un output truthy como cualquier otro trigger sin payload
+    propio."""
+
+    type_key = "on-start"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        return NodeExecutionResult(output=True)

@@ -3,6 +3,30 @@ import pandas as pd
 from workflows.execution.types import ExecutionState
 
 
+def resolve_data_provider(state: ExecutionState) -> str | None:
+    """El proveedor real (ej. "binance") para leer/escribir en `Candle` en
+    esta corrida -- prefiere el `data_source_account` de un backtest (si no
+    es PAPER), si no el `data_broker_account` elegido para el grafo en vivo.
+    `None` significa "sin contexto de broker real" -- quien llama decide si
+    eso es fatal (una escritura necesita un proveedor concreto) o está bien
+    (una lectura puede escanear por símbolo sin filtrar por proveedor, ver
+    marketdata.services.get_history/get_recent_history).
+
+    Usado por `SaveCandleExecutor`/`GetCandlesExecutor` (nodes/database.py).
+    NO usado por `resolve_df` de abajo a propósito -- ese helper nunca cayó
+    de vuelta a `graph.data_broker_account` (solo backtest), y agregarle ese
+    fallback ahora cambiaría su comportamiento ya probado en vivo (pasaría
+    de escanear por símbolo sin filtrar a filtrar por partición) sin que
+    nadie lo haya pedido -- fuera de alcance para este cambio."""
+    backtest_run = state.run.backtest_runs.first()
+    if backtest_run is not None and backtest_run.data_source_account.broker_id != "PAPER":
+        return backtest_run.data_source_account.broker_id.lower()
+    graph = state.run.graph
+    if graph.data_broker_account is not None:
+        return graph.data_broker_account.broker_id.lower()
+    return None
+
+
 def resolve_df(node, state: ExecutionState, default_timeframe: str | None = None) -> pd.DataFrame:
     """Si `node.config["timeframe"]` está seteado (o se pasa
     `default_timeframe` para nodos que SIEMPRE necesitan un timeframe

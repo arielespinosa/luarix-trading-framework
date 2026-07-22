@@ -43,7 +43,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -11198,6 +11198,18 @@
           "default": 0
         },
         {
+          "key": "start_index",
+          "label": "Start Index",
+          "type": "number",
+          "default": 0
+        },
+        {
+          "key": "start_date",
+          "label": "Start Date",
+          "type": "text",
+          "default": ""
+        },
+        {
           "key": "color",
           "label": "Color",
           "type": "color",
@@ -11383,6 +11395,105 @@
           "label": "Image URL",
           "type": "text",
           "default": ""
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": true,
+      "label_template": ""
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "save-candle",
+    "fields": {
+      "label": "Save Candle",
+      "category": "database",
+      "tier": "basic",
+      "icon": "DatabaseAddIcon",
+      "description": "Persiste la vela actual en la base de datos compartida de velas.",
+      "summary_key": "",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input",
+          "data_type": "any"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Output",
+          "data_type": "any",
+          "fields": [
+            {"key": "status", "type": "string"},
+            {"key": "symbol", "type": "string"},
+            {"key": "timeframe", "type": "string"},
+            {"key": "time", "type": "timestamp"},
+            {"key": "provider", "type": "string"},
+            {"key": "message", "type": "string"}
+          ]
+        }
+      ],
+      "params": [],
+      "dynamic_inputs": null,
+      "is_executable": true,
+      "label_template": ""
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "get-candles",
+    "fields": {
+      "label": "Get Candles",
+      "category": "database",
+      "tier": "basic",
+      "icon": "DatabaseSearchIcon",
+      "description": "Lee velas históricas desde la base de datos.",
+      "summary_key": "",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input",
+          "data_type": "any"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Output",
+          "data_type": "any",
+          "fields": [
+            {"key": "status", "type": "string"},
+            {"key": "symbol", "type": "string"},
+            {"key": "timeframe", "type": "string"},
+            {"key": "candles", "type": "list"},
+            {"key": "message", "type": "string"}
+          ]
+        }
+      ],
+      "params": [
+        {
+          "key": "timeframe",
+          "label": "Timeframe",
+          "type": "select",
+          "default": "",
+          "hint": "Blank = same timeframe as the trigger.",
+          "options": [
+            {"label": "1m", "value": "1m"},
+            {"label": "5m", "value": "5m"},
+            {"label": "15m", "value": "15m"},
+            {"label": "1h", "value": "1h"},
+            {"label": "4h", "value": "4h"},
+            {"label": "1d", "value": "1d"},
+            {"label": "1w", "value": "1w"}
+          ]
+        },
+        {
+          "key": "limit",
+          "label": "Limit",
+          "type": "number",
+          "default": 500,
+          "hint": "Max candles to fetch."
         }
       ],
       "dynamic_inputs": null,

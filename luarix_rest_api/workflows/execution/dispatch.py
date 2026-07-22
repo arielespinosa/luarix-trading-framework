@@ -3,6 +3,8 @@ from __future__ import annotations
 import pandas as pd
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle
+from django.utils import timezone
+from marketdata.services import get_recent_history
 
 from workflows.execution.broadcast import broadcast_workflow_run_event
 from workflows.execution.engine import WorkflowEngine
@@ -11,6 +13,11 @@ from workflows.execution.log_utils import curate_and_append_logs
 from workflows.execution.operations_snapshot import sync_operations_snapshot
 from workflows.execution.types import ExecutionState
 from workflows.models import WorkflowGraph, WorkflowGraphStatus, WorkflowRun, WorkflowRunMode
+
+# Local copy of live_manager.py's own constant -- not imported from there to
+# avoid a circular import (live_manager.py imports dispatch_candle from this
+# module already).
+_ON_START_LOOKBACK_CANDLES = 500
 
 # Un PaperBroker por grafo LIVE, con vida igual de larga que el proceso que
 # corre `dispatch_candle` (ver workflows/execution/live_manager.py) — así el
@@ -75,6 +82,53 @@ def dispatch_manual(graph: WorkflowGraph, tick: Candle, df: pd.DataFrame) -> Wor
     if graph.active_run_id is None:
         engine.finish_run(run)
     return run
+
+
+def dispatch_on_start(graph: WorkflowGraph, run: WorkflowRun) -> None:
+    """Dispara el nodo "On Start" del grafo (si existe) UNA sola vez -- llamado
+    desde `lifecycle.py::_deploy_or_resume` solo en la rama que crea un
+    `active_run` NUEVO (deploy fresco tras un stop(), o el primer deploy),
+    nunca en un resume() que reusa uno existente (eso es "continuar", no
+    "arrancar" de nuevo).
+
+    A diferencia de `dispatch_candle`/`dispatch_manual`, no hay una vela real
+    que dispare este pase -- se resuelve una reciente solo para satisfacer la
+    firma de `engine.execute` (tick/df); `OnStartExecutor` no lee ninguno de
+    los dos, es un trigger sin payload propio como `ManualTriggerExecutor`.
+    Si todavía no hay velas para este símbolo (estrategia nueva sin historia
+    cargada aún), no bloquea `deploy()` -- simplemente no dispara esta vez."""
+    trigger = graph.nodes.filter(type_id="on-start").first()
+    if trigger is None:
+        return
+
+    timeframe = "1h"
+    on_candle = graph.nodes.filter(type_id="on-candle").first()
+    if on_candle is not None and on_candle.config.get("timeframe"):
+        timeframe = str(on_candle.config["timeframe"])
+
+    df = get_recent_history(
+        graph.strategy.symbol, timeframe, upto=timezone.now(), limit=_ON_START_LOOKBACK_CANDLES,
+    )
+    if df.empty:
+        return
+
+    last = df.iloc[-1]
+    tick = Candle(
+        symbol=graph.strategy.symbol,
+        timeframe=timeframe,
+        open_time=last["date"],
+        open=float(last["open"]),
+        high=float(last["high"]),
+        low=float(last["low"]),
+        close=float(last["close"]),
+        volume=float(last["volume"]),
+        close_time=last.get("close_time"),
+    )
+
+    engine = WorkflowEngine(graph)
+    state = engine.execute(run, trigger, tick, df)
+    persist_smc_elements(run, state, owner=graph.strategy.owner)
+    curate_and_append_logs(run, graph.strategy, "logs")
 
 
 def dispatch_candle(tick: Candle, df: pd.DataFrame) -> list[WorkflowRun]:
