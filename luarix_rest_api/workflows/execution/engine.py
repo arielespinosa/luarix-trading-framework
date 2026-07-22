@@ -71,13 +71,16 @@ class WorkflowEngine:
             outgoing_by_source[edge.source_node_id].append(edge)
 
         for node in ordered_nodes:
-            # Branch pruning: nodos conectados a un IF/IF-ELSE via un puerto
-            # que no coincide con el resultado del IF se saltan. Si TODOS los
-            # incoming edges de un nodo vienen de IFs con puerto bloqueado,
-            # el nodo no corre (ni sus descendientes, salvo que tengan otra
-            # ruta abierta).  Se pasan db_edges (solo aristas del sub-grafo
-            # actual) en vez de node.incoming_edges.all() (TODO el grafo) para
-            # no confundir aristas de fuera de la sub-red alcanzable.
+            # Branch pruning: nodos conectados a un gate booleano (cualquier
+            # nodo cuyo NodeDefinition.outputs declare puertos "true"/"false"
+            # -- IF/IF-ELSE, o cualquier nodo de riesgo tipo Max Filled
+            # Operations) via un puerto que no coincide con el resultado del
+            # gate se saltan. Si TODOS los incoming edges de un nodo vienen de
+            # gates con puerto bloqueado, el nodo no corre (ni sus
+            # descendientes, salvo que tengan otra ruta abierta).  Se pasan
+            # db_edges (solo aristas del sub-grafo actual) en vez de
+            # node.incoming_edges.all() (TODO el grafo) para no confundir
+            # aristas de fuera de la sub-red alcanzable.
             if self._should_skip_node(node, state, db_edges):
                 NodeExecutionLog.objects.create(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
@@ -188,14 +191,16 @@ class WorkflowEngine:
 
     @staticmethod
     def _should_skip_node(node, state: ExecutionState, db_edges: list | None = None) -> bool:
-        """Branch pruning para IF/IF-ELSE: un nodo se salta si TODOS sus
-        incoming edges vienen de nodos IF/IF-ELSE cuyo source_port no
-        coincide con el resultado del IF (True -> puerto "true", False ->
-        puerto "false").
+        """Branch pruning para gates booleanos: un nodo se salta si TODOS sus
+        incoming edges vienen de gates (cualquier nodo cuyo NodeDefinition.
+        outputs declare AMBOS puertos "true"/"false" -- hoy IF/IF-ELSE y Max
+        Filled Operations, y cualquier futuro nodo de dos puertos sin tocar
+        este archivo) cuyo source_port no coincide con el resultado del gate
+        (True -> puerto "true", False -> puerto "false").
 
         Si un nodo tiene al menos UN incoming edge de:
-        - un nodo que NO es IF/IF-ELSE, o
-        - un IF cuyo puerto coincide con su resultado,
+        - un nodo que NO es un gate booleano de dos puertos, o
+        - un gate cuyo puerto coincide con su resultado,
         el nodo SÍ se ejecuta (path abierto).
 
         Trigger nodes (sin incoming edges) siempre corren.
@@ -222,18 +227,20 @@ class WorkflowEngine:
             if source_node is None:
                 # Si no se ejecutó, no podemos saber su puerto → no bloquea
                 continue
-            if source_node.type_id not in ("if", "if-else"):
-                # Incoming de nodo no-IF = path abierto siempre
+            source_ports = {p["id"] for p in source_node.type.outputs}
+            is_boolean_gate = "true" in source_ports and "false" in source_ports
+            if not is_boolean_gate:
+                # Incoming de nodo no-gate = path abierto siempre
                 return False
             source_output = state.node_outputs.get(edge.source_node_id)
             if source_output is None:
                 continue
             output = source_output.output
-            if_result = output.get("result") if isinstance(output, dict) else None
-            if if_result is None:
+            gate_result = output.get("result") if isinstance(output, dict) else None
+            if gate_result is None:
                 return False
             # Si el puerto coincide con el resultado, hay path abierto
-            if (if_result and edge.source_port == "true") or (not if_result and edge.source_port == "false"):
+            if (gate_result and edge.source_port == "true") or (not gate_result and edge.source_port == "false"):
                 return False
 
         # No encontramos ningún path abierto → skip (pruning conservador)

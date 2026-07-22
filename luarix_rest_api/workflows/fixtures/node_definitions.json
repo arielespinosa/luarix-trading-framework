@@ -6119,6 +6119,45 @@
   },
   {
     "model": "workflows.nodedefinition",
+    "pk": "max-filled-operations",
+    "fields": {
+      "label": "Max Filled Operations",
+      "category": "risk",
+      "tier": "basic",
+      "icon": "AlertDiamondIcon",
+      "description": "Gate de riesgo: true = libre para operar, false = límite de operaciones alcanzado.",
+      "summary_key": "value",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Positions"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "true",
+          "label": "True"
+        },
+        {
+          "id": "false",
+          "label": "False"
+        }
+      ],
+      "params": [
+        {
+          "key": "value",
+          "label": "Max Filled Operations",
+          "type": "number",
+          "default": 1
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": true,
+      "label_template": "{label}"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
     "pk": "exposure",
     "fields": {
       "label": "Exposure",
@@ -7148,7 +7187,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -7172,7 +7211,7 @@
       ],
       "params": [],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
@@ -7213,7 +7252,6 @@
           "label": "Variables",
           "type": "variable-list",
           "default": "",
-          "variable_list_mode": "name-value",
           "hint": "Blank Value uses the connected Input node's value as-is."
         }
       ],
@@ -7248,26 +7286,11 @@
       ],
       "params": [
         {
-          "key": "read_context",
-          "label": "Read from context",
-          "type": "switch",
-          "default": true,
-          "hint": "When off, extracts one field from the connected Input node's output instead of reading the strategy context."
-        },
-        {
           "key": "variables",
           "label": "Variables",
           "type": "variable-list",
           "default": "",
-          "variable_list_mode": "name-only",
-          "hint": "Each name is fetched from context and merged into one output object. Used only when \"Read from context\" is on."
-        },
-        {
-          "key": "field_key",
-          "label": "Field",
-          "type": "text",
-          "default": "",
-          "hint": "Used only when \"Read from context\" is off - the key to extract from the connected node's output."
+          "hint": "Each name is read from context, or from a picked/dragged input field -- merged into one output object."
         }
       ],
       "dynamic_inputs": null,
@@ -8224,6 +8247,41 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
+      "label_template": "{label}"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "item-at-index",
+    "fields": {
+      "label": "Item at Index",
+      "category": "processing",
+      "tier": "advanced",
+      "icon": "BracketsIcon",
+      "description": "Extrae el elemento en la posición dada de una lista/serie (índices negativos estilo Python).",
+      "summary_key": "index",
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Output"
+        }
+      ],
+      "params": [
+        {
+          "key": "index",
+          "label": "Index",
+          "type": "number",
+          "default": -1
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": true,
       "label_template": "{label}"
     }
   },
@@ -11181,7 +11239,14 @@
         {
           "id": "out",
           "label": "Output",
-          "data_type": "structure"
+          "data_type": "structure",
+          "fields": [
+            {"key": "value", "type": "boolean", "description": "True = rango OK, False = breakout detectado"},
+            {"key": "high", "type": "number"},
+            {"key": "low", "type": "number"},
+            {"key": "start_index", "type": "number"},
+            {"key": "start_date", "type": "timestamp"}
+          ]
         }
       ],
       "params": [

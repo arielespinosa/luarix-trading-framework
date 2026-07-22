@@ -9,6 +9,11 @@ from workflows.execution.nodes._shared import (
     latest_record,
     upstream_output_by_type,
 )
+from workflows.execution.operations_snapshot import (
+    _pair_entries_with_ocos,
+    _serialize_open_position,
+    _serialize_pending_order,
+)
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
@@ -238,3 +243,48 @@ class TrancheEntryExecutor(NodeExecutor):
             "order_ids": order_ids, "sl": sl_level, "tp": tp_level,
         }
         return NodeExecutionResult(output={"order_ids": order_ids, "quantities": quantities, "side": strategy.side})
+
+
+@register_executor
+class OpenPositionsExecutor(NodeExecutor):
+    """Lista de posiciones abiertas (entradas LLENADAS cuyo OCO sigue activo,
+    o sin OCO) leída DIRECTO de `state.broker.state` -- misma forma que el
+    tab Operations (`operations_snapshot.sync_operations_snapshot`), pero
+    válida en el MISMO pase tanto en live como en backtest (a diferencia de
+    `sync_operations_snapshot`, que en live solo corre al final del pase y en
+    backtest no corre nunca). Sin broker (dispatch manual/on-start) -> lista
+    vacía: es la respuesta real ("no hay contexto de posiciones"), y mantener
+    el tipo de salida siempre-lista evita sorpresas en nodos que la cuentan/
+    indexan (Max Filled Operations, Item at Index)."""
+
+    type_key = "open-positions"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        if state.broker is None:
+            return NodeExecutionResult(output=[])
+        positions = []
+        for entry, oco in _pair_entries_with_ocos(state.broker.state):
+            if oco is not None and not oco.active:
+                continue  # cerrada -> no es posición abierta
+            positions.append(_serialize_open_position(entry, oco))
+        return NodeExecutionResult(output=positions)
+
+
+@register_executor
+class OpenOrdersExecutor(NodeExecutor):
+    """Órdenes PENDIENTES (no llenadas, excluyendo piernas OCO) -- mismo
+    filtro que `sync_operations_snapshot.pending_orders`, leído directo de
+    `state.broker.state` por la misma razón de frescura que
+    OpenPositionsExecutor."""
+
+    type_key = "open-orders"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        if state.broker is None:
+            return NodeExecutionResult(output=[])
+        orders = [
+            _serialize_pending_order(o)
+            for o in state.broker.state.pending_orders
+            if not o.is_oco_leg
+        ]
+        return NodeExecutionResult(output=orders)

@@ -1,6 +1,6 @@
 from workflows.execution.base import NodeExecutor
 from workflows.execution.context_ns import internal_ns
-from workflows.execution.nodes._shared import _upstream_triggered
+from workflows.execution.nodes._shared import _upstream_triggered, upstream_value
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
@@ -68,3 +68,43 @@ class MaxOpenPositionsExecutor(NodeExecutor):
         max_positions = int(node.config.get("value", 5))
         open_count = internal_ns(state.run.context_data).get("_open_positions_count", 0)
         return NodeExecutionResult(output=open_count < max_positions)
+
+
+@register_executor
+class MaxFilledOperationsExecutor(NodeExecutor):
+    """Gate de riesgo con puertos true/false (como IF, ver
+    `engine.py::_should_skip_node` -- ahora data-driven sobre puertos
+    true/false, no hardcodeado a tipos de nodo): cuenta la longitud de la
+    lista conectada a su entrada (típicamente "Open Positions") contra un
+    umbral configurable. `true` = LIBRE para operar (count < umbral);
+    `false` = BLOQUEADO (límite alcanzado, hay que esperar).
+
+    A diferencia de `max-trades` (contador implícito `_open_positions_count`,
+    solo disponible en backtest), este nodo lee su entrada EXPLÍCITAMENTE
+    cableada vía `upstream_value` -- funciona igual en vivo y backtest porque
+    no depende de ese contador, sino de lo que el usuario conecte (p. ej.
+    Open Positions, que sí lee `state.broker.state` en ambos modos).
+
+    Este nodo NO termina la estrategia: el motor poda la rama que no
+    corresponde, la otra sigue corriendo con normalidad -- a diferencia de
+    max-trades (gate en serie, sin ramas).
+
+    Entrada NO cableada -> count 0 -> `true` (transparente/fail-open, para no
+    bloquear silenciosamente una estrategia mal armada); se anota en el
+    output para que se vea en el tab Logs por qué."""
+
+    type_key = "max-filled-operations"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        threshold = int(node.config.get("value", 1))
+        upstream = upstream_value(node, state)
+        if isinstance(upstream, (list, tuple)):
+            count, note = len(upstream), None
+        elif upstream is None:
+            count, note = 0, "no upstream list wired"
+        else:
+            count, note = 1, f"upstream is {type(upstream).__name__}, not a list"
+        free = count < threshold
+        return NodeExecutionResult(output={
+            "result": free, "count": count, "threshold": threshold, "note": note,
+        })

@@ -112,6 +112,23 @@ class SetVariableExecutorTests(TestCase):
         self.assertEqual(result.output, 73)
         self.assertEqual(state.run.context_data["variables"]["score"], 73)
 
+    def test_explicit_empty_variables_does_not_resurrect_stale_legacy_row(self):
+        """The actual reported bug: a node saved before the multi-variable
+        feature has stale `name`/`value` config left over. Deleting the
+        last row sets `variables` to an explicit `"[]"` -- that must be
+        respected as "no rows", not treated as "never touched this feature"
+        (which would incorrectly fall back to the stale legacy row)."""
+        node = FakeNode(
+            config={"name": "score", "value": "Hola Mundo 2", "variables": "[]"},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="upstream")],
+        )
+        state = make_state(node_outputs={1: NodeExecutionResult(output=73)})
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {})
+        self.assertNotIn("score", state.run.context_data.get("variables", {}))
+
 
 class GetVariableExecutorTests(TestCase):
     def test_default_reads_from_context(self):
@@ -156,36 +173,58 @@ class GetVariableExecutorTests(TestCase):
 
         self.assertEqual(result.output, 42)
 
-    def test_pass_through_field_filter_mode(self):
+    def test_row_with_token_value_resolves_against_that_specific_connected_node(self):
+        rows = [{"name": "top", "value": '{{ $node["ob"].json.top }}'}]
         node = FakeNode(
-            config={"read_context": False, "field_key": "top"},
+            config={"variables": json.dumps(rows)},
             incoming_edges=[FakeEdge(source_node_id=1, client_id="ob")],
         )
         state = make_state(node_outputs={1: NodeExecutionResult(output={"top": 5.0, "bottom": 4.0})})
 
         result = GetVariableExecutor().execute(node, state)
 
-        self.assertEqual(result.output, 5.0)
+        self.assertEqual(result.output, {"top": 5.0})
 
-    def test_pass_through_without_field_key_forwards_whole_upstream(self):
+    def test_mixed_context_and_input_rows_merge_together(self):
+        rows = [{"name": "score"}, {"name": "top", "value": '{{ $node["ob"].json.top }}'}]
         node = FakeNode(
-            config={"read_context": False, "field_key": ""},
+            config={"variables": json.dumps(rows)},
             incoming_edges=[FakeEdge(source_node_id=1, client_id="ob")],
         )
-        upstream_output = {"top": 5.0, "bottom": 4.0}
-        state = make_state(node_outputs={1: NodeExecutionResult(output=upstream_output)})
+        state = make_state(
+            context_data={"variables": {"score": 42}},
+            node_outputs={1: NodeExecutionResult(output={"top": 5.0})},
+        )
 
         result = GetVariableExecutor().execute(node, state)
 
-        self.assertEqual(result.output, upstream_output)
+        self.assertEqual(result.output, {"score": 42, "top": 5.0})
 
-    def test_pass_through_with_non_dict_upstream_returns_none(self):
-        node = FakeNode(
-            config={"read_context": False, "field_key": "top"},
-            incoming_edges=[FakeEdge(source_node_id=1, client_id="ob")],
-        )
-        state = make_state(node_outputs={1: NodeExecutionResult(output=42)})
+    def test_explicit_empty_variables_does_not_resurrect_stale_legacy_read(self):
+        """Same bug as SetVariableExecutor's equivalent test -- deleting the
+        last row must return an empty merged object, not fall back to
+        reading the stale legacy `name` config key."""
+        node = FakeNode(config={"name": "score", "variables": "[]"})
+        state = make_state(context_data={"variables": {"score": 42}})
 
         result = GetVariableExecutor().execute(node, state)
 
-        self.assertIsNone(result.output)
+        self.assertEqual(result.output, {})
+
+    def test_token_addresses_the_correct_node_among_several_connected(self):
+        rows = [{"name": "top", "value": '{{ $node["obB"].json.top }}'}]
+        node = FakeNode(
+            config={"variables": json.dumps(rows)},
+            incoming_edges=[
+                FakeEdge(source_node_id=1, client_id="obA"),
+                FakeEdge(source_node_id=2, client_id="obB"),
+            ],
+        )
+        state = make_state(node_outputs={
+            1: NodeExecutionResult(output={"top": 999.0}),
+            2: NodeExecutionResult(output={"top": 5.0}),
+        })
+
+        result = GetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"top": 5.0})

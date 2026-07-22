@@ -11,6 +11,7 @@ from workflows.execution.nodes import (  # noqa: F401
     flow_control,
     market_structure,
     mock,
+    processing,
     risk,
     smc,
     strategy_logic,

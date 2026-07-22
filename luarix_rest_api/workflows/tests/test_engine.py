@@ -1,0 +1,90 @@
+"""Regresión de `WorkflowEngine._should_skip_node` tras generalizar el
+branch-pruning true/false: antes hardcodeado a `type_id in ("if", "if-else")`,
+ahora data-driven sobre `source_node.type.outputs` (cualquier nodo que
+declare AMBOS puertos "true"/"false"). Confirma que "if" sigue igual Y que un
+nodo nuevo (p. ej. "max-filled-operations") obtiene el mismo pruning real sin
+tocar este archivo de nuevo."""
+
+from unittest import TestCase
+
+from workflows.execution.engine import WorkflowEngine
+from workflows.execution.types import ExecutionState, NodeExecutionResult
+from workflows.tests._fakes import FakeEdge, FakeNode, FakeRun
+
+IF_OUTPUTS = [{"id": "true", "label": "True"}, {"id": "false", "label": "False"}]
+PASSTHROUGH_OUTPUTS = [{"id": "out", "label": "Output"}]
+
+
+class _FakeNodeType:
+    def __init__(self, outputs):
+        self.outputs = outputs
+
+
+class _FakeExecutedNode:
+    def __init__(self, outputs):
+        self.type = _FakeNodeType(outputs)
+
+
+def _state(executed_nodes=None, node_outputs=None) -> ExecutionState:
+    state = ExecutionState(tick=None, df=None, run=FakeRun(), node_outputs=node_outputs or {})
+    state.executed_nodes = executed_nodes or {}
+    return state
+
+
+class ShouldSkipNodeTests(TestCase):
+    def test_trigger_node_without_incoming_edges_never_skipped(self):
+        node = FakeNode(incoming_edges=[])
+        self.assertFalse(WorkflowEngine._should_skip_node(node, _state(), db_edges=None))
+
+    def test_if_true_result_opens_true_port_and_prunes_false_port(self):
+        node_true = FakeNode(incoming_edges=[FakeEdge(source_node_id=1, client_id="if1", source_port="true")])
+        node_false = FakeNode(incoming_edges=[FakeEdge(source_node_id=1, client_id="if1", source_port="false")])
+        state = _state(
+            executed_nodes={1: _FakeExecutedNode(IF_OUTPUTS)},
+            node_outputs={1: NodeExecutionResult(output={"result": True})},
+        )
+        self.assertFalse(WorkflowEngine._should_skip_node(node_true, state, db_edges=None))
+        self.assertTrue(WorkflowEngine._should_skip_node(node_false, state, db_edges=None))
+
+    def test_if_false_result_opens_false_port_and_prunes_true_port(self):
+        node_true = FakeNode(incoming_edges=[FakeEdge(source_node_id=1, client_id="if1", source_port="true")])
+        node_false = FakeNode(incoming_edges=[FakeEdge(source_node_id=1, client_id="if1", source_port="false")])
+        state = _state(
+            executed_nodes={1: _FakeExecutedNode(IF_OUTPUTS)},
+            node_outputs={1: NodeExecutionResult(output={"result": False})},
+        )
+        self.assertTrue(WorkflowEngine._should_skip_node(node_true, state, db_edges=None))
+        self.assertFalse(WorkflowEngine._should_skip_node(node_false, state, db_edges=None))
+
+    def test_new_gate_node_type_prunes_same_as_if(self):
+        # No es "if"/"if-else" -- prueba que la generalización basada en
+        # puertos (no en type_id) alcanza a cualquier nodo de dos puertos.
+        node_true = FakeNode(incoming_edges=[FakeEdge(source_node_id=2, client_id="gate1", source_port="true")])
+        node_false = FakeNode(incoming_edges=[FakeEdge(source_node_id=2, client_id="gate1", source_port="false")])
+        state = _state(
+            executed_nodes={2: _FakeExecutedNode(IF_OUTPUTS)},
+            node_outputs={2: NodeExecutionResult(output={"result": True, "count": 0, "threshold": 1})},
+        )
+        self.assertFalse(WorkflowEngine._should_skip_node(node_true, state, db_edges=None))
+        self.assertTrue(WorkflowEngine._should_skip_node(node_false, state, db_edges=None))
+
+    def test_non_gate_upstream_path_always_open(self):
+        node = FakeNode(incoming_edges=[FakeEdge(source_node_id=3, client_id="passthrough", source_port="out")])
+        state = _state(executed_nodes={3: _FakeExecutedNode(PASSTHROUGH_OUTPUTS)})
+        self.assertFalse(WorkflowEngine._should_skip_node(node, state, db_edges=None))
+
+    def test_single_edge_from_unexecuted_gate_is_conservatively_skipped(self):
+        # source_node_id 99 nunca se agregó a executed_nodes (saltado/
+        # deshabilitado en esta pasada) -- sin otra arista con path abierto,
+        # el default conservador es saltar también (comportamiento
+        # preexistente, no modificado por esta generalización).
+        node = FakeNode(incoming_edges=[FakeEdge(source_node_id=99, client_id="gone", source_port="true")])
+        self.assertTrue(WorkflowEngine._should_skip_node(node, _state(), db_edges=None))
+
+    def test_second_open_edge_rescues_node_even_if_first_edge_unresolved(self):
+        node = FakeNode(incoming_edges=[
+            FakeEdge(source_node_id=99, client_id="gone", source_port="true"),
+            FakeEdge(source_node_id=3, client_id="passthrough", source_port="out"),
+        ])
+        state = _state(executed_nodes={3: _FakeExecutedNode(PASSTHROUGH_OUTPUTS)})
+        self.assertFalse(WorkflowEngine._should_skip_node(node, state, db_edges=None))

@@ -21,6 +21,26 @@ def _parse_rows(raw) -> list[dict]:
     return parsed if isinstance(parsed, list) else []
 
 
+def _variables_configured(node) -> bool:
+    """Whether `node.config["variables"]` is a genuinely parseable list --
+    even an explicit `"[]"` (the user deleted the last row) counts as
+    "configured" and must be trusted as-is. Absent, `None`, or malformed
+    JSON does NOT count -- those fall back to the legacy name/value config
+    below, same as before this existed. Deliberately NOT `if rows:` (the
+    *parsed* list's truthiness): that was the actual bug -- an explicit
+    empty list and "never touched this feature" both parse to `[]`, so
+    checking the parsed result can't tell them apart; only checking whether
+    parsing itself succeeded can."""
+    raw = node.config.get("variables")
+    if not raw:
+        return False
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(parsed, list)
+
+
 def _resolve_row_value(raw_value, node, state: ExecutionState):
     """A row's own value if authored, else the connected Input's value as-is
     -- same fallback for every row regardless of how many there are (matches
@@ -36,9 +56,9 @@ class SetVariableExecutor(NodeExecutor):
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         write_context = node.config.get("write_context", True)
-        rows = _parse_rows(node.config.get("variables"))
 
-        if rows:
+        if _variables_configured(node):
+            rows = _parse_rows(node.config.get("variables"))
             result = {}
             for row in rows:
                 name = row.get("name")
@@ -68,28 +88,35 @@ class GetVariableExecutor(NodeExecutor):
     type_key = "get-variable"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        if node.config.get("read_context", True):
-            variables = state.run.context_data.get("variables", {})
+        """Cada fila es `{name, value}` -- `value` en blanco significa "lee
+        `name` de contexto"; un token `{{ $node["id"].json.key }}` significa
+        "lee ese campo de ESE nodo conectado en específico" (mismo mecanismo
+        que `SetVariableExecutor._resolve_row_value` ya usa para su propio
+        `value`, vía `resolve_node_template` -- resuelve por `client_id`
+        real, no "el primer upstream conectado" como `upstream_value()`).
+        Sin switch: contexto e input conviven libremente fila por fila, el
+        usuario elige de dónde viene cada una desde el picker del frontend."""
+        context_vars = state.run.context_data.get("variables", {})
+
+        def resolve(name, raw_value):
+            if raw_value:
+                return resolve_node_template(raw_value, node, state)
+            return context_vars.get(name)
+
+        # Same criterion as SetVariableExecutor above -- an explicit
+        # `variables: "[]"` (the user deleted the last row) must never fall
+        # back to stale legacy name/value config still sitting on the node.
+        if _variables_configured(node):
             rows = _parse_rows(node.config.get("variables"))
+            result = {}
+            for row in rows:
+                name = row.get("name")
+                if name:
+                    result[name] = resolve(name, row.get("value") or "")
+            return NodeExecutionResult(output=result)
 
-            if rows:
-                result = {}
-                for row in rows:
-                    name = row.get("name")
-                    if name:
-                        result[name] = variables.get(name)
-                return NodeExecutionResult(output=result)
-
-            # Back-compat: no `variables` rows configured.
-            name = node.config.get("name", "myVar")
-            return NodeExecutionResult(output=variables.get(name))
-
-        # Pass-through/field-filter mode -- untouched by multi-variable
-        # support, still a single upstream node + single `field_key`.
-        field_key = node.config.get("field_key", "")
-        upstream = upstream_value(node, state)
-        if not field_key:
-            return NodeExecutionResult(output=upstream)  # no key chosen yet -- forward as-is
-        if isinstance(upstream, dict):
-            return NodeExecutionResult(output=upstream.get(field_key))
-        return NodeExecutionResult(output=None)
+        # Back-compat: pre-redesign graphs with no `variables` rows -- this
+        # legacy path always meant "read one name from context", from before
+        # the (now removed) read_context/field_key switch even existed.
+        name = node.config.get("name", "myVar")
+        return NodeExecutionResult(output=context_vars.get(name))
