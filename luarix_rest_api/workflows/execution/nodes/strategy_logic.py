@@ -1,4 +1,5 @@
 from workflows.execution.base import NodeExecutor
+from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
@@ -74,13 +75,14 @@ class NumericThresholdExecutor(NodeExecutor):
 
         comparator = cfg.get("comparator", "gte")
         if comparator == "near":
-            reference_field = cfg["reference_field"]
+            reference_field = cfg.get("reference_field", "")
             tolerance_pct = float(cfg.get("tolerance_pct", 0.5))
             base, reference = value[field], value[reference_field]
             output = base != 0 and abs(base - reference) / abs(base) <= tolerance_pct / 100
         else:
             number = value[field] if field is not None else value
-            threshold = float(cfg.get("threshold", 0))
+            threshold_raw = resolve_node_template(cfg.get("threshold", "0"), node, state)
+            threshold = float(threshold_raw) if not isinstance(threshold_raw, bool) else 0.0
             output = number >= threshold if comparator == "gte" else number <= threshold
         return NodeExecutionResult(output=bool(output))
 

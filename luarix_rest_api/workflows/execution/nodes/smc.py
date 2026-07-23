@@ -35,7 +35,9 @@ class BullishOrderBlockExecutor(NodeExecutor):
     context_key = "order_blocks"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = resolve_df(node, state).smc.bullish_order_block()
+        length = int(node.config.get("lookback", 50))
+        atr_period = int(node.config.get("atr_period", 200))
+        df = resolve_df(node, state).smc.bullish_order_block(length=length, atr_period=atr_period)
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 
@@ -45,7 +47,9 @@ class BearishOrderBlockExecutor(NodeExecutor):
     context_key = "order_blocks"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = resolve_df(node, state).smc.bearish_order_block()
+        length = int(node.config.get("lookback", 50))
+        atr_period = int(node.config.get("atr_period", 200))
+        df = resolve_df(node, state).smc.bearish_order_block(length=length, atr_period=atr_period)
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 

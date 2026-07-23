@@ -46,11 +46,15 @@ def _resolve_one(client_id: str, key: str, node: "WorkflowNode", state: "Executi
             return output.get(key)
         # List outputs (HH/LL/order-blocks etc.): expose the array under
         # "value", and its length under "length"/"count"/"size".
+        # Individual field keys (top, bottom, mitigated, etc.) resolve to
+        # the LAST item's value -- most recent OB/BOS is what matters.
         if isinstance(output, (list, tuple)):
             if key in ("value", "items"):
                 return output
             if key in ("length", "count", "size"):
                 return len(output)
+            if output and isinstance(output[-1], dict) and key in output[-1]:
+                return output[-1].get(key)
             return None
         # Non-dict non-list outputs (scalar/bool) surface as a single
         # synthetic "value" key -- mirrors the frontend's `fieldsFromOutput`
