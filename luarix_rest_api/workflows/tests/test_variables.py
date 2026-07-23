@@ -112,6 +112,47 @@ class SetVariableExecutorTests(TestCase):
         self.assertEqual(result.output, 73)
         self.assertEqual(state.run.context_data["variables"]["score"], 73)
 
+    def test_object_type_row_parses_its_json_stringified_value_into_a_real_dict(self):
+        """The reported bug: `object-value-field.tsx`'s "Add Object" rows
+        author their fixed value as a JSON-stringified structure (the same
+        underlying string backs both its Form and Dictionary views) --
+        without this, that string went straight into context/output
+        unparsed, showing as a string in the UI for something that's
+        conceptually a dict."""
+        rows = [{"name": "fractal", "value": json.dumps({"value": False, "high": 6}), "object_type": "fractal"}]
+        node = FakeNode(config={"variables": json.dumps(rows)})
+        state = make_state()
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"fractal": {"value": False, "high": 6}})
+        self.assertEqual(state.run.context_data["variables"]["fractal"], {"value": False, "high": 6})
+
+    def test_object_type_row_with_malformed_json_falls_back_to_the_raw_string(self):
+        """An object row's Dictionary view can be mid-edit with invalid
+        JSON -- must degrade gracefully (keep the raw text), not crash the
+        node, same tolerant style as _parse_rows/_variables_configured."""
+        rows = [{"name": "fractal", "value": "{not valid json", "object_type": "fractal"}]
+        node = FakeNode(config={"variables": json.dumps(rows)})
+        state = make_state()
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"fractal": "{not valid json"})
+
+    def test_plain_row_without_object_type_keeps_a_json_looking_string_as_a_string(self):
+        """A plain variable whose authored value just happens to look like
+        JSON text (no `object_type` tag) must NOT be parsed -- only rows
+        explicitly marked as objects get this treatment."""
+        rows = [{"name": "initialized_context", "value": "true"}]
+        node = FakeNode(config={"variables": json.dumps(rows)})
+        state = make_state()
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"initialized_context": "true"})
+        self.assertIsInstance(state.run.context_data["variables"]["initialized_context"], str)
+
     def test_explicit_empty_variables_does_not_resurrect_stale_legacy_row(self):
         """The actual reported bug: a node saved before the multi-variable
         feature has stale `name`/`value` config left over. Deleting the

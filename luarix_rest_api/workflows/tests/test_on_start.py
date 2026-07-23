@@ -124,3 +124,43 @@ class DispatchOnStartTests(TestCase):
         args = mock_history.call_args.args
         timeframe_used = args[1] if len(args) > 1 else mock_history.call_args.kwargs.get("timeframe")
         self.assertEqual(timeframe_used, "1h")
+
+    def test_as_of_none_uses_timezone_now(self):
+        """Sin `as_of` (todo llamador en vivo hoy) el comportamiento no
+        cambia -- sigue usando `timezone.now()` como referencia."""
+        from workflows.execution.dispatch import dispatch_on_start
+
+        trigger = _FakeWorkflowNode("on-start")
+        graph = _FakeGraph(nodes=[trigger])
+
+        with patch("workflows.execution.dispatch.get_recent_history", return_value=_sample_history_df()) as mock_history, \
+             patch("workflows.execution.dispatch.WorkflowEngine", return_value=MagicMock()), \
+             patch("workflows.execution.dispatch.persist_smc_elements"), \
+             patch("workflows.execution.dispatch.curate_and_append_logs"), \
+             patch("workflows.execution.dispatch.timezone") as mock_timezone:
+            sentinel_now = object()
+            mock_timezone.now.return_value = sentinel_now
+            dispatch_on_start(graph, run=MagicMock())
+
+        kwargs = mock_history.call_args.kwargs
+        self.assertIs(kwargs.get("upto"), sentinel_now)
+
+    def test_as_of_provided_is_used_as_reference_time(self):
+        """El caller de backtest (`paper_runner.py`) pasa `run.start_time` --
+        On Start debe ver el historial hasta ESE punto, no "ahora"."""
+        from workflows.execution.dispatch import dispatch_on_start
+
+        trigger = _FakeWorkflowNode("on-start")
+        graph = _FakeGraph(nodes=[trigger])
+        backtest_start = pd.Timestamp("2023-06-01T00:00:00Z")
+
+        with patch("workflows.execution.dispatch.get_recent_history", return_value=_sample_history_df()) as mock_history, \
+             patch("workflows.execution.dispatch.WorkflowEngine", return_value=MagicMock()), \
+             patch("workflows.execution.dispatch.persist_smc_elements"), \
+             patch("workflows.execution.dispatch.curate_and_append_logs"), \
+             patch("workflows.execution.dispatch.timezone") as mock_timezone:
+            dispatch_on_start(graph, run=MagicMock(), as_of=backtest_start)
+
+        mock_timezone.now.assert_not_called()
+        kwargs = mock_history.call_args.kwargs
+        self.assertIs(kwargs.get("upto"), backtest_start)

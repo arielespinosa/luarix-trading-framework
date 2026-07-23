@@ -8,22 +8,31 @@ from app.core.models.market import Candle
 from marketdata.services import get_recent_history
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
-from workflows.models import NodeExecutionLog, NodeExecutionLogStatus, WorkflowRun, WorkflowRunMode, WorkflowRunStatus
+from workflows.models import (
+    NodeExecutionLog,
+    NodeExecutionLogStatus,
+    WorkflowGraphStatus,
+    WorkflowRunMode,
+)
 from workflows.viewsets.mixins import StrategyScopedMixin
 
 
 class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
-    """"Execute" real de un nodo individual desde el builder (ver plan Parte
-    G) -- corre el motor REAL (`WorkflowEngine`), no un mock del lado del
-    cliente. Sandbox aislado: crea un `WorkflowRun` efímero cuyo
-    `context_data` inicial es una COPIA (nunca la referencia) del
-    `active_run` real si existe, así que lecturas de contexto (`Get
-    Variable`, etc.) ven datos realistas -- pero ninguna escritura de esta
-    prueba se propaga al run real, y el run efímero se BORRA al final, cero
-    rastro persistente. Siempre ejecuta contra un `PaperBroker` nuevo, nunca
-    el broker real configurado para el grafo, sin importar qué tan avanzado
-    esté el despliegue -- un click de "Execute" para inspeccionar un nodo no
-    debe poder colocar una orden real."""
+    """"Execute" real de un nodo individual desde el builder -- corre el
+    motor REAL (`WorkflowEngine`), no un mock del lado del cliente. Solo
+    permitido mientras el grafo está en `draft`: reusa/crea el `active_run`
+    real del grafo (mismo campo que usa un deploy real) y las escrituras de
+    contexto (`Set Variable`, etc.) SÍ persisten y se acumulan entre
+    corridas manuales -- ya no es un sandbox desechable. Para probar nodos
+    hay que parar el despliegue primero (`stop()`); mientras esté `live`/
+    `paused` este endpoint devuelve 409 y no ejecuta nada, así nunca hay
+    dos cosas escribiendo en el mismo `active_run` a la vez. Ver
+    `workflows/execution/lifecycle.py::_deploy_or_resume` para cómo un
+    Deploy real después de haber probado nodos en draft sigue disparando
+    "On Start" correctamente. Siempre ejecuta contra un `PaperBroker`
+    nuevo, nunca el broker real configurado para el grafo -- un click de
+    "Execute" para inspeccionar un nodo no debe poder colocar una orden
+    real."""
 
     permission_classes = [IsAuthenticated]
 
@@ -32,6 +41,12 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
         graph = getattr(strategy, "workflow_graph", None)
         if graph is None:
             return Response({"error": "This strategy has no saved graph yet."}, status=422)
+
+        if graph.status != WorkflowGraphStatus.DRAFT:
+            return Response(
+                {"error": "Stop the deployment before testing nodes -- the strategy is currently live/paused."},
+                status=409,
+            )
 
         target_node = graph.nodes.select_related("type").filter(client_id=node_client_id).first()
         if target_node is None:
@@ -64,42 +79,48 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             volume=float(last_row.get("volume", 0) or 0),
         )
 
-        seed_context = dict(graph.active_run.context_data) if graph.active_run is not None else {}
-        sandbox_run = WorkflowRun.objects.create(
-            graph=graph,
-            run_mode=WorkflowRunMode.MANUAL,
-            status=WorkflowRunStatus.RUNNING,
-            started_at=timezone.now(),
-            context_data=seed_context,
-        )
-        try:
-            engine = WorkflowEngine(graph)
-            state = engine.execute(sandbox_run, trigger_node, tick, df, broker=PaperBroker())
+        # Reuse the graph's real, persisted `active_run` -- same field a
+        # real deploy uses. Guaranteed `None` here (never set outside a real
+        # deploy) unless a previous manual test already created one, in
+        # which case that's exactly the accumulating context we want.
+        run = graph.active_run
+        if run is None:
+            run = WorkflowEngine(graph).start_run(WorkflowRunMode.MANUAL)
+            graph.active_run = run
+            graph.save(update_fields=["active_run"])
 
-            # Build response using NodeExecutionLog rows so we can include
-            # the backend-generated timestamp (`tick_time`) for each node.
-            executed: dict[str, dict] = {}
-            logs = NodeExecutionLog.objects.filter(run=sandbox_run).select_related("node")
-            for log in logs:
-                cid = log.node.client_id
-                ts = log.tick_time.isoformat() if getattr(log, "tick_time", None) else timezone.now().isoformat()
-                if log.status == NodeExecutionLogStatus.SUCCESS:
-                    result = state.node_outputs.get(log.node.pk)
-                    executed[cid] = {"status": "success", "output": result.output if result else None, "time": ts}
-                elif log.status == NodeExecutionLogStatus.FAILED:
-                    executed[cid] = {"status": "failed", "error": log.error_message, "time": ts}
-                else:
-                    # SKIPPED and any other statuses
-                    executed.setdefault(cid, {"status": "skipped", "time": ts})
+        # `run` now persists across calls (it's no longer deleted at the end
+        # of this request), so `NodeExecutionLog.objects.filter(run=run)`
+        # would otherwise return every node log from every previous manual
+        # test too -- capture what already exists first and only report
+        # rows created by THIS execution.
+        existing_log_ids = set(NodeExecutionLog.objects.filter(run=run).values_list("pk", flat=True))
 
-            # Ensure any executed nodes that for some reason don't have a
-            # NodeExecutionLog row are still reported (fallback to now).
-            for pk, node in state.executed_nodes.items():
-                cid = node.client_id
-                if cid not in executed:
-                    result = state.node_outputs.get(pk)
-                    executed[cid] = {"status": "success", "output": result.output if result else None, "time": timezone.now().isoformat()}
-        finally:
-            sandbox_run.delete()
+        engine = WorkflowEngine(graph)
+        state = engine.execute(run, trigger_node, tick, df, broker=PaperBroker())
+
+        # Build response using NodeExecutionLog rows so we can include
+        # the backend-generated timestamp (`tick_time`) for each node.
+        executed: dict[str, dict] = {}
+        logs = NodeExecutionLog.objects.filter(run=run).exclude(pk__in=existing_log_ids).select_related("node")
+        for log in logs:
+            cid = log.node.client_id
+            ts = log.tick_time.isoformat() if getattr(log, "tick_time", None) else timezone.now().isoformat()
+            if log.status == NodeExecutionLogStatus.SUCCESS:
+                result = state.node_outputs.get(log.node.pk)
+                executed[cid] = {"status": "success", "output": result.output if result else None, "time": ts}
+            elif log.status == NodeExecutionLogStatus.FAILED:
+                executed[cid] = {"status": "failed", "error": log.error_message, "time": ts}
+            else:
+                # SKIPPED and any other statuses
+                executed.setdefault(cid, {"status": "skipped", "time": ts})
+
+        # Ensure any executed nodes that for some reason don't have a
+        # NodeExecutionLog row are still reported (fallback to now).
+        for pk, node in state.executed_nodes.items():
+            cid = node.client_id
+            if cid not in executed:
+                result = state.node_outputs.get(pk)
+                executed[cid] = {"status": "success", "output": result.output if result else None, "time": timezone.now().isoformat()}
 
         return Response({"executed": executed})

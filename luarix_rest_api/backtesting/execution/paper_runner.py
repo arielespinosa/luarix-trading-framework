@@ -28,6 +28,7 @@ from marketdata.models import Candle
 from marketdata.partition_utils import partition_key
 from marketdata.services import ensure_coverage, get_history
 from workflows.execution.context_ns import internal_ns
+from workflows.execution.dispatch import dispatch_on_start
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.log_utils import curate_and_append_logs
 from workflows.models import WorkflowRunMode
@@ -146,6 +147,14 @@ class PaperBacktestRunner:
             node for node in self.graph.nodes.filter(type_id="on-candle")
             if str(node.config.get("timeframe", "")).lower() == run.timeframe.lower()
         ]
+
+        # Mismo comportamiento que un deploy en vivo (ver
+        # lifecycle.py::_deploy_or_resume) -- "On Start" corre UNA vez antes
+        # de que empiece el bucle de velas, para que un nodo colgado de él
+        # (setup de variables, etc.) se comporte igual en backtest que en
+        # vivo. `as_of=run.start_time`, no "ahora" -- On Start debe ver el
+        # mundo tal como estaba al inicio del período de prueba.
+        dispatch_on_start(self.graph, self.workflow_run, as_of=run.start_time)
 
         run.status = BacktestRunStatus.RUNNING
         run.workflow_run = self.workflow_run

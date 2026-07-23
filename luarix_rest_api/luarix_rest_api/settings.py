@@ -99,6 +99,7 @@ INSTALLED_APPS = [
     "security",
     "strategies",
     "workflows",
+    "administration",
 ]
 
 AUTH_USER_MODEL = "security.User"
@@ -314,6 +315,15 @@ REST_FRAMEWORK = {
         'django_filters.rest_framework.DjangoFilterBackend'
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
+        # Test-only static bearer token (see security/viewsets/token.py's
+        # DevBearerTokenView). Must come BEFORE JWTAuthentication --
+        # SimpleJWT raises (rather than returning None) for any `Bearer`
+        # header it can't parse as a JWT, which would otherwise block a
+        # real static authtoken from ever being tried. This class fails
+        # open (returns None, doesn't raise) for anything that isn't one of
+        # its own tokens, so the real JWT flow below is unaffected either
+        # way -- see BearerTokenAuthentication's own docstring.
+        'security.authentication.BearerTokenAuthentication',
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [

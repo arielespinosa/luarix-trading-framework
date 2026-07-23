@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import pandas as pd
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle
@@ -84,19 +86,28 @@ def dispatch_manual(graph: WorkflowGraph, tick: Candle, df: pd.DataFrame) -> Wor
     return run
 
 
-def dispatch_on_start(graph: WorkflowGraph, run: WorkflowRun) -> None:
+def dispatch_on_start(graph: WorkflowGraph, run: WorkflowRun, as_of: datetime | None = None) -> None:
     """Dispara el nodo "On Start" del grafo (si existe) UNA sola vez -- llamado
     desde `lifecycle.py::_deploy_or_resume` solo en la rama que crea un
     `active_run` NUEVO (deploy fresco tras un stop(), o el primer deploy),
     nunca en un resume() que reusa uno existente (eso es "continuar", no
-    "arrancar" de nuevo).
+    "arrancar" de nuevo); y también desde `backtesting/execution/paper_runner.py`
+    una sola vez al arrancar la corrida, para que "On Start" tenga el MISMO
+    comportamiento en vivo y en backtest (antes solo se disparaba en vivo --
+    cualquier nodo colgado de On Start nunca corría en un backtest).
+
+    `as_of` es el punto de referencia para "historial reciente": en vivo, no
+    se pasa (usa `timezone.now()` -- "ahora" es lo único que tiene sentido
+    para un deploy real); en backtest, el llamador pasa `run.start_time` para
+    que On Start vea el mundo tal como estaba al inicio del período de
+    prueba, no la fecha real de hoy.
 
     A diferencia de `dispatch_candle`/`dispatch_manual`, no hay una vela real
     que dispare este pase -- se resuelve una reciente solo para satisfacer la
     firma de `engine.execute` (tick/df); `OnStartExecutor` no lee ninguno de
     los dos, es un trigger sin payload propio como `ManualTriggerExecutor`.
     Si todavía no hay velas para este símbolo (estrategia nueva sin historia
-    cargada aún), no bloquea `deploy()` -- simplemente no dispara esta vez."""
+    cargada aún), no bloquea al llamador -- simplemente no dispara esta vez."""
     trigger = graph.nodes.filter(type_id="on-start").first()
     if trigger is None:
         return
@@ -106,8 +117,9 @@ def dispatch_on_start(graph: WorkflowGraph, run: WorkflowRun) -> None:
     if on_candle is not None and on_candle.config.get("timeframe"):
         timeframe = str(on_candle.config["timeframe"])
 
+    reference_time = as_of or timezone.now()
     df = get_recent_history(
-        graph.strategy.symbol, timeframe, upto=timezone.now(), limit=_ON_START_LOOKBACK_CANDLES,
+        graph.strategy.symbol, timeframe, upto=reference_time, limit=_ON_START_LOOKBACK_CANDLES,
     )
     if df.empty:
         return

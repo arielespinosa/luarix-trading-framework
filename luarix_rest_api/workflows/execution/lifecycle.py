@@ -34,15 +34,26 @@ def _deploy_or_resume(graph: "WorkflowGraph", action: str, performed_by=None) ->
     en ambos casos (validar, crear active_run si falta, pasar a LIVE), la
     única diferencia real es qué `action` queda auditado en
     WorkflowDeployment. Idempotente en `active_run`: no arranca uno nuevo si
-    ya existe (así resume() no pierde el contexto acumulado)."""
+    ya existe Y ya es un run real (así resume() no pierde el contexto
+    acumulado). Un `active_run` en modo `MANUAL` (creado por pruebas
+    manuales de nodos en el builder mientras el grafo estaba en draft --
+    ver `workflows/viewsets/node_execution.py`) NO cuenta como "ya existe"
+    para efectos de disparar "On Start": sigue siendo un deploy fresco, solo
+    que asciende ese mismo run a `ON_CANDLE` en vez de crear uno nuevo,
+    conservando el contexto de las pruebas (coherente con la regla de que
+    todo se va acumulando)."""
     errors = validate_for_deploy(graph)
     if errors:
         _record_deployment(graph, action, performed_by, errors)
         return errors
 
-    is_fresh_run = graph.active_run_id is None
+    is_fresh_run = graph.active_run_id is None or graph.active_run.run_mode != WorkflowRunMode.ON_CANDLE
     if is_fresh_run:
-        graph.active_run = WorkflowEngine(graph).start_run(WorkflowRunMode.ON_CANDLE)
+        if graph.active_run_id is None:
+            graph.active_run = WorkflowEngine(graph).start_run(WorkflowRunMode.ON_CANDLE)
+        else:
+            graph.active_run.run_mode = WorkflowRunMode.ON_CANDLE
+            graph.active_run.save(update_fields=["run_mode"])
     graph.status = WorkflowGraphStatus.LIVE
     graph.save(update_fields=["status", "active_run"])
 

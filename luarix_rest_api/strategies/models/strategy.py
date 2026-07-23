@@ -1,7 +1,7 @@
 from django.db import models
-
 from core.choices import SideChoices
 from core.models import Instrument, OwnedModel, TimestampedModel
+from workflows.models.graph import WorkflowGraphStatus
 
 
 class Strategy(OwnedModel, TimestampedModel):
@@ -32,8 +32,6 @@ class Strategy(OwnedModel, TimestampedModel):
         con is_active). Import local: `strategies` no importa `workflows` a
         nivel de módulo (misma convención que workflows/models/graph.py usa
         en la dirección opuesta con la FK string "strategies.Strategy")."""
-        from workflows.models import WorkflowGraphStatus
-
         graph = getattr(self, "workflow_graph", None)
         return graph.status if graph is not None else WorkflowGraphStatus.DRAFT
 

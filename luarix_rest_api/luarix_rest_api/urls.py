@@ -11,6 +11,7 @@ from drf_spectacular.views import (
 )
 
 from security.viewsets.token import (
+    DevBearerTokenView,
     LogoutView,
     ThrottledTokenObtainPairView,
     ThrottledTokenRefreshView,
@@ -41,10 +42,18 @@ urlpatterns = [
     path(API, include('security.urls')),
     path(API, include('strategies.urls')),
     path(API, include('workflows.urls')),
+    #path(API, include('administration.urls')),
 ]
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    # Test-only bearer token exchange -- see DevBearerTokenView's own
+    # docstring. Registered only under DEBUG (the view itself also 404s
+    # outside DEBUG as a second guard) so it's never reachable in a real
+    # deployment.
+    urlpatterns += [
+        path(f"{API}auth/dev-bearer-token/", DevBearerTokenView.as_view(), name="dev_bearer_token"),
+    ]
     # Documentación técnica (mkdocs-material, docs-site/) -- requiere haber
     # corrido `mkdocs build` en docs-site/ primero (docs-site/site/ no se
     # versiona, ver .gitignore). Servido solo en DEBUG, igual que MEDIA_URL

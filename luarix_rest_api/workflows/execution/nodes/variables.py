@@ -50,6 +50,31 @@ def _resolve_row_value(raw_value, node, state: ExecutionState):
     return upstream_value(node, state)
 
 
+def _coerce_object_value(value, is_object_row: bool):
+    """Object-typed rows ("Add Object" in the builder -- `object_type` set,
+    see `lib/builder-nodes.ts::objectTypeCatalog`) author their fixed value
+    as a JSON-stringified structure: `object-value-field.tsx` keeps a
+    single underlying string for both its Form and Dictionary views (so the
+    same row shape works whether the value is being edited as fields or as
+    raw JSON text). Without this, that string went straight into
+    `context_data`/the node's own output UNPARSED -- context showed a
+    "string" for something that's conceptually a dict, and any downstream
+    node reading it as a real object would break. Parses it back into the
+    real structure here, once, at the one place both context and output are
+    populated. Only for rows explicitly marked as objects -- a genuinely
+    string-valued plain variable must stay a string. Tolerant of malformed
+    JSON (falls back to the raw string) for the same reason
+    `_parse_rows`/`_variables_configured` are -- an object row's Dictionary
+    view can be mid-edit with invalid JSON, and that must degrade gracefully
+    rather than crash the whole node."""
+    if not is_object_row or not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return value
+
+
 @register_executor
 class SetVariableExecutor(NodeExecutor):
     type_key = "set-variable"
@@ -65,6 +90,7 @@ class SetVariableExecutor(NodeExecutor):
                 if not name:
                     continue
                 value = _resolve_row_value(row.get("value") or "", node, state)
+                value = _coerce_object_value(value, bool(row.get("object_type")))
                 result[name] = value
                 if write_context:
                     state.run.context_data.setdefault("variables", {})[name] = value
