@@ -18,23 +18,18 @@ def _input_values(node, state: ExecutionState) -> dict[str, bool]:
 
 @register_executor
 class WeightedScoreExecutor(NodeExecutor):
-    """Suma ponderada de los inputs (a/b/c) truthy -- score compuesto
-    genérico, reusable por cualquier estrategia basada en confluencia de
-    señales (ej. scoring de Luis). El catálogo no expone todavía un campo de
-    peso por puerto en la UI (NodeDefinition "weighted-score".params == []),
-    así que los pesos se configuran directo en `node.config["weights"]`
-    (dict puerto->peso, ej. {"a": 2, "b": 1}) hasta que se agregue esa UI."""
+    """Suma ponderada de los inputs (a/b/c/d/e/f) truthy -- cada puerto
+    tiene su peso en `node.config["weight_{port}"]` (0 por defecto).
+    Emite la suma total (float)."""
 
     type_key = "weighted-score"
     context_key = "score"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        weights = node.config.get("weights", {})
-        total = sum(
-            weights.get(port, 1)
-            for port, truthy in _input_values(node, state).items()
-            if truthy
-        )
+        total = 0.0
+        for port, truthy in _input_values(node, state).items():
+            if truthy:
+                total += float(node.config.get(f"weight_{port}", 0))
         return NodeExecutionResult(output=total, context_key=self.context_key)
 
 

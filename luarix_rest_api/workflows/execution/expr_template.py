@@ -60,7 +60,7 @@ def _resolve_one(client_id: str, key: str, node: "WorkflowNode", state: "Executi
         # synthetic "value" key -- mirrors the frontend's `fieldsFromOutput`
         # convention (`node-properties-dialog.tsx`) so a dragged token from
         # a scalar-shaped output (e.g. Fractal's True/False) resolves here.
-        return output if key == "value" else None
+        return output if key in ("value", "score") else None
     return None
 
 
