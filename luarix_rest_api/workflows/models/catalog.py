@@ -1,5 +1,7 @@
 from django.db import models
 
+from core.models import TimestampedModel
+
 
 class NodeTierChoices(models.TextChoices):
     BASIC = "basic", "Basic"
@@ -111,3 +113,30 @@ class NodeDefinition(models.Model):
 
     def __str__(self):
         return f"{self.type} ({self.category_id})"
+
+
+class NodeDocumentation(TimestampedModel):
+    """Documentación en Markdown para un tipo de nodo (NodeDefinition).
+    Permite explicar qué hace, cómo configurarlo y cómo usarlo en una
+    estrategia. Soporta video/gif incrustado para minitutoriales."""
+
+    node_type = models.ForeignKey(
+        NodeDefinition, on_delete=models.CASCADE, related_name="documentation"
+    )
+    description_md = models.TextField(
+        blank=True,
+        help_text="Documentación en Markdown. Explica qué hace el nodo, "
+        "cómo se configura, qué entra y qué sale.",
+    )
+    media = models.FileField(
+        null=True, blank=True, upload_to="node_docs/",
+        help_text="Video MP4 o GIF animado para minitutorial (opcional)."
+    )
+    order = models.PositiveIntegerField(default=0, help_text="Orden de presentación")
+
+    class Meta:
+        verbose_name_plural = "node documentation"
+        ordering = ["order", "node_type__type"]
+
+    def __str__(self):
+        return f"Docs for {self.node_type_id}"

@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from workflows.viewsets import (
     NodeCatalogView,
+    NodeDocsView,
     WorkflowDeploymentViewSet,
     WorkflowGraphContextView,
     WorkflowGraphLifecycleView,
@@ -45,4 +46,5 @@ urlpatterns = [
         name="workflow-manual-run",
     ),
     path("workflows/node-catalog/", NodeCatalogView.as_view(), name="node-catalog"),
+    path("workflows/node-docs/<str:node_type>/", NodeDocsView.as_view(), name="node-docs"),
 ] + router.urls

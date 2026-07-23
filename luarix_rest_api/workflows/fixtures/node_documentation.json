@@ -1,0 +1,3379 @@
+[
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "manual-trigger",
+      "description_md": "## Manual Trigger\n\nDispara la ejecución del grafo manualmente desde el botón **Run** del frontend.\n\n- **Inputs**: Ninguno\n- **Outputs**: Señal (`True`)\n- **Uso**: Depuración o tests sin esperar mercado.",
+      "media": null,
+      "order": 0,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-start",
+      "description_md": "## On Start\n\nSe ejecuta **una sola vez** al arrancar el workflow.\n\n- **Inputs**: Ninguno\n- **Outputs**: Señal (`True`)\n- **Uso**: Inicializar variables, conectar brokers.",
+      "media": null,
+      "order": 1,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-stop",
+      "description_md": "## On Stop\n\nNodo de evento que dispara la ejecución.\n\nSe ejecuta al detener el workflow.",
+      "media": null,
+      "order": 2,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-tick",
+      "description_md": "## On Tick\n\nSe ejecuta en **cada tick** de mercado.\n\n- **Inputs**: Ninguno\n- **Outputs**: Señal (`True`)\n- ⚠️ Alto consumo de CPU.",
+      "media": null,
+      "order": 3,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-candle",
+      "description_md": "## On Candle\n\nSe ejecuta al **cerrar una nueva vela** en el timeframe configurado.\n\n**Salida**:\n| Campo | Tipo | Descripción |\n|-------|------|-------------|\n| `close` | number | Precio de cierre |\n| `symbol` | string | Símbolo |\n| `open_time` | timestamp | Apertura de la vela |\n\n- **Inputs**: Ninguno (puede tener Broker como sub-node)\n- **Outputs**: Objeto con datos de la vela\n- **Uso**: Nodo de entrada principal para estrategias OHLC.",
+      "media": null,
+      "order": 4,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-new-day",
+      "description_md": "## On New Day\n\nNodo de evento que dispara la ejecución.\n\nCambio de día.",
+      "media": null,
+      "order": 5,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-session-open",
+      "description_md": "## On Session Open\n\nNodo de evento que dispara la ejecución.\n\nApertura de sesión.",
+      "media": null,
+      "order": 6,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-session-close",
+      "description_md": "## On Session Close\n\nNodo de evento que dispara la ejecución.\n\nCierre de sesión.",
+      "media": null,
+      "order": 7,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-order-created",
+      "description_md": "## On Order Created\n\nNodo de evento que dispara la ejecución.\n\nOrden creada.",
+      "media": null,
+      "order": 8,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-order-filled",
+      "description_md": "## On Order Filled\n\nNodo de evento que dispara la ejecución.\n\nOrden ejecutada.",
+      "media": null,
+      "order": 9,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-order-cancelled",
+      "description_md": "## On Order Cancelled\n\nNodo de evento que dispara la ejecución.\n\nOrden cancelada.",
+      "media": null,
+      "order": 10,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-position-open",
+      "description_md": "## On Position Open\n\nNodo de evento que dispara la ejecución.\n\nPosición abierta.",
+      "media": null,
+      "order": 11,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-position-closed",
+      "description_md": "## On Position Closed\n\nNodo de evento que dispara la ejecución.\n\nPosición cerrada.",
+      "media": null,
+      "order": 12,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-stop-loss-hit",
+      "description_md": "## On Stop Loss\n\nNodo de evento que dispara la ejecución.\n\nStop Loss alcanzado.",
+      "media": null,
+      "order": 13,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "on-take-profit-hit",
+      "description_md": "## On Take Profit\n\nNodo de evento que dispara la ejecución.\n\nTake Profit alcanzado.",
+      "media": null,
+      "order": 14,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "cron",
+      "description_md": "## Cron\n\nNodo de evento que dispara la ejecución.\n\nDispara según una expresión cron.",
+      "media": null,
+      "order": 15,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "interval",
+      "description_md": "## Interval\n\nNodo de evento que dispara la ejecución.\n\nDispara cada N segundos.",
+      "media": null,
+      "order": 16,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "timer",
+      "description_md": "## Timer\n\nNodo de evento que dispara la ejecución.\n\nDispara una sola vez tras un retraso.",
+      "media": null,
+      "order": 17,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "if",
+      "description_md": "## IF\n\nEvalúa condiciones y bifurca (True/False).\n\n**Parámetros**: `logic` (AND/OR), condiciones variables\n\n**Expresiones**:\n- `{{ $node[\"id\"].json.field }} > valor`\n- `{{ $node[\"id\"].json.value }} is_empty / is_not_empty`\n- `{{ $node[\"id\"].json.value }} is_true / is_false`\n\n- **Outputs**: True/False — solo la rama correspondiente se ejecuta.",
+      "media": null,
+      "order": 18,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "if-else",
+      "description_md": "## IF ELSE\n\nControla el flujo de ejecución (IF, switch, merge).\n\nIgual que IF, con rama else explícita.",
+      "media": null,
+      "order": 19,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "switch",
+      "description_md": "## SWITCH\n\nControla el flujo de ejecución (IF, switch, merge).\n\nRamifica en múltiples casos según un valor.",
+      "media": null,
+      "order": 20,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "match",
+      "description_md": "## Match\n\nControla el flujo de ejecución (IF, switch, merge).\n\nRamifica por coincidencia de patrón.",
+      "media": null,
+      "order": 21,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "for",
+      "description_md": "## FOR\n\nControla el flujo de ejecución (IF, switch, merge).\n\nRepite N veces.",
+      "media": null,
+      "order": 22,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "for-each",
+      "description_md": "## FOR EACH\n\nControla el flujo de ejecución (IF, switch, merge).\n\nItera sobre una colección.",
+      "media": null,
+      "order": 23,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "while",
+      "description_md": "## WHILE\n\nControla el flujo de ejecución (IF, switch, merge).\n\nRepite mientras la condición sea verdadera.",
+      "media": null,
+      "order": 24,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "repeat",
+      "description_md": "## REPEAT\n\nControla el flujo de ejecución (IF, switch, merge).\n\nRepite un número fijo de veces.",
+      "media": null,
+      "order": 25,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "parallel",
+      "description_md": "## Parallel\n\nControla el flujo de ejecución (IF, switch, merge).\n\nEjecuta ramas en paralelo.",
+      "media": null,
+      "order": 26,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "merge",
+      "description_md": "## Merge\n\nCombina múltiples flujos en uno.",
+      "media": null,
+      "order": 27,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "flow-join",
+      "description_md": "## Flow Join\n\nEspera a que TODAS las ramas conectadas lleguen para continuar.",
+      "media": null,
+      "order": 28,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "split",
+      "description_md": "## Split\n\nControla el flujo de ejecución (IF, switch, merge).\n\nDivide el flujo en varias ramas.",
+      "media": null,
+      "order": 29,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "delay",
+      "description_md": "## Delay\n\nControla el flujo de ejecución (IF, switch, merge).\n\nPausa la ejecución un tiempo fijo.",
+      "media": null,
+      "order": 30,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "wait-until",
+      "description_md": "## Wait Until\n\nControla el flujo de ejecución (IF, switch, merge).\n\nPausa hasta que se cumpla una condición.",
+      "media": null,
+      "order": 31,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "retry",
+      "description_md": "## Retry\n\nControla el flujo de ejecución (IF, switch, merge).\n\nReintenta la rama en caso de error.",
+      "media": null,
+      "order": 32,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "stop-workflow",
+      "description_md": "## Stop Workflow\n\nControla el flujo de ejecución (IF, switch, merge).\n\nDetiene el workflow por completo.",
+      "media": null,
+      "order": 33,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "return",
+      "description_md": "## Return\n\nControla el flujo de ejecución (IF, switch, merge).\n\nRetorna un valor y termina la rama.",
+      "media": null,
+      "order": 34,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "market-stream",
+      "description_md": "## Market Stream\n\nProvee datos de mercado (precios, velas, book).\n\nLive candlestick feed from an exchange for a given pair and timeframe.",
+      "media": null,
+      "order": 35,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "ticker",
+      "description_md": "## Ticker Price\n\nProvee datos de mercado (precios, velas, book).\n\nReal-time last price / bid / ask ticker for a symbol.",
+      "media": null,
+      "order": 36,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "last-price",
+      "description_md": "## Last Price\n\nProvee datos de mercado (precios, velas, book).\n\nÚltimo precio negociado.",
+      "media": null,
+      "order": 37,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bid",
+      "description_md": "## Bid\n\nProvee datos de mercado (precios, velas, book).\n\nMejor precio de compra.",
+      "media": null,
+      "order": 38,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "ask",
+      "description_md": "## Ask\n\nProvee datos de mercado (precios, velas, book).\n\nMejor precio de venta.",
+      "media": null,
+      "order": 39,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "mid-price",
+      "description_md": "## Mid Price\n\nProvee datos de mercado (precios, velas, book).\n\nPromedio entre bid y ask.",
+      "media": null,
+      "order": 40,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "current-candle",
+      "description_md": "## Current Candle\n\nProvee datos de mercado (precios, velas, book).\n\nVela en formación.",
+      "media": null,
+      "order": 41,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "previous-candle",
+      "description_md": "## Previous Candle\n\nProvee datos de mercado (precios, velas, book).\n\nVela anterior cerrada.",
+      "media": null,
+      "order": 42,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "ohlc",
+      "description_md": "## OHLC\n\nProvee datos de mercado (precios, velas, book).\n\nOpen/High/Low/Close de la vela.",
+      "media": null,
+      "order": 43,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "volume-data",
+      "description_md": "## Volume\n\nProvee datos de mercado (precios, velas, book).\n\nVolumen negociado en la vela.",
+      "media": null,
+      "order": 44,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "symbol",
+      "description_md": "## Symbol\n\nProvee datos de mercado (precios, velas, book).\n\nSímbolo del instrumento activo.",
+      "media": null,
+      "order": 45,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "tick-size",
+      "description_md": "## Tick Size\n\nProvee datos de mercado (precios, velas, book).\n\nTamaño mínimo de movimiento de precio.",
+      "media": null,
+      "order": 46,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "pip-value",
+      "description_md": "## Pip Value\n\nProvee datos de mercado (precios, velas, book).\n\nValor monetario de un pip.",
+      "media": null,
+      "order": 47,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "spread",
+      "description_md": "## Spread\n\nProvee datos de mercado (precios, velas, book).\n\nDiferencia entre bid y ask.",
+      "media": null,
+      "order": 48,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "digits",
+      "description_md": "## Digits\n\nProvee datos de mercado (precios, velas, book).\n\nDecimales de precisión del símbolo.",
+      "media": null,
+      "order": 49,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "current-time",
+      "description_md": "## Current Time\n\nProvee datos de mercado (precios, velas, book).\n\nHora actual del mercado.",
+      "media": null,
+      "order": 50,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "trading-session",
+      "description_md": "## Trading Session\n\nProvee datos de mercado (precios, velas, book).\n\nSesión de mercado activa (Asia/London/NY).",
+      "media": null,
+      "order": 51,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "timeframe-data",
+      "description_md": "## Timeframe\n\nProvee datos de mercado (precios, velas, book).\n\nTimeframe activo del gráfico.",
+      "media": null,
+      "order": 52,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "order-book",
+      "description_md": "## Order Book\n\nProvee datos de mercado (precios, velas, book).\n\nLibro de órdenes del símbolo.",
+      "media": null,
+      "order": 53,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "market-depth",
+      "description_md": "## Market Depth\n\nProvee datos de mercado (precios, velas, book).\n\nProfundidad de mercado agregada.",
+      "media": null,
+      "order": 54,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "ema",
+      "description_md": "## EMA (Exponential Moving Average)\n\nMedia móvil exponencial.\n\n**Salida**: `{value}`\n\n**Parámetros**: `period` (default 20)\n\n- **Inputs**: Lista de velas\n- **Outputs**: Objeto con value",
+      "media": null,
+      "order": 55,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "sma",
+      "description_md": "## SMA\n\nCalcula un indicador técnico.\n\nSimple moving average over the input series.",
+      "media": null,
+      "order": 56,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "wma",
+      "description_md": "## WMA\n\nCalcula un indicador técnico.\n\nWeighted moving average.",
+      "media": null,
+      "order": 57,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "vwma",
+      "description_md": "## VWMA\n\nCalcula un indicador técnico.\n\nVolume-weighted moving average.",
+      "media": null,
+      "order": 58,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "hma",
+      "description_md": "## HMA\n\nCalcula un indicador técnico.\n\nHull moving average.",
+      "media": null,
+      "order": 59,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "supertrend",
+      "description_md": "## Supertrend\n\nCalcula un indicador técnico.\n\nIndicador de tendencia basado en ATR.",
+      "media": null,
+      "order": 60,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "ichimoku",
+      "description_md": "## Ichimoku\n\nCalcula un indicador técnico.\n\nIchimoku Kinko Hyo cloud.",
+      "media": null,
+      "order": 61,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "parabolic-sar",
+      "description_md": "## Parabolic SAR\n\nCalcula un indicador técnico.\n\nStop and Reverse parabólico.",
+      "media": null,
+      "order": 62,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "rsi",
+      "description_md": "## RSI (Relative Strength Index)\n\nCalcula el RSI sobre precios de entrada.\n\n**Salida**: `{rsi, close}`\n\n**Parámetros**: `period` (default 14)\n\n- **Inputs**: Lista de velas\n- **Outputs**: Objeto\n\n**Uso**: IF para sobrecompra (>70) / sobreventa (<30).",
+      "media": null,
+      "order": 63,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "macd",
+      "description_md": "## MACD\n\nCalcula un indicador técnico.\n\nMoving Average Convergence Divergence with signal line.",
+      "media": null,
+      "order": 64,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "stochastic",
+      "description_md": "## Stochastic Oscillator\n\n**Salida**: `{k, d}`",
+      "media": null,
+      "order": 65,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "cci",
+      "description_md": "## CCI\n\nCalcula un indicador técnico.\n\nCommodity Channel Index.",
+      "media": null,
+      "order": 66,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "roc",
+      "description_md": "## ROC\n\nCalcula un indicador técnico.\n\nRate of Change.",
+      "media": null,
+      "order": 67,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "momentum",
+      "description_md": "## Momentum\n\nCalcula un indicador técnico.\n\nMomentum del precio.",
+      "media": null,
+      "order": 68,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "williams-r",
+      "description_md": "## Williams %R\n\nCalcula un indicador técnico.\n\nOscilador Williams %R.",
+      "media": null,
+      "order": 69,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "atr",
+      "description_md": "## ATR (Average True Range)\n\nVolatilidad media.\n\n**Salida**: `{atr}`\n\n**Parámetros**: `period` (default 14)\n\n- **Inputs**: Lista de velas\n- **Outputs**: Objeto\n- **Uso**: SL structure_atr.",
+      "media": null,
+      "order": 70,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bollinger-bands",
+      "description_md": "## Bollinger Bands\n\n**Salida**: `{middle, upper, lower}`\n\n**Parámetros**: `period` (20), `std_dev` (2)\n\n- **Uso**: TP bb50_target.",
+      "media": null,
+      "order": 71,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "keltner-channel",
+      "description_md": "## Keltner Channel\n\nCalcula un indicador técnico.\n\nCanal de Keltner basado en ATR.",
+      "media": null,
+      "order": 72,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "donchian-channel",
+      "description_md": "## Donchian Channel\n\nCalcula un indicador técnico.\n\nCanal de Donchian (máx/mín del rango).",
+      "media": null,
+      "order": 73,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "vwap",
+      "description_md": "## VWAP\n\nCalcula un indicador técnico.\n\nVolume Weighted Average Price.",
+      "media": null,
+      "order": 74,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "obv",
+      "description_md": "## OBV\n\nCalcula un indicador técnico.\n\nOn Balance Volume.",
+      "media": null,
+      "order": 75,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "mfi",
+      "description_md": "## MFI\n\nCalcula un indicador técnico.\n\nMoney Flow Index.",
+      "media": null,
+      "order": 76,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "cmf",
+      "description_md": "## CMF\n\nCalcula un indicador técnico.\n\nChaikin Money Flow.",
+      "media": null,
+      "order": 77,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "volume-oscillator",
+      "description_md": "## Volume Oscillator\n\nCalcula un indicador técnico.\n\nOscilador de volumen.",
+      "media": null,
+      "order": 78,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "adx",
+      "description_md": "## ADX\n\nCalcula un indicador técnico.\n\nAverage Directional Index.",
+      "media": null,
+      "order": 79,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "dmi",
+      "description_md": "## DMI\n\nCalcula un indicador técnico.\n\nDirectional Movement Index (+DI/-DI).",
+      "media": null,
+      "order": 80,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "aroon",
+      "description_md": "## Aroon\n\nCalcula un indicador técnico.\n\nAroon Up/Down.",
+      "media": null,
+      "order": 81,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bullish-divergence",
+      "description_md": "## Bullish Divergence\n\nDivergencia alcista precio vs indicador.",
+      "media": null,
+      "order": 82,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bearish-divergence",
+      "description_md": "## Bearish Divergence\n\nDivergencia bajista precio vs indicador.",
+      "media": null,
+      "order": 83,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "swing-high",
+      "description_md": "## Swing High\n\nMáximos relevantes — aporta estructura a SL.\n\n- **Outputs**: Lista de swings",
+      "media": null,
+      "order": 84,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "swing-low",
+      "description_md": "## Swing Low\n\nMínimos relevantes — aporta estructura a SL.\n\n- **Outputs**: Lista de swings",
+      "media": null,
+      "order": 85,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "hh",
+      "description_md": "## Higher High (HH)\n\nMáximos crecientes — tendencia alcista.\n\n**Outputs**: `{value[], mitigated}`\n\n**Parámetros**: `lookback` (5)",
+      "media": null,
+      "order": 86,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "hl",
+      "description_md": "## HL\n\nAnaliza la estructura del mercado (HH, LL, BOS, CHOCH).\n\nHigher Low.",
+      "media": null,
+      "order": 87,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "lh",
+      "description_md": "## LH\n\nAnaliza la estructura del mercado (HH, LL, BOS, CHOCH).\n\nLower High.",
+      "media": null,
+      "order": 88,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "ll",
+      "description_md": "## Lower Low (LL)\n\nMínimos decrecientes — tendencia bajista.\n\n**Outputs**: `{value[], mitigated}`\n\n**Parámetros**: `lookback` (5)",
+      "media": null,
+      "order": 89,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bos",
+      "description_md": "## Break of Structure (BOS)\n\n**Outputs**: `{value[], structure_type, direction}`\n\n**Parámetros**: `lookback` (5)",
+      "media": null,
+      "order": 90,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "choch",
+      "description_md": "## Change of Character (CHOCH)\n\n**Outputs**: `{value[], structure_type, direction}`\n\n**Parámetros**: `lookback` (5)",
+      "media": null,
+      "order": 91,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "mss",
+      "description_md": "## MSS\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nMarket Structure Shift.",
+      "media": null,
+      "order": 92,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "structure-trend",
+      "description_md": "## Structure Trend\n\nAnaliza tendencia basada en HH/LL/BOS/CHOCH.",
+      "media": null,
+      "order": 93,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "range",
+      "description_md": "## Range\n\nAnaliza la estructura del mercado (HH, LL, BOS, CHOCH).\n\nRango de precio lateral.",
+      "media": null,
+      "order": 94,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "consolidation",
+      "description_md": "## Consolidation\n\nAnaliza la estructura del mercado (HH, LL, BOS, CHOCH).\n\nZona de consolidación.",
+      "media": null,
+      "order": 95,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "expansion",
+      "description_md": "## Expansion\n\nAnaliza la estructura del mercado (HH, LL, BOS, CHOCH).\n\nExpansión de rango/volatilidad.",
+      "media": null,
+      "order": 96,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "equal-high",
+      "description_md": "## Equal High\n\nMáximos iguales (liquidez).",
+      "media": null,
+      "order": 97,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "equal-low",
+      "description_md": "## Equal Low\n\nMínimos iguales (liquidez).",
+      "media": null,
+      "order": 98,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "liquidity-sweep",
+      "description_md": "## Liquidity Sweep\n\nBarridos de liquidez.\n\n**Outputs**: `{swept_level, swept_level_type, direction}`",
+      "media": null,
+      "order": 99,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "inducement",
+      "description_md": "## Inducement\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nTrampa de liquidez previa al movimiento real.",
+      "media": null,
+      "order": 100,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bullish-ob",
+      "description_md": "## Bullish Order Block (OB)\n\nZona de interés alcista.\n\n**Outputs**: `{top, bottom, mitigated, value[], length}`\n\n**Parámetros**: `lookback` (5), `atr_period` (14)\n\n- **Uso**: Tranche Entry.",
+      "media": null,
+      "order": 101,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bearish-ob",
+      "description_md": "## Bearish Order Block (OB)\n\nZona de interés bajista.\n\n**Outputs**: `{top, bottom, mitigated, value[], length}`\n\n**Parámetros**: `lookback` (5), `atr_period` (14)",
+      "media": null,
+      "order": 102,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "demand-zone",
+      "description_md": "## Demand Zone\n\nZona de demanda.",
+      "media": null,
+      "order": 103,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "demand-zone-origin-fractal",
+      "description_md": "## Fractal\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nOrigen: ancla la Demand Zone al nivel de un fractal (swing high/low) detectado, con un margen porcentual por encima o por debajo segun el lado.",
+      "media": null,
+      "order": 104,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "breaker",
+      "description_md": "## Breaker\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nOrder Block invalidado (breaker block).",
+      "media": null,
+      "order": 105,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "mitigation-block",
+      "description_md": "## Mitigation Block\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nBloque de mitigación.",
+      "media": null,
+      "order": 106,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "fvg-bullish",
+      "description_md": "## Bullish FVG\n\n**Outputs**: `{top, bottom, direction, filled}`",
+      "media": null,
+      "order": 107,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "fvg-bearish",
+      "description_md": "## Bearish FVG\n\n**Outputs**: `{top, bottom, direction, filled}`",
+      "media": null,
+      "order": 108,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "ifvg",
+      "description_md": "## IFVG\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nInverse Fair Value Gap.",
+      "media": null,
+      "order": 109,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "equilibrium",
+      "description_md": "## Equilibrium\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nPunto de equilibrio del rango.",
+      "media": null,
+      "order": 110,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "premium",
+      "description_md": "## Premium\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nZona premium del rango.",
+      "media": null,
+      "order": 111,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "discount",
+      "description_md": "## Discount\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nZona de descuento del rango.",
+      "media": null,
+      "order": 112,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "displacement",
+      "description_md": "## Displacement\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nMovimiento impulsivo del precio.",
+      "media": null,
+      "order": 113,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "imbalance",
+      "description_md": "## Imbalance\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nDesequilibrio de órdenes.",
+      "media": null,
+      "order": 114,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "kill-zones",
+      "description_md": "## Kill Zones\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nVentanas horarias de alta probabilidad.",
+      "media": null,
+      "order": 115,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "judas-swing",
+      "description_md": "## Judas Swing\n\nDetecta estructura Smart Money (OB, FVG, liquidity, etc.).\n\nFalso movimiento inicial de sesión.",
+      "media": null,
+      "order": 116,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "crossover",
+      "description_md": "## Crossover\n\nLógica de estrategia (scoring, gates, condiciones).\n\nFires when series A crosses above or below series B.",
+      "media": null,
+      "order": 117,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "entry-condition",
+      "description_md": "## Entry Condition\n\nCombina 3 señales (A/B/C) con AND/OR.\n\n**Parámetros**: `logic`, `side` (informativo)\n\n- **Inputs**: 3 puertos booleanos\n- **Outputs**: True/False",
+      "media": null,
+      "order": 118,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "exit-condition",
+      "description_md": "## Exit Condition\n\nLógica de estrategia (scoring, gates, condiciones).\n\nCloses an open position when the condition is met.",
+      "media": null,
+      "order": 119,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "market-bias",
+      "description_md": "## Market Bias\n\nLógica de estrategia (scoring, gates, condiciones).\n\nSesgo direccional general del mercado.",
+      "media": null,
+      "order": 120,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "trend-bias",
+      "description_md": "## Trend Bias\n\nLógica de estrategia (scoring, gates, condiciones).\n\nSesgo de tendencia en el timeframe activo.",
+      "media": null,
+      "order": 121,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "session-bias",
+      "description_md": "## Session Bias\n\nLógica de estrategia (scoring, gates, condiciones).\n\nSesgo direccional por sesión.",
+      "media": null,
+      "order": 122,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "confluence",
+      "description_md": "## Confluence\n\nLógica de estrategia (scoring, gates, condiciones).\n\nCombina múltiples señales de confirmación.",
+      "media": null,
+      "order": 123,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "score",
+      "description_md": "## Score\n\nLógica de estrategia (scoring, gates, condiciones).\n\nPuntaje de confirmación acumulado.",
+      "media": null,
+      "order": 124,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "weighted-score",
+      "description_md": "## Weighted Score\n\nSuma ponderada de N señales booleanas (A-F).\n\n**Parámetros**: `weight_a` a `weight_f` (default 0)\n\nCada IF conectado a un puerto aporta su peso si está en True.\n\n- **Inputs**: 6 puertos — solo booleanos (IFs)\n- **Outputs**: Número (score total)\n- **Uso**: Conectar a NumericThreshold para umbral.",
+      "media": null,
+      "order": 125,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "numeric-threshold",
+      "description_md": "## Numeric Threshold\n\nCompara valor numérico contra umbral.\n\n**Parámetros**: `field` (opcional), `comparator` (gte/lte/near), `threshold` (soporta expresiones), `tolerance_pct`\n\n- **Inputs**: 1 puerto\n- **Outputs**: True/False",
+      "media": null,
+      "order": 126,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "allow-trading",
+      "description_md": "## Allow Trading\n\nLógica de estrategia (scoring, gates, condiciones).\n\nHabilita la ejecución de nuevas operaciones.",
+      "media": null,
+      "order": 127,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "block-trading",
+      "description_md": "## Block Trading\n\nLógica de estrategia (scoring, gates, condiciones).\n\nBloquea temporalmente nuevas operaciones.",
+      "media": null,
+      "order": 128,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "reset-context",
+      "description_md": "## Reset Context\n\nLógica de estrategia (scoring, gates, condiciones).\n\nReinicia el contexto/estado de la estrategia.",
+      "media": null,
+      "order": 129,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "invalidate-setup",
+      "description_md": "## Invalidate Setup\n\nLógica de estrategia (scoring, gates, condiciones).\n\nInvalida el setup actual.",
+      "media": null,
+      "order": 130,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "news-filter",
+      "description_md": "## News Filter\n\nLógica de estrategia (scoring, gates, condiciones).\n\nBloquea trading alrededor de noticias de alto impacto.",
+      "media": null,
+      "order": 131,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "session-filter",
+      "description_md": "## Session Filter\n\nLógica de estrategia (scoring, gates, condiciones).\n\nRestringe operaciones a ciertas sesiones.",
+      "media": null,
+      "order": 132,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "spread-filter",
+      "description_md": "## Spread Filter\n\nLógica de estrategia (scoring, gates, condiciones).\n\nBloquea entradas si el spread es alto.",
+      "media": null,
+      "order": 133,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "volatility-filter",
+      "description_md": "## Volatility Filter\n\nLógica de estrategia (scoring, gates, condiciones).\n\nFiltra por volatilidad mínima/máxima.",
+      "media": null,
+      "order": 134,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "position-sizer",
+      "description_md": "## Position Sizer\n\nGestión de riesgo (SL, TP, max trades).\n\nDetermines order size from account risk rules.",
+      "media": null,
+      "order": 135,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "stop-loss",
+      "description_md": "## Stop Loss\n\nCalcula nivel de SL.\n\n**Tipos**: `price`, `structure_atr`, `percent`\n\nNecesita OB, swing, ATR conectados para `structure_atr`.",
+      "media": null,
+      "order": 136,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "take-profit",
+      "description_md": "## Take Profit\n\nCalcula nivel de TP.\n\n**Tipos**: `price`, `bb50_target`, `percent`\n\nNecesita BB conectado para `bb50_target`.",
+      "media": null,
+      "order": 137,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "fixed-lots",
+      "description_md": "## Fixed Lots\n\nGestión de riesgo (SL, TP, max trades).\n\nTamaño de posición fijo en lotes.",
+      "media": null,
+      "order": 138,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "fixed-risk-pct",
+      "description_md": "## Fixed Risk %\n\nGestión de riesgo (SL, TP, max trades).\n\nArriesga un % fijo del capital por operación.",
+      "media": null,
+      "order": 139,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "kelly-criterion",
+      "description_md": "## Kelly Criterion\n\nGestión de riesgo (SL, TP, max trades).\n\nTamaño de posición óptimo según el criterio de Kelly.",
+      "media": null,
+      "order": 140,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "atr-position-size",
+      "description_md": "## ATR Position Size\n\nGestión de riesgo (SL, TP, max trades).\n\nTamaño de posición basado en volatilidad (ATR).",
+      "media": null,
+      "order": 141,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "trailing-stop",
+      "description_md": "## Trailing Stop\n\nGestión de riesgo (SL, TP, max trades).\n\nStop dinámico que sigue el precio.",
+      "media": null,
+      "order": 142,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "break-even",
+      "description_md": "## Break Even\n\nGestión de riesgo (SL, TP, max trades).\n\nMueve el stop a precio de entrada tras cierto avance.",
+      "media": null,
+      "order": 143,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "risk-reward",
+      "description_md": "## Risk Reward\n\nGestión de riesgo (SL, TP, max trades).\n\nRelación riesgo/beneficio de la operación.",
+      "media": null,
+      "order": 144,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "max-daily-loss",
+      "description_md": "## Max Daily Loss\n\nGestión de riesgo (SL, TP, max trades).\n\nDetiene el trading tras alcanzar la pérdida diaria máxima.",
+      "media": null,
+      "order": 145,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "max-drawdown",
+      "description_md": "## Max Drawdown\n\nGestión de riesgo (SL, TP, max trades).\n\nDetiene el trading tras alcanzar el drawdown máximo.",
+      "media": null,
+      "order": 146,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "max-trades",
+      "description_md": "## Max Trades\n\nGate — True si hay espacio para más trades.",
+      "media": null,
+      "order": 147,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "max-filled-operations",
+      "description_md": "## Max Filled Operations\n\nGate — True si no se superó el máximo de operaciones llenadas.",
+      "media": null,
+      "order": 148,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "exposure",
+      "description_md": "## Exposure\n\nGestión de riesgo (SL, TP, max trades).\n\nExposición total del portafolio.",
+      "media": null,
+      "order": 149,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "place-order",
+      "description_md": "## Place Order\n\nEjecuta órdenes (market, limit, tranche).\n\nSubmits an order to the connected exchange.",
+      "media": null,
+      "order": 150,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "close-position",
+      "description_md": "## Close Position\n\nEjecuta órdenes (market, limit, tranche).\n\nCloses the current position for the symbol.",
+      "media": null,
+      "order": 151,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "buy",
+      "description_md": "## Buy\n\nEjecuta órdenes (market, limit, tranche).\n\nAbre una posición larga.",
+      "media": null,
+      "order": 152,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "sell",
+      "description_md": "## Sell\n\nEjecuta órdenes (market, limit, tranche).\n\nAbre una posición corta.",
+      "media": null,
+      "order": 153,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "market-order",
+      "description_md": "## Market Order\n\nOrden a mercado (MARKET).\n\n- **Outputs**: `{exchange_order_id, quantity, side}`",
+      "media": null,
+      "order": 154,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "limit-order",
+      "description_md": "## Limit Order\n\nOrden LIMIT a precio configurable.\n\n**Parámetros**: `price`",
+      "media": null,
+      "order": 155,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "tranche-entry",
+      "description_md": "## Tranche Entry\n\nEntrada en 3 tramos sobre OB.\n\n**Parámetros**: `tranches` (30,40,30), SL/TP type+value\n\n**Tramos**: top → mid (50%) → bottom.\n\nNecesita OB conectado (estructura). Opcional: swing, ATR, BB.",
+      "media": null,
+      "order": 156,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "stop-order",
+      "description_md": "## Stop Order\n\nEjecuta órdenes (market, limit, tranche).\n\nOrden stop que se activa al tocar un precio.",
+      "media": null,
+      "order": 157,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "stop-limit",
+      "description_md": "## Stop Limit\n\nEjecuta órdenes (market, limit, tranche).\n\nOrden stop-limit combinada.",
+      "media": null,
+      "order": 158,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "close-all",
+      "description_md": "## Close All\n\nEjecuta órdenes (market, limit, tranche).\n\nCierra todas las posiciones abiertas.",
+      "media": null,
+      "order": 159,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "reverse",
+      "description_md": "## Reverse\n\nEjecuta órdenes (market, limit, tranche).\n\nInvierte la posición actual.",
+      "media": null,
+      "order": 160,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "scale-in",
+      "description_md": "## Scale In\n\nEjecuta órdenes (market, limit, tranche).\n\nAñade tamaño a una posición ganadora.",
+      "media": null,
+      "order": 161,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "scale-out",
+      "description_md": "## Scale Out\n\nEjecuta órdenes (market, limit, tranche).\n\nReduce parcialmente una posición.",
+      "media": null,
+      "order": 162,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "modify-order",
+      "description_md": "## Modify Order\n\nEjecuta órdenes (market, limit, tranche).\n\nModifica una orden existente.",
+      "media": null,
+      "order": 163,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "cancel-order",
+      "description_md": "## Cancel Order\n\nEjecuta órdenes (market, limit, tranche).\n\nCancela una orden pendiente.",
+      "media": null,
+      "order": 164,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "cancel-all-orders",
+      "description_md": "## Cancel All Orders\n\nEjecuta órdenes (market, limit, tranche).\n\nCancela todas las órdenes pendientes.",
+      "media": null,
+      "order": 165,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "balance",
+      "description_md": "## Balance\n\nEjecuta órdenes (market, limit, tranche).\n\nBalance total de la cuenta.",
+      "media": null,
+      "order": 166,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "equity",
+      "description_md": "## Equity\n\nEjecuta órdenes (market, limit, tranche).\n\nEquity actual (balance + PnL flotante).",
+      "media": null,
+      "order": 167,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "margin",
+      "description_md": "## Margin\n\nEjecuta órdenes (market, limit, tranche).\n\nMargen usado de la cuenta.",
+      "media": null,
+      "order": 168,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "free-margin",
+      "description_md": "## Free Margin\n\nEjecuta órdenes (market, limit, tranche).\n\nMargen libre disponible.",
+      "media": null,
+      "order": 169,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "open-positions",
+      "description_md": "## Open Positions\n\nLista posiciones abiertas.\n\n- **Outputs**: Lista",
+      "media": null,
+      "order": 170,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "open-orders",
+      "description_md": "## Open Orders\n\nLista órdenes pendientes.\n\n- **Outputs**: Lista",
+      "media": null,
+      "order": 171,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "set-variable",
+      "description_md": "## Set Variable\n\nGuarda valor en variable de contexto.\n\n**Parámetros**: `name` (obligatorio), `value`",
+      "media": null,
+      "order": 172,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "get-variable",
+      "description_md": "## Get Variable\n\nLee variable del contexto.\n\n**Parámetros**: `name`, `variables` (lista)",
+      "media": null,
+      "order": 173,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "context",
+      "description_md": "## Context\n\nLee/escribe contexto compartido.",
+      "media": null,
+      "order": 174,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "update-variable",
+      "description_md": "## Update Variable\n\nNodo del catálogo.\n\nActualiza una variable existente.",
+      "media": null,
+      "order": 175,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "delete-variable",
+      "description_md": "## Delete Variable\n\nNodo del catálogo.\n\nElimina una variable.",
+      "media": null,
+      "order": 176,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "list-collection",
+      "description_md": "## List\n\nNodo del catálogo.\n\nColección de tipo lista.",
+      "media": null,
+      "order": 177,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "dictionary",
+      "description_md": "## Dictionary\n\nNodo del catálogo.\n\nColección clave/valor.",
+      "media": null,
+      "order": 178,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "queue",
+      "description_md": "## Queue\n\nNodo del catálogo.\n\nCola FIFO.",
+      "media": null,
+      "order": 179,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "stack",
+      "description_md": "## Stack\n\nNodo del catálogo.\n\nPila LIFO.",
+      "media": null,
+      "order": 180,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "json",
+      "description_md": "## JSON\n\nNodo del catálogo.\n\nConvierte a/desde JSON.",
+      "media": null,
+      "order": 181,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "csv",
+      "description_md": "## CSV\n\nNodo del catálogo.\n\nConvierte a/desde CSV.",
+      "media": null,
+      "order": 182,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "xml",
+      "description_md": "## XML\n\nNodo del catálogo.\n\nConvierte a/desde XML.",
+      "media": null,
+      "order": 183,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "dataframe",
+      "description_md": "## DataFrame\n\nNodo del catálogo.\n\nEstructura tabular tipo DataFrame.",
+      "media": null,
+      "order": 184,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "cache",
+      "description_md": "## Cache\n\nNodo del catálogo.\n\nCache en memoria de corta duración.",
+      "media": null,
+      "order": 185,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "redis",
+      "description_md": "## Redis\n\nNodo del catálogo.\n\nAlmacenamiento clave/valor en Redis.",
+      "media": null,
+      "order": 186,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "local-storage",
+      "description_md": "## Local Storage\n\nNodo del catálogo.\n\nAlmacenamiento persistente local.",
+      "media": null,
+      "order": 187,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "save-trade",
+      "description_md": "## Save Trade\n\nNodo del catálogo.\n\nPersists executed trades to the database.",
+      "media": null,
+      "order": 188,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "log",
+      "description_md": "## Log\n\nEscribe mensaje en logs.",
+      "media": null,
+      "order": 189,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "add",
+      "description_md": "## Add\n\nProcesamiento de datos (transformaciones, filtros).\n\nSuma dos valores.",
+      "media": null,
+      "order": 190,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "subtract",
+      "description_md": "## Subtract\n\nProcesamiento de datos (transformaciones, filtros).\n\nResta dos valores.",
+      "media": null,
+      "order": 191,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "multiply",
+      "description_md": "## Multiply\n\nProcesamiento de datos (transformaciones, filtros).\n\nMultiplica dos valores.",
+      "media": null,
+      "order": 192,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "divide",
+      "description_md": "## Divide\n\nProcesamiento de datos (transformaciones, filtros).\n\nDivide dos valores.",
+      "media": null,
+      "order": 193,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "log-math",
+      "description_md": "## Log\n\nProcesamiento de datos (transformaciones, filtros).\n\nLogaritmo del valor de entrada.",
+      "media": null,
+      "order": 194,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "power",
+      "description_md": "## Power\n\nProcesamiento de datos (transformaciones, filtros).\n\nEleva el valor a un exponente.",
+      "media": null,
+      "order": 195,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "abs",
+      "description_md": "## Abs\n\nProcesamiento de datos (transformaciones, filtros).\n\nValor absoluto.",
+      "media": null,
+      "order": 196,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "mean",
+      "description_md": "## Mean\n\nProcesamiento de datos (transformaciones, filtros).\n\nMedia de la serie.",
+      "media": null,
+      "order": 197,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "median",
+      "description_md": "## Median\n\nProcesamiento de datos (transformaciones, filtros).\n\nMediana de la serie.",
+      "media": null,
+      "order": 198,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "variance",
+      "description_md": "## Variance\n\nProcesamiento de datos (transformaciones, filtros).\n\nVarianza de la serie.",
+      "media": null,
+      "order": 199,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "std-dev",
+      "description_md": "## StdDev\n\nProcesamiento de datos (transformaciones, filtros).\n\nDesviación estándar de la serie.",
+      "media": null,
+      "order": 200,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "correlation",
+      "description_md": "## Correlation\n\nProcesamiento de datos (transformaciones, filtros).\n\nCorrelación entre dos series.",
+      "media": null,
+      "order": 201,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "covariance",
+      "description_md": "## Covariance\n\nProcesamiento de datos (transformaciones, filtros).\n\nCovarianza entre dos series.",
+      "media": null,
+      "order": 202,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "shift",
+      "description_md": "## Shift\n\nProcesamiento de datos (transformaciones, filtros).\n\nDesplaza la serie N periodos.",
+      "media": null,
+      "order": 203,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "item-at-index",
+      "description_md": "## Item at Index\n\nExtrae elemento de lista por índice.\n\n**Parámetros**: `index` (default 0)",
+      "media": null,
+      "order": 204,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "rolling-mean",
+      "description_md": "## Rolling Mean\n\nProcesamiento de datos (transformaciones, filtros).\n\nMedia móvil sobre una ventana.",
+      "media": null,
+      "order": 205,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "rolling-max",
+      "description_md": "## Rolling Max\n\nProcesamiento de datos (transformaciones, filtros).\n\nMáximo sobre una ventana móvil.",
+      "media": null,
+      "order": 206,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "rolling-min",
+      "description_md": "## Rolling Min\n\nProcesamiento de datos (transformaciones, filtros).\n\nMínimo sobre una ventana móvil.",
+      "media": null,
+      "order": 207,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "difference",
+      "description_md": "## Difference\n\nProcesamiento de datos (transformaciones, filtros).\n\nDiferencia entre valores consecutivos.",
+      "media": null,
+      "order": 208,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "normalize",
+      "description_md": "## Normalize\n\nProcesamiento de datos (transformaciones, filtros).\n\nNormaliza la serie entre 0 y 1.",
+      "media": null,
+      "order": 209,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "standardize",
+      "description_md": "## Standardize\n\nProcesamiento de datos (transformaciones, filtros).\n\nEstandariza la serie (z-score).",
+      "media": null,
+      "order": 210,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "scale",
+      "description_md": "## Scale\n\nProcesamiento de datos (transformaciones, filtros).\n\nReescala la serie a un rango dado.",
+      "media": null,
+      "order": 211,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "filter-data",
+      "description_md": "## Filter\n\nProcesamiento de datos (transformaciones, filtros).\n\nFiltra elementos por condición.",
+      "media": null,
+      "order": 212,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "sort",
+      "description_md": "## Sort\n\nProcesamiento de datos (transformaciones, filtros).\n\nOrdena una colección.",
+      "media": null,
+      "order": 213,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "remove-nulls",
+      "description_md": "## Remove Nulls\n\nProcesamiento de datos (transformaciones, filtros).\n\nElimina valores nulos/vacíos.",
+      "media": null,
+      "order": 214,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "remove-duplicates",
+      "description_md": "## Remove Duplicates\n\nProcesamiento de datos (transformaciones, filtros).\n\nElimina elementos duplicados.",
+      "media": null,
+      "order": 215,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "data-merge",
+      "description_md": "## Merge\n\nProcesamiento de datos (transformaciones, filtros).\n\nCombina dos colecciones de datos.",
+      "media": null,
+      "order": 216,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "data-join",
+      "description_md": "## Join\n\nProcesamiento de datos (transformaciones, filtros).\n\nUne dos colecciones por una clave.",
+      "media": null,
+      "order": 217,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "linear-regression",
+      "description_md": "## Linear Regression\n\nNodo del catálogo.\n\nRegresión lineal.",
+      "media": null,
+      "order": 218,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "ridge-regression",
+      "description_md": "## Ridge\n\nNodo del catálogo.\n\nRegresión Ridge (L2).",
+      "media": null,
+      "order": 219,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "lasso-regression",
+      "description_md": "## Lasso\n\nNodo del catálogo.\n\nRegresión Lasso (L1).",
+      "media": null,
+      "order": 220,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "elastic-net",
+      "description_md": "## ElasticNet\n\nNodo del catálogo.\n\nRegresión ElasticNet (L1 + L2).",
+      "media": null,
+      "order": 221,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "logistic-regression",
+      "description_md": "## Logistic Regression\n\nNodo del catálogo.\n\nClasificación por regresión logística.",
+      "media": null,
+      "order": 222,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "knn",
+      "description_md": "## KNN\n\nNodo del catálogo.\n\nK-Nearest Neighbors.",
+      "media": null,
+      "order": 223,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "svm",
+      "description_md": "## SVM\n\nNodo del catálogo.\n\nSupport Vector Machine.",
+      "media": null,
+      "order": 224,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "decision-tree",
+      "description_md": "## Decision Tree\n\nNodo del catálogo.\n\nÁrbol de decisión.",
+      "media": null,
+      "order": 225,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "random-forest",
+      "description_md": "## Random Forest\n\nNodo del catálogo.\n\nBosque aleatorio de árboles de decisión.",
+      "media": null,
+      "order": 226,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "xgboost",
+      "description_md": "## XGBoost\n\nNodo del catálogo.\n\nGradient boosting con árboles.",
+      "media": null,
+      "order": 227,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "kmeans",
+      "description_md": "## KMeans\n\nNodo del catálogo.\n\nClustering K-Means.",
+      "media": null,
+      "order": 228,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "dbscan",
+      "description_md": "## DBSCAN\n\nNodo del catálogo.\n\nClustering por densidad.",
+      "media": null,
+      "order": 229,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "prophet",
+      "description_md": "## Prophet\n\nNodo del catálogo.\n\nModelo de series temporales Prophet.",
+      "media": null,
+      "order": 230,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "arima",
+      "description_md": "## ARIMA\n\nNodo del catálogo.\n\nModelo ARIMA de series temporales.",
+      "media": null,
+      "order": 231,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "isolation-forest",
+      "description_md": "## Isolation Forest\n\nNodo del catálogo.\n\nDetección de anomalías.",
+      "media": null,
+      "order": 232,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "mlp",
+      "description_md": "## MLP\n\nNodo del catálogo.\n\nPerceptrón multicapa.",
+      "media": null,
+      "order": 233,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "cnn",
+      "description_md": "## CNN\n\nNodo del catálogo.\n\nRed neuronal convolucional.",
+      "media": null,
+      "order": 234,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "lstm",
+      "description_md": "## LSTM\n\nNodo del catálogo.\n\nRed LSTM para series temporales.",
+      "media": null,
+      "order": 235,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "gru",
+      "description_md": "## GRU\n\nNodo del catálogo.\n\nRed GRU para series temporales.",
+      "media": null,
+      "order": 236,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "transformer",
+      "description_md": "## Transformer\n\nNodo del catálogo.\n\nModelo Transformer.",
+      "media": null,
+      "order": 237,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "train-model",
+      "description_md": "## Train Model\n\nNodo del catálogo.\n\nEntrena un modelo con datos históricos.",
+      "media": null,
+      "order": 238,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "predict",
+      "description_md": "## Predict\n\nNodo del catálogo.\n\nGenera una predicción con un modelo entrenado.",
+      "media": null,
+      "order": 239,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "save-model",
+      "description_md": "## Save Model\n\nNodo del catálogo.\n\nGuarda un modelo entrenado.",
+      "media": null,
+      "order": 240,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "load-model",
+      "description_md": "## Load Model\n\nNodo del catálogo.\n\nCarga un modelo previamente guardado.",
+      "media": null,
+      "order": 241,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "llm-openai",
+      "description_md": "## OpenAI\n\nNodo del catálogo.\n\nLlama a un modelo de OpenAI.",
+      "media": null,
+      "order": 242,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "llm-anthropic",
+      "description_md": "## Anthropic\n\nNodo del catálogo.\n\nLlama a un modelo Claude de Anthropic.",
+      "media": null,
+      "order": 243,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "llm-gemini",
+      "description_md": "## Gemini\n\nNodo del catálogo.\n\nLlama a un modelo Gemini de Google.",
+      "media": null,
+      "order": 244,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "llm-deepseek",
+      "description_md": "## DeepSeek\n\nNodo del catálogo.\n\nLlama a un modelo DeepSeek.",
+      "media": null,
+      "order": 245,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "llm-mistral",
+      "description_md": "## Mistral\n\nNodo del catálogo.\n\nLlama a un modelo Mistral.",
+      "media": null,
+      "order": 246,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "llm-ollama",
+      "description_md": "## Ollama\n\nNodo del catálogo.\n\nLlama a un modelo local vía Ollama.",
+      "media": null,
+      "order": 247,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "create-embeddings",
+      "description_md": "## Create Embeddings\n\nNodo del catálogo.\n\nGenera embeddings vectoriales de texto.",
+      "media": null,
+      "order": 248,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "retrieve-documents",
+      "description_md": "## Retrieve Documents\n\nNodo del catálogo.\n\nRecupera documentos relevantes (RAG).",
+      "media": null,
+      "order": 249,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "trading-agent",
+      "description_md": "## Trading Agent\n\nNodo del catálogo.\n\nAgente autónomo de trading.",
+      "media": null,
+      "order": 250,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "research-agent",
+      "description_md": "## Research Agent\n\nNodo del catálogo.\n\nAgente de investigación de mercado.",
+      "media": null,
+      "order": 251,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "http-get",
+      "description_md": "## GET\n\nNodo del catálogo.\n\nSolicitud HTTP GET.",
+      "media": null,
+      "order": 252,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "http-post",
+      "description_md": "## POST\n\nNodo del catálogo.\n\nSolicitud HTTP POST.",
+      "media": null,
+      "order": 253,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "http-put",
+      "description_md": "## PUT\n\nNodo del catálogo.\n\nSolicitud HTTP PUT.",
+      "media": null,
+      "order": 254,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "http-delete",
+      "description_md": "## DELETE\n\nNodo del catálogo.\n\nSolicitud HTTP DELETE.",
+      "media": null,
+      "order": 255,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "websocket",
+      "description_md": "## WebSocket\n\nNodo del catálogo.\n\nConexión WebSocket persistente.",
+      "media": null,
+      "order": 256,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "api-webhook",
+      "description_md": "## Webhook\n\nNodo del catálogo.\n\nRecibe un payload entrante vía webhook.",
+      "media": null,
+      "order": 257,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "rest",
+      "description_md": "## REST\n\nNodo del catálogo.\n\nLlamada genérica a una API REST.",
+      "media": null,
+      "order": 258,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "graphql",
+      "description_md": "## GraphQL\n\nNodo del catálogo.\n\nConsulta a un endpoint GraphQL.",
+      "media": null,
+      "order": 259,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "oauth",
+      "description_md": "## OAuth\n\nNodo del catálogo.\n\nAutenticación OAuth 2.0.",
+      "media": null,
+      "order": 260,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "win-rate",
+      "description_md": "## Win Rate\n\nAnálisis y métricas de backtest.\n\nPorcentaje de operaciones ganadoras.",
+      "media": null,
+      "order": 261,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "drawdown",
+      "description_md": "## Drawdown\n\nAnálisis y métricas de backtest.\n\nCaída máxima desde un pico.",
+      "media": null,
+      "order": 262,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "profit-factor",
+      "description_md": "## Profit Factor\n\nAnálisis y métricas de backtest.\n\nRelación ganancia bruta / pérdida bruta.",
+      "media": null,
+      "order": 263,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "sharpe",
+      "description_md": "## Sharpe\n\nAnálisis y métricas de backtest.\n\nSharpe Ratio.",
+      "media": null,
+      "order": 264,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "sortino",
+      "description_md": "## Sortino\n\nAnálisis y métricas de backtest.\n\nSortino Ratio.",
+      "media": null,
+      "order": 265,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "equity-curve",
+      "description_md": "## Equity Curve\n\nAnálisis y métricas de backtest.\n\nCurva de equity a lo largo del backtest.",
+      "media": null,
+      "order": 266,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "balance-curve",
+      "description_md": "## Balance Curve\n\nAnálisis y métricas de backtest.\n\nCurva de balance a lo largo del backtest.",
+      "media": null,
+      "order": 267,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "trade-list",
+      "description_md": "## Trade List\n\nAnálisis y métricas de backtest.\n\nLista detallada de operaciones.",
+      "media": null,
+      "order": 268,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "trade-statistics",
+      "description_md": "## Trade Statistics\n\nAnálisis y métricas de backtest.\n\nEstadísticas agregadas de operaciones.",
+      "media": null,
+      "order": 269,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "grid-search",
+      "description_md": "## Grid Search\n\nNodo del catálogo.\n\nBúsqueda exhaustiva de parámetros en cuadrícula.",
+      "media": null,
+      "order": 270,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "genetic-algorithm",
+      "description_md": "## Genetic Algorithm\n\nNodo del catálogo.\n\nOptimización por algoritmo genético.",
+      "media": null,
+      "order": 271,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bayesian-optimization",
+      "description_md": "## Bayesian Optimization\n\nNodo del catálogo.\n\nOptimización bayesiana de parámetros.",
+      "media": null,
+      "order": 272,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "walk-forward",
+      "description_md": "## Walk Forward\n\nNodo del catálogo.\n\nValidación walk-forward.",
+      "media": null,
+      "order": 273,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "monte-carlo",
+      "description_md": "## Monte Carlo\n\nNodo del catálogo.\n\nSimulación Monte Carlo.",
+      "media": null,
+      "order": 274,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "python",
+      "description_md": "## Python\n\nEjecución de código (Python, JavaScript, SQL).\n\nEjecuta código Python personalizado.",
+      "media": null,
+      "order": 275,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "javascript",
+      "description_md": "## JavaScript\n\nEjecución de código (Python, JavaScript, SQL).\n\nEjecuta código JavaScript personalizado.",
+      "media": null,
+      "order": 276,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "sql",
+      "description_md": "## SQL\n\nEjecución de código (Python, JavaScript, SQL).\n\nEjecuta una consulta SQL.",
+      "media": null,
+      "order": 277,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "shell",
+      "description_md": "## Shell\n\nEjecución de código (Python, JavaScript, SQL).\n\nEjecuta un comando de shell.",
+      "media": null,
+      "order": 278,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "print",
+      "description_md": "## Print\n\nMuestra valor en consola/logs. Útil para depuración.\n\n- **Outputs**: Pass-through",
+      "media": null,
+      "order": 279,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "debug-log",
+      "description_md": "## Debug Log\n\nLog de depuración detallado.",
+      "media": null,
+      "order": 280,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "inspector",
+      "description_md": "## Inspector\n\nInspecciona valor en la interfaz. Útil para ver contenido de variables.",
+      "media": null,
+      "order": 281,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "breakpoint",
+      "description_md": "## Breakpoint\n\nPausa ejecución en modo debug.",
+      "media": null,
+      "order": 282,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "assert",
+      "description_md": "## Assert\n\nVerifica condición — detiene si falla.",
+      "media": null,
+      "order": 283,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "performance-timer",
+      "description_md": "## Performance Timer\n\nMide tiempo de ejecución entre nodos.",
+      "media": null,
+      "order": 284,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "chart-marker",
+      "description_md": "## Chart Marker\n\nVisualización en charts y dashboards.\n\nMarca un punto en el gráfico.",
+      "media": null,
+      "order": 285,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "horizontal-line",
+      "description_md": "## Horizontal Line\n\nVisualización en charts y dashboards.\n\nDibuja una línea horizontal a un precio.",
+      "media": null,
+      "order": 286,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "vertical-line",
+      "description_md": "## Vertical Line\n\nVisualización en charts y dashboards.\n\nDibuja una línea vertical en un momento dado.",
+      "media": null,
+      "order": 287,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "trend-line",
+      "description_md": "## Trend Line\n\nVisualización en charts y dashboards.\n\nDibuja una línea de tendencia entre dos puntos.",
+      "media": null,
+      "order": 288,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "rectangle",
+      "description_md": "## Rectangle\n\nVisualización en charts y dashboards.\n\nDibuja un rectángulo en el gráfico.",
+      "media": null,
+      "order": 289,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "label",
+      "description_md": "## Label\n\nVisualización en charts y dashboards.\n\nAñade una etiqueta al gráfico.",
+      "media": null,
+      "order": 290,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "arrow",
+      "description_md": "## Arrow\n\nVisualización en charts y dashboards.\n\nDibuja una flecha en el gráfico.",
+      "media": null,
+      "order": 291,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "text-annotation",
+      "description_md": "## Text\n\nVisualización en charts y dashboards.\n\nAñade texto libre al gráfico.",
+      "media": null,
+      "order": 292,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "heatmap",
+      "description_md": "## Heatmap\n\nVisualización en charts y dashboards.\n\nMapa de calor de valores.",
+      "media": null,
+      "order": 293,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "dashboard",
+      "description_md": "## Dashboard\n\nVisualización en charts y dashboards.\n\nPanel con múltiples métricas en vivo.",
+      "media": null,
+      "order": 294,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "notify-telegram",
+      "description_md": "## Telegram\n\nNotificaciones (Telegram, email, webhook).\n\nSends a message to a Telegram chat.",
+      "media": null,
+      "order": 295,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "notify-email",
+      "description_md": "## Email\n\nNotificaciones (Telegram, email, webhook).\n\nSends an email notification.",
+      "media": null,
+      "order": 296,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "webhook",
+      "description_md": "## Webhook\n\nNotificaciones (Telegram, email, webhook).\n\nPOSTs a JSON payload to an external URL.",
+      "media": null,
+      "order": 297,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "fractal",
+      "description_md": "## Fractal\n\nFractal de Bill Williams.\n\n**Outputs**: `{value}` (boolean)\n\n**Parámetros**: `high`, `low` (filtro de precio opcional)",
+      "media": null,
+      "order": 298,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "broker",
+      "description_md": "## Broker\n\nConexiones a brokers/exchanges.\n\nWhich real broker/exchange feeds live candles to the trigger it's connected to.",
+      "media": null,
+      "order": 299,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "binance",
+      "description_md": "## Binance\n\nConexiones a brokers/exchanges.\n\nConnect a Binance account to feed live candles.",
+      "media": null,
+      "order": 300,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "kucoin",
+      "description_md": "## Kucoin\n\nConexiones a brokers/exchanges.\n\nConnect a Kucoin account to feed live candles.",
+      "media": null,
+      "order": 301,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "bitunix",
+      "description_md": "## Bitunix\n\nConexiones a brokers/exchanges.\n\nConnect a Bitunix account to feed live candles.",
+      "media": null,
+      "order": 302,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "note",
+      "description_md": "## Note\n\nNota adhesiva visual. Sin efecto en ejecución.",
+      "media": null,
+      "order": 303,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "image",
+      "description_md": "## Image\n\nMuestra imagen en chart/dashboard.",
+      "media": null,
+      "order": 304,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "save-candle",
+      "description_md": "## Save Candle\n\nGuarda vela actual en DB.",
+      "media": null,
+      "order": 305,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  },
+  {
+    "model": "workflows.nodedocumentation",
+    "fields": {
+      "node_type": "get-candles",
+      "description_md": "## Get Candles\n\nObtiene velas históricas de otro timeframe.\n\n**Parámetros**: `timeframe`, `limit`",
+      "media": null,
+      "order": 306,
+      "created_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-23T00:00:00Z"
+    }
+  }
+]
