@@ -96,8 +96,15 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
         # rows created by THIS execution.
         existing_log_ids = set(NodeExecutionLog.objects.filter(run=run).values_list("pk", flat=True))
 
+        stop_at = request.data.get("stop_at") or node_client_id
+        stop_at_node = None
+        if stop_at != node_client_id:
+            stop_at_node = graph.nodes.select_related("type").filter(client_id=stop_at).first()
+            if stop_at_node is None:
+                return Response({"error": f"stop_at node '{stop_at}' not found in the saved graph."}, status=404)
+
         engine = WorkflowEngine(graph)
-        state = engine.execute(run, trigger_node, tick, df, broker=PaperBroker())
+        state = engine.execute(run, trigger_node, tick, df, broker=PaperBroker(), stop_at_pk=stop_at_node.pk if stop_at_node else target_node.pk)
 
         # Build response using NodeExecutionLog rows so we can include
         # the backend-generated timestamp (`tick_time`) for each node.

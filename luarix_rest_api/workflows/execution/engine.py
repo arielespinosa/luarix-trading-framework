@@ -41,7 +41,7 @@ class WorkflowEngine:
             graph=self.graph, run_mode=run_mode, status=WorkflowRunStatus.RUNNING, started_at=timezone.now()
         )
 
-    def execute(self, run: WorkflowRun, trigger_node: WorkflowNode, tick: Candle, df: pd.DataFrame, broker: Broker | None = None) -> ExecutionState:
+    def execute(self, run: WorkflowRun, trigger_node: WorkflowNode, tick: Candle, df: pd.DataFrame, broker: Broker | None = None, stop_at_pk: int | None = None) -> ExecutionState:
         """Una pasada: sub-red alcanzable desde `trigger_node`, sobre un `run`
         ya existente — muta `run.context_data` in-place (con su propio save
         al final) y agrega NodeExecutionLog. No crea ni cierra el WorkflowRun.
@@ -51,7 +51,11 @@ class WorkflowEngine:
         Devuelve el ExecutionState de esta pasada (antes no devolvía nada;
         dispatch.py lo usa para persistir elementos SMC detectados, ver
         indicator_persistence.py — runner.py/paper_runner.py, backtest,
-        siguen ignorando el retorno)."""
+        siguen ignorando el retorno).
+        `stop_at_pk` (opcional) — si se pasa, el motor se detiene DESPUÉS de
+        ejecutar (o skippear) ese nodo, sin continuar a sus downstream. Útil
+        para debug paso a paso ("Execute Up To" desde el menú contextual del
+        builder)."""
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker)
 
         db_edges = list(self.graph.edges.all())
@@ -64,6 +68,17 @@ class WorkflowEngine:
         db_edges = [e for e in db_edges if e.source_node_id in reachable_pks and e.target_node_id in reachable_pks]
 
         ordered_nodes = self._topological_order(db_nodes, db_edges)
+
+        # stop_at_pk: trunca la lista ordenada para que el motor se detenga
+        # después de procesar el nodo indicado (debug paso a paso). Si el
+        # nodo no está en el subgraph (p.ej. no es reachable desde el
+        # trigger), la lista se deja intacta — caso borde improbable.
+        if stop_at_pk is not None:
+            for idx, n in enumerate(ordered_nodes):
+                if n.pk == stop_at_pk:
+                    ordered_nodes = ordered_nodes[: idx + 1]
+                    break
+
         nodes_by_pk = {node.pk: node for node in db_nodes}
 
         outgoing_by_source = defaultdict(list)
