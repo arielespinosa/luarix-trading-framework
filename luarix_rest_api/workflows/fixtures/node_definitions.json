@@ -112,6 +112,13 @@
           "data_type": "broker",
           "is_subnode_slot": true,
           "required": true
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -1795,6 +1802,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -2144,6 +2158,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -2243,6 +2264,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -2471,6 +2499,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -11329,7 +11364,7 @@
       "tier": "basic",
       "icon": "CoinsBitcoinIcon",
       "description": "Connect a Binance account to feed live candles.",
-      "summary_key": "",
+      "summary_key": "account",
       "inputs": [],
       "outputs": [
         {
@@ -11338,7 +11373,15 @@
           "data_type": "broker"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "account",
+          "label": "Account",
+          "type": "select",
+          "default": "",
+          "dynamic_options": "brokerAccountsForProvider"
+        }
+      ],
       "dynamic_inputs": null,
       "is_executable": false,
       "label_template": "",
@@ -11355,7 +11398,7 @@
       "tier": "basic",
       "icon": "CoinsSwapIcon",
       "description": "Connect a Kucoin account to feed live candles.",
-      "summary_key": "",
+      "summary_key": "account",
       "inputs": [],
       "outputs": [
         {
@@ -11364,7 +11407,15 @@
           "data_type": "broker"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "account",
+          "label": "Account",
+          "type": "select",
+          "default": "",
+          "dynamic_options": "brokerAccountsForProvider"
+        }
+      ],
       "dynamic_inputs": null,
       "is_executable": false,
       "label_template": "",
@@ -11381,13 +11432,104 @@
       "tier": "basic",
       "icon": "PlugSocketIcon",
       "description": "Connect a Bitunix account to feed live candles.",
-      "summary_key": "",
+      "summary_key": "account",
       "inputs": [],
       "outputs": [
         {
           "id": "out",
           "label": "Broker",
           "data_type": "broker"
+        }
+      ],
+      "params": [
+        {
+          "key": "account",
+          "label": "Account",
+          "type": "select",
+          "default": "",
+          "dynamic_options": "brokerAccountsForProvider"
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": false,
+      "label_template": "",
+      "node_kind": "subnode"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "paperbroker",
+    "fields": {
+      "label": "Paper broker",
+      "category": "connections",
+      "group": "broker",
+      "tier": "basic",
+      "icon": "HourglassIcon",
+      "description": "Simulate trading forward from a chosen past date -- no real account needed.",
+      "summary_key": "start_date",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Broker",
+          "data_type": "broker"
+        }
+      ],
+      "params": [
+        {
+          "key": "start_date",
+          "label": "Start date",
+          "type": "date",
+          "default": ""
+        }
+      ],
+      "dynamic_inputs": null,
+      "is_executable": false,
+      "label_template": "",
+      "node_kind": "subnode"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "use-candles",
+    "fields": {
+      "label": "Use Candles",
+      "category": "chart",
+      "tier": "basic",
+      "icon": "ChartCandlestickIcon",
+      "description": "Marca este nodo como la fuente de velas real del chart visual del builder.",
+      "summary_key": "",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Chart",
+          "data_type": "chart"
+        }
+      ],
+      "params": [],
+      "dynamic_inputs": null,
+      "is_executable": false,
+      "label_template": "",
+      "node_kind": "subnode"
+    }
+  },
+  {
+    "model": "workflows.nodedefinition",
+    "pk": "use-indicator",
+    "fields": {
+      "label": "Use Indicator",
+      "category": "chart",
+      "tier": "basic",
+      "icon": "ChartLineData02Icon",
+      "description": "Marca este indicador como visible en el chart del builder, con sus valores reales.",
+      "summary_key": "",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "label": "Chart",
+          "data_type": "chart"
         }
       ],
       "params": [],
@@ -11520,6 +11662,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "any"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [

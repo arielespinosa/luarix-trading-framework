@@ -1,3 +1,4 @@
+import pandas as pd
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -5,9 +6,13 @@ from rest_framework.views import APIView
 
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle
-from marketdata.services import get_recent_history
+from core.choices import TIMEFRAME_PANDAS_FREQ
+from marketdata.services import ensure_coverage, get_recent_history
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
+from workflows.execution.live_manager import connected_broker_subnode, resolve_broker_account_for_on_candle
+from workflows.execution.paperbroker_sim import execution_broker_for as paperbroker_execution_broker_for
+from workflows.execution.paperbroker_sim import sim_time as paperbroker_sim_time
 from workflows.models import (
     NodeExecutionLog,
     NodeExecutionLogStatus,
@@ -15,6 +20,12 @@ from workflows.models import (
     WorkflowRunMode,
 )
 from workflows.viewsets.mixins import StrategyScopedMixin
+
+# How far back to look when topping up the candle cache before a single-node
+# Execute on "On Candle" -- just enough to guarantee the latest closed candle
+# is present (ensure_coverage only fetches what's actually missing), not a
+# full historical backfill on every click.
+_EXECUTE_COVERAGE_LOOKBACK_CANDLES = 3
 
 
 class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
@@ -32,7 +43,19 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
     "On Start" correctamente. Siempre ejecuta contra un `PaperBroker`
     nuevo, nunca el broker real configurado para el grafo -- un click de
     "Execute" para inspeccionar un nodo no debe poder colocar una orden
-    real."""
+    real. Para un trigger "On Candle" sí resuelve y consulta el broker de
+    DATOS real conectado (`resolve_broker_account_for_on_candle`, misma
+    función que usa un despliegue en vivo) -- trae el último candle YA
+    CERRADO de ese broker específico, sin bloquear esperando el próximo
+    cierre en tiempo real. EXCEPCIÓN: si el sub-nodo conectado es
+    `paperbroker` (simulación de fecha, NO backtesting -- sigue siendo este
+    mismo `WorkflowRun`/Execute, solo con una referencia de tiempo distinta),
+    no hace falta ninguna `BrokerAccount` real -- lee datos cacheados (por
+    defecto Binance, sin filtrar) hasta un cursor de tiempo simulado que
+    arranca en `start_date` y avanza un candle por click, y ejecuta las
+    órdenes contra un `PaperBroker` que persiste entre clicks (en vez de uno
+    nuevo y desechable en cada click) para que fills/OCO sobrevivan de un
+    click al siguiente -- ver `workflows/execution/paperbroker_sim.py`."""
 
     permission_classes = [IsAuthenticated]
 
@@ -63,7 +86,68 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
 
         timeframe = trigger_node.config.get("timeframe") or "4h"
         symbol = graph.strategy.symbol_id
-        df = get_recent_history(symbol, timeframe, timezone.now())
+
+        # Reuse the graph's real, persisted `active_run` -- same field a
+        # real deploy uses. Guaranteed `None` here (never set outside a real
+        # deploy) unless a previous manual test already created one, in
+        # which case that's exactly the accumulating context we want.
+        # Fetched BEFORE resolving the broker/history below because the
+        # `paperbroker` branch needs it -- its simulated-time cursor lives
+        # in `run.context_data`.
+        run = graph.active_run
+        if run is None:
+            run = WorkflowEngine(graph).start_run(WorkflowRunMode.MANUAL)
+            graph.active_run = run
+            graph.save(update_fields=["active_run"])
+
+        # "On Candle" is only genuinely testable through whichever real
+        # Broker sub-node is actually wired to it -- reuses the SAME
+        # resolution `LiveFeedManager` already uses for real live
+        # deployments (`resolve_broker_account_for_on_candle`), so Execute
+        # behaves identically to a live run: Binance connected -> Binance's
+        # own latest candle, Bitunix -> Bitunix's. Previously this always
+        # read `get_recent_history(..., provider=None)` -- whatever was
+        # cached for ANY provider -- so which broker sub-node was attached
+        # never actually mattered.
+        provider = None
+        reference_time = timezone.now()
+        is_paperbroker = False
+        if trigger_node.type_id == "on-candle":
+            subnode = connected_broker_subnode(trigger_node)
+            if subnode is not None and subnode.type_id == "paperbroker":
+                is_paperbroker = True
+                start_date_str = subnode.config.get("start_date")
+                if not start_date_str:
+                    return Response(
+                        {
+                            "error": "This Paper broker sub-node needs a Start date before testing -- "
+                            "set one to simulate trading forward from that date."
+                        },
+                        status=422,
+                    )
+                reference_time = paperbroker_sim_time(run, start_date_str, timeframe)
+                # provider stays None -- same "Binance by default" cached
+                # data every other unfiltered lookup already used before
+                # Part 1, left as-is; no `ensure_coverage` call either
+                # (mirrors `ensure_coverage`'s own PAPER-account exception:
+                # there's no real broker to fetch fresh candles from, data
+                # is assumed to already be cached).
+            else:
+                account = resolve_broker_account_for_on_candle(trigger_node, graph)
+                if account is None:
+                    return Response(
+                        {
+                            "error": "This On Candle node has no Broker sub-node connected (or its account "
+                            "has no active credentials) -- attach one (Binance, Bitunix, Paper broker...) "
+                            "before testing it."
+                        },
+                        status=422,
+                    )
+                provider = account.broker_id.lower()
+                lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[timeframe]) * _EXECUTE_COVERAGE_LOOKBACK_CANDLES
+                ensure_coverage(account, symbol, timeframe, reference_time - lookback, reference_time)
+
+        df = get_recent_history(symbol, timeframe, reference_time, provider=provider)
         if df.empty:
             return Response({"error": f"No recent {timeframe} history available for {symbol}."}, status=422)
 
@@ -79,16 +163,6 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             volume=float(last_row.get("volume", 0) or 0),
         )
 
-        # Reuse the graph's real, persisted `active_run` -- same field a
-        # real deploy uses. Guaranteed `None` here (never set outside a real
-        # deploy) unless a previous manual test already created one, in
-        # which case that's exactly the accumulating context we want.
-        run = graph.active_run
-        if run is None:
-            run = WorkflowEngine(graph).start_run(WorkflowRunMode.MANUAL)
-            graph.active_run = run
-            graph.save(update_fields=["active_run"])
-
         # `run` now persists across calls (it's no longer deleted at the end
         # of this request), so `NodeExecutionLog.objects.filter(run=run)`
         # would otherwise return every node log from every previous manual
@@ -96,15 +170,37 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
         # rows created by THIS execution.
         existing_log_ids = set(NodeExecutionLog.objects.filter(run=run).values_list("pk", flat=True))
 
-        stop_at = request.data.get("stop_at") or node_client_id
+        # No `stop_at` sent -> run the FULL reachable cascade (`stop_at_pk`
+        # stays `None`, the engine doesn't truncate at all). This is
+        # "Execute Cascade"'s whole point -- the previous version of this
+        # line defaulted `stop_at` to `node_client_id` whenever it was
+        # absent, which made `stop_at_pk` always equal the clicked node and
+        # silently truncated every cascade run down to just that one node
+        # (confirmed live: 3-node cascade produced only 1 log row). Only
+        # truncate when a real `stop_at` is explicitly provided (the
+        # separate "Execute" context-menu action, `builder.execute(id)` in
+        # `flow-node.tsx`, which passes its own node id as `stop_at`).
+        stop_at = request.data.get("stop_at")
         stop_at_node = None
-        if stop_at != node_client_id:
+        if stop_at:
             stop_at_node = graph.nodes.select_related("type").filter(client_id=stop_at).first()
             if stop_at_node is None:
                 return Response({"error": f"stop_at node '{stop_at}' not found in the saved graph."}, status=404)
 
+        if is_paperbroker:
+            # Persistent across clicks (`paperbroker_sim.py`) -- otherwise
+            # simulated fills/OCO from a previous click would vanish before
+            # the "next" simulated candle sees them.
+            broker = paperbroker_execution_broker_for(run, graph.strategy.capital)
+        else:
+            # Always a fresh, disposable PaperBroker for every other
+            # trigger -- a plain "Execute" to inspect a node must never be
+            # able to place a real order or accumulate simulated state
+            # across clicks when the user isn't deliberately time-traveling.
+            broker = PaperBroker()
+
         engine = WorkflowEngine(graph)
-        state = engine.execute(run, trigger_node, tick, df, broker=PaperBroker(), stop_at_pk=stop_at_node.pk if stop_at_node else target_node.pk)
+        state = engine.execute(run, trigger_node, tick, df, broker=broker, stop_at_pk=stop_at_node.pk if stop_at_node else None)
 
         # Build response using NodeExecutionLog rows so we can include
         # the backend-generated timestamp (`tick_time`) for each node.

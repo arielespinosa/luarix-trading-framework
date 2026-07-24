@@ -23,12 +23,16 @@ HISTORY_LOOKBACK_CANDLES = 500
 _CONCRETE_BROKER_PROVIDER = {"binance": "BINANCE", "bitunix": "BITUNIX", "kucoin": "KUCOIN"}
 
 
-def _connected_broker_subnode(node):
+def connected_broker_subnode(node):
     """El nodo sub-nodo (`node_kind="subnode"`) conectado al slot `broker` de
     `node`, si existe. Slot hardcodeado a propósito -- hoy es el único
     `is_subnode_slot` que existe en todo el catálogo (On Candle -> Broker);
     generalizar a "cualquier slot is_subnode_slot" cuando haya un segundo
-    caso (ej. un nodo de Conexión a Base de Datos -> sub-nodo Server)."""
+    caso (ej. un nodo de Conexión a Base de Datos -> sub-nodo Server).
+    Público (no `_`-prefijado) -- `node_execution.py` también lo usa
+    directamente para distinguir un sub-nodo `paperbroker` (simulación de
+    fecha, sin `BrokerAccount` real) de los brokers reales ANTES de decidir
+    si vale la pena resolver una cuenta."""
     edge = node.incoming_edges.filter(target_port="broker").select_related("source_node__type").first()
     if edge is None or edge.source_node.type.node_kind != "subnode":
         return None
@@ -41,8 +45,11 @@ def resolve_broker_account_for_on_candle(node, graph):
     Broker conectado (busca la cuenta activa del dueño del grafo para ese
     proveedor) sobre `graph.data_broker_account` (nivel de grafo completo,
     la única fuente que existía antes de que los sub-nodos existieran).
-    `None` si no hay ninguna fuente resuelta (ni sub-nodo ni fallback)."""
-    subnode = _connected_broker_subnode(node)
+    `None` si no hay ninguna fuente resuelta (ni sub-nodo ni fallback).
+    No reconoce `paperbroker` a propósito -- ese sub-nodo no tiene ni
+    necesita una `BrokerAccount` real (ver `node_execution.py`, que lo
+    intercepta ANTES de llegar acá)."""
+    subnode = connected_broker_subnode(node)
     if subnode is not None:
         # Concrete types (binance/kucoin) carry no config -- their identity
         # IS the provider. The legacy generic "broker" node (kept alive for
@@ -50,6 +57,22 @@ def resolve_broker_account_for_on_candle(node, graph):
         # resolves via its `config["broker"]` dropdown value.
         provider = _CONCRETE_BROKER_PROVIDER.get(subnode.type_id) or subnode.config.get("broker")
         if provider:
+            # An explicit `account` (a real BrokerAccount.id, see the
+            # concrete types' new "Account" param, 0045_broker_account_param)
+            # wins when set -- re-checked against owner/provider/is_active
+            # so a stale id (deleted account, account reassigned to a
+            # different broker) can't silently leak another user's account
+            # or resolve to the wrong provider; falls through to "first
+            # active account for this provider" otherwise, same as before
+            # this param existed (every graph saved before it defaults to
+            # "").
+            account_id = subnode.config.get("account")
+            if account_id:
+                account = BrokerAccount.objects.filter(
+                    pk=account_id, owner=graph.strategy.owner, broker_id=provider, is_active=True
+                ).first()
+                if account is not None:
+                    return account
             account = BrokerAccount.objects.filter(
                 owner=graph.strategy.owner, broker_id=provider, is_active=True
             ).first()

@@ -8,6 +8,7 @@ from indicators.models import DetectionRun, DetectionRunStatus
 from workflows.execution.broadcast import broadcast_workflow_run_event
 from workflows.execution.dispatch import discard_execution_broker, dispatch_on_start
 from workflows.execution.engine import WorkflowEngine
+from workflows.execution.paperbroker_sim import discard_test_broker
 from workflows.execution.validation import validate_for_deploy
 from workflows.models import (
     WorkflowDeployment,
@@ -110,6 +111,13 @@ def stop(graph: "WorkflowGraph", performed_by=None) -> None:
     graph.status = WorkflowGraphStatus.DRAFT
     graph.save(update_fields=["status", "active_run"])
     discard_execution_broker(graph.pk)
+    if stopped_run_id is not None:
+        # Leftover simulated broker state from `paperbroker` sub-node
+        # testing (see `paperbroker_sim.py`) must not leak into whatever
+        # `active_run` gets created next -- same cleanup moment as
+        # `discard_execution_broker` above, just keyed by run instead of
+        # graph.
+        discard_test_broker(stopped_run_id)
     _record_deployment(graph, WorkflowDeploymentAction.STOP, performed_by, [])
     if stopped_run_id is not None:
         broadcast_workflow_run_event(stopped_run_id, "workflow_status", {"status": WorkflowGraphStatus.DRAFT})

@@ -22,7 +22,12 @@ class OnTickExecutor(NodeExecutor):
 @register_executor
 class OnCandleExecutor(NodeExecutor):
     """Igual que OnTickExecutor — sin esto el trigger queda SKIPPED y no
-    produce output para nodos conectados directo a él (ver docs/plans/bugs.md)."""
+    produce output para nodos conectados directo a él (ver docs/plans/bugs.md).
+    Passthrough COMPLETO de `state.tick` (no solo symbol/open_time/close) --
+    el frontend (`lib/run-store.ts`) reusa este mismo output para alimentar
+    el chart de velas real y las sparklines de indicadores del builder, en
+    vez de un fetch de mercado aparte (Yahoo Finance) desconectado del
+    símbolo/broker real de la estrategia."""
 
     type_key = "on-candle"
 
@@ -30,8 +35,13 @@ class OnCandleExecutor(NodeExecutor):
         return NodeExecutionResult(
             output={
                 "symbol": state.tick.symbol,
+                "timeframe": state.tick.timeframe,
                 "open_time": state.tick.open_time.isoformat(),
+                "open": state.tick.open,
+                "high": state.tick.high,
+                "low": state.tick.low,
                 "close": state.tick.close,
+                "volume": state.tick.volume,
             }
         )
 
