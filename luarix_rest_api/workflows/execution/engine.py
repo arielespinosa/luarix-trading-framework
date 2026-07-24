@@ -10,7 +10,7 @@ from django.utils import timezone
 from workflows.execution import nodes  # noqa: F401  (puebla el registro de NodeExecutor)
 from workflows.execution.graph_utils import reachable_from
 from workflows.execution.registry import get_executor
-from workflows.execution.types import ExecutionState
+from workflows.execution.types import ExecutionState, WorkflowHalt
 from workflows.models import (
     NodeErrorPolicy,
     NodeExecutionLog,
@@ -123,6 +123,12 @@ class WorkflowEngine:
 
             try:
                 result = executor.execute(node, state)
+            except WorkflowHalt:
+                NodeExecutionLog.objects.create(
+                    run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
+                    error_message="Workflow halted by Stop Workflow node.", tick_time=tick.open_time,
+                )
+                break
             except Exception as exc:
                 # `on_error="stop"` (nuevo default, antes el motor SIEMPRE
                 # seguía en silencio) corta el resto de `ordered_nodes` para

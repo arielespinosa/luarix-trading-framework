@@ -11,6 +11,13 @@ if TYPE_CHECKING:
     from workflows.models import WorkflowNode, WorkflowRun
 
 
+class WorkflowHalt(Exception):
+    """Raised by the StopWorkflow executor to halt the current pass immediately.
+    Caught by WorkflowEngine.execute() — breaks the node loop and returns the
+    current state, so no downstream nodes run."""
+    pass
+
+
 @dataclass
 class NodeExecutionResult:
     """Lo que produjo un NodeExecutor.execute(). `context_key` solo importa

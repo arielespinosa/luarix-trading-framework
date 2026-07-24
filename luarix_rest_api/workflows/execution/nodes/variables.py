@@ -128,7 +128,7 @@ class SetVariableExecutor(NodeExecutor):
                 name = row.get("name")
                 if not name:
                     continue
-                value = _resolve_row_value(row.get("value") or "", node, state)
+                value = _resolve_row_value(row.get("value") if row.get("value") is not None else "", node, state)
                 value = _coerce_value(value, row.get("vartype"))
                 value = _coerce_object_value(value, bool(row.get("object_type")))
                 result[name] = value
@@ -178,7 +178,7 @@ class GetVariableExecutor(NodeExecutor):
             for row in rows:
                 name = row.get("name")
                 if name:
-                    result[name] = resolve(name, row.get("value") or "")
+                    result[name] = resolve(name, row.get("value") if row.get("value") is not None else "")
             return NodeExecutionResult(output=result)
 
         # Back-compat: pre-redesign graphs with no `variables` rows -- this

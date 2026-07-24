@@ -25,8 +25,8 @@ if TYPE_CHECKING:
     from workflows.execution.types import ExecutionState
     from workflows.models import WorkflowNode
 
-_TOKEN_RE_GLOBAL = re.compile(r'\{\{\s*\$node\[\s*"([^"]+)"\s*\]\.json\.([A-Za-z0-9_]+)\s*\}\}')
-_TOKEN_RE_ANCHORED = re.compile(r'^\{\{\s*\$node\[\s*"([^"]+)"\s*\]\.json\.([A-Za-z0-9_]+)\s*\}\}$')
+_TOKEN_RE_GLOBAL = re.compile(r'\{\{\s*\$node\[\s*"([^"]+)"\s*\]\.json\.([A-Za-z0-9_.]+)\s*\}\}')
+_TOKEN_RE_ANCHORED = re.compile(r'^\{\{\s*\$node\[\s*"([^"]+)"\s*\]\.json\.([A-Za-z0-9_.]+)\s*\}\}$')
 
 
 def _resolve_one(client_id: str, key: str, node: "WorkflowNode", state: "ExecutionState") -> Any:
@@ -34,7 +34,10 @@ def _resolve_one(client_id: str, key: str, node: "WorkflowNode", state: "Executi
     not graph-wide. A dangling reference (disconnected/removed upstream node,
     or a key that isn't in its output) resolves to `None` rather than
     raising, so one stale token degrades gracefully instead of failing the
-    whole node's execution."""
+    whole node's execution.
+    
+    Supports dot-separated nested keys (`fractal.low`) — traverses nested
+    dicts/lists automatically."""
     for edge in node.incoming_edges.select_related("source_node").all():
         if edge.source_node.client_id != client_id:
             continue
@@ -42,6 +45,26 @@ def _resolve_one(client_id: str, key: str, node: "WorkflowNode", state: "Executi
         if result is None:
             return None
         output = result.output
+        # Dot-separated nested key: traverse through dicts/lists
+        if "." in key:
+            parts = key.split(".")
+            current = output
+            for part in parts:
+                if current is None:
+                    return None
+                if isinstance(current, dict):
+                    current = current.get(part)
+                elif isinstance(current, (list, tuple)):
+                    # For lists, try last item's field (same convention as
+                    # single-key list handling below)
+                    if current and isinstance(current[-1], dict):
+                        current = current[-1].get(part)
+                    else:
+                        return None
+                else:
+                    return None
+            return current
+
         if isinstance(output, dict):
             return output.get(key)
         # List outputs (HH/LL/order-blocks etc.): expose the array under

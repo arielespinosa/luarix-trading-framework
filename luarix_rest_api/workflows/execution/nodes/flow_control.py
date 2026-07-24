@@ -4,7 +4,7 @@ from workflows.execution.base import NodeExecutor
 from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.nodes._shared import upstream_value
 from workflows.execution.registry import register_executor
-from workflows.execution.types import ExecutionState, NodeExecutionResult
+from workflows.execution.types import ExecutionState, NodeExecutionResult, WorkflowHalt
 
 _EXPR_RE = re.compile(r"\$\{(\w+)\}")
 
@@ -32,6 +32,10 @@ def _resolve_value(raw, upstream_data: dict, node=None, state=None):
         val = upstream_data.get(key)
         if val is not None:
             return val
+
+    # Parsear "true"/"false" como booleano (independiente de mayúsculas)
+    if raw.lower() in ("true", "false"):
+        return raw.lower() == "true"
 
     try:
         return float(raw)
@@ -111,6 +115,17 @@ class IfExecutor(NodeExecutor):
             "conditions": details,
             "upstream": upstream_data,
         })
+
+
+@register_executor
+class StopWorkflowExecutor(NodeExecutor):
+    """Detiene el workflow inmediatamente — ningún nodo downstream se ejecuta
+    en esta pasada. Lanza WorkflowHalt que el engine captura y rompe el loop."""
+
+    type_key = "stop-workflow"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        raise WorkflowHalt("Workflow halted by Stop Workflow node.")
 
 
 @register_executor
