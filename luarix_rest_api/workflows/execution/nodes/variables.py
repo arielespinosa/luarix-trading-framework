@@ -44,10 +44,49 @@ def _variables_configured(node) -> bool:
 def _resolve_row_value(raw_value, node, state: ExecutionState):
     """A row's own value if authored, else the connected Input's value as-is
     -- same fallback for every row regardless of how many there are (matches
-    the "Value" param's own hint text)."""
-    if raw_value:
-        return resolve_node_template(raw_value, node, state)
+    the "Value" param's own hint text). Non-string values (number/bool from
+    JSON) are returned directly; strings are resolved as templates."""
+    if raw_value is not None and raw_value != "":
+        if isinstance(raw_value, str):
+            return resolve_node_template(raw_value, node, state)
+        return raw_value
     return upstream_value(node, state)
+
+
+def _coerce_value(value, vartype: str | None):
+    """Cast a resolved row value to the declared vartype (string/int/float/bool).
+    No-op (returns value as-is) when vartype is None, empty, or "string".
+    If the value is already the correct Python type (number/bool from JSON
+    parse), returns it directly."""
+    if not vartype or vartype == "string":
+        return value
+    if vartype == "int":
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float)):
+            return int(value)
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return value
+    if vartype == "float":
+        if isinstance(value, bool):
+            return float(value)
+        if isinstance(value, (int, float)):
+            return float(value)
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return value
+    if vartype == "bool":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.lower() in ("true", "1", "yes")
+        if isinstance(value, (int, float)):
+            return value != 0
+        return bool(value)
+    return value
 
 
 def _coerce_object_value(value, is_object_row: bool):
@@ -90,6 +129,7 @@ class SetVariableExecutor(NodeExecutor):
                 if not name:
                     continue
                 value = _resolve_row_value(row.get("value") or "", node, state)
+                value = _coerce_value(value, row.get("vartype"))
                 value = _coerce_object_value(value, bool(row.get("object_type")))
                 result[name] = value
                 if write_context:
