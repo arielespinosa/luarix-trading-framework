@@ -87,7 +87,7 @@ class SaveCandleExecutorTests(TestCase):
     def test_success_with_resolved_provider(self):
         run = _FakeRun(graph=_FakeGraph(data_broker_account=_FakeBrokerAccount("BINANCE")))
         with patch("workflows.execution.nodes.database.ensure_partition_exists") as mock_ensure, \
-             patch("workflows.execution.nodes.database._bulk_upsert_candles") as mock_upsert:
+             patch("workflows.execution.nodes.database.bulk_upsert_candles") as mock_upsert:
             result = SaveCandleExecutor().execute(FakeNode(), _state(run=run))
 
         self.assertEqual(result.output["status"], "success")
@@ -98,7 +98,7 @@ class SaveCandleExecutorTests(TestCase):
 
     def test_error_when_no_provider_resolvable(self):
         run = _FakeRun(graph=_FakeGraph(data_broker_account=None))
-        with patch("workflows.execution.nodes.database._bulk_upsert_candles") as mock_upsert:
+        with patch("workflows.execution.nodes.database.bulk_upsert_candles") as mock_upsert:
             result = SaveCandleExecutor().execute(FakeNode(), _state(run=run))
 
         self.assertEqual(result.output["status"], "error")
@@ -108,7 +108,7 @@ class SaveCandleExecutorTests(TestCase):
     def test_error_when_upsert_raises(self):
         run = _FakeRun(graph=_FakeGraph(data_broker_account=_FakeBrokerAccount("BINANCE")))
         with patch("workflows.execution.nodes.database.ensure_partition_exists"), \
-             patch("workflows.execution.nodes.database._bulk_upsert_candles", side_effect=RuntimeError("db is down")):
+             patch("workflows.execution.nodes.database.bulk_upsert_candles", side_effect=RuntimeError("db is down")):
             result = SaveCandleExecutor().execute(FakeNode(), _state(run=run))
 
         self.assertEqual(result.output["status"], "error")

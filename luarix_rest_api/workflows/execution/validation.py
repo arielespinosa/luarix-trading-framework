@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from workflows.execution.graph_utils import has_cycle, reachable_from, trigger_nodes
+from workflows.execution.registry import get_executor
 
 if TYPE_CHECKING:
     from workflows.models import WorkflowGraph, WorkflowNode
@@ -71,11 +72,13 @@ def _missing_subnode_errors(
     return errors
 
 
-def _required_param_warnings(graph: "WorkflowGraph", nodes: list["WorkflowNode"] | None = None) -> list[str]:
+def required_param_problems(graph: "WorkflowGraph", nodes: list["WorkflowNode"] | None = None) -> list[str]:
     """Nodos cuyo tipo declara `required: true` en un param (ver fixture,
     conjunto acotado a los tipos ya ejecutables) pero cuyo `config` no tiene
     un valor real puesto (falta la clave, o está vacío/None/""). `nodes`,
-    si se pasa, evita una query propia -- ver `validate_graph_health`."""
+    si se pasa, evita una query propia -- ver `validate_graph_health`.
+    Público (no `_`-prefijado) -- también lo usa `compile_strategy`
+    (`workflows/execution/compile.py`) como parte de su Fase 1."""
     warnings: list[str] = []
     if nodes is None:
         nodes = list(graph.nodes.select_related("type").all())
@@ -88,6 +91,27 @@ def _required_param_warnings(graph: "WorkflowGraph", nodes: list["WorkflowNode"]
                 node_label = node.label or node.type.label
                 warnings.append(f"'{node_label}' necesita un valor para '{param['label']}'.")
     return warnings
+
+
+def node_executor_validation_errors(graph: "WorkflowGraph") -> list[str]:
+    """Corre el nuevo hook opcional `NodeExecutor.validate(node, graph)`
+    (`workflows/execution/base.py`, default no-op) para cada nodo
+    EJECUTABLE del grafo -- validación semántica propia de cada tipo de
+    nodo, más allá de lo genérico ya cubierto arriba (params/sub-nodos
+    requeridos, tipos de puerto, ciclos). Solo llamado por
+    `workflows/execution/compile.py::compile_strategy` -- ningún executor
+    tiene overrides todavía (el hook queda listo para usarse
+    incrementalmente), así que esto no cambia ningún comportamiento hasta
+    que un executor concreto lo sobrescriba."""
+    errors: list[str] = []
+    for node in graph.nodes.select_related("type").filter(type__is_executable=True):
+        executor = get_executor(node.type_id)
+        if executor is None:
+            continue
+        node_label = node.label or node.type.label
+        for message in executor.validate(node, graph):
+            errors.append(f"'{node_label}': {message}")
+    return errors
 
 
 def _orphan_node_warnings(
@@ -182,6 +206,6 @@ def validate_graph_health(graph: "WorkflowGraph") -> list[dict]:
     results: list[dict] = [
         {"level": "error", "message": msg} for msg in validate_for_deploy(graph, nodes=nodes, edges=edges)
     ]
-    results.extend({"level": "warning", "message": msg} for msg in _required_param_warnings(graph, nodes))
+    results.extend({"level": "warning", "message": msg} for msg in required_param_problems(graph, nodes))
     results.extend({"level": "warning", "message": msg} for msg in _orphan_node_warnings(graph, edges, nodes))
     return results

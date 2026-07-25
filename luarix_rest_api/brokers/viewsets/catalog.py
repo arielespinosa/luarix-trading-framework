@@ -11,6 +11,11 @@ INTERVAL_LABELS = {
     "15m": "15 minutos", "30m": "30 minutos", "1h": "1 hora", "2h": "2 horas",
     "4h": "4 horas", "6h": "6 horas", "8h": "8 horas", "12h": "12 horas",
     "1d": "1 día", "3d": "3 días", "1w": "1 semana", "1M": "1 mes",
+    # Sintéticas (`core/choices.py::TimeframeChoices.MONTH3/6/12`) -- ningún
+    # broker las soporta de verdad, se listan igual porque son un servicio
+    # del sistema (resample de "1M"), no una capacidad propia de cada
+    # provider -- ver `marketdata/synthetic_timeframes.py`.
+    "3M": "3 meses", "6M": "6 meses", "12M": "12 meses",
 }
 
 

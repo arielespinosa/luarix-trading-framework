@@ -8,6 +8,8 @@ from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle
 from core.choices import TIMEFRAME_PANDAS_FREQ
 from marketdata.services import ensure_coverage, get_recent_history
+from workflows.execution.broadcast import broadcast_workflow_run_event
+from workflows.execution.compile import compile_strategy
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
 from workflows.execution.live_manager import connected_broker_subnode, resolve_broker_account_for_on_candle
@@ -20,6 +22,14 @@ from workflows.models import (
     WorkflowRunMode,
 )
 from workflows.viewsets.mixins import StrategyScopedMixin
+
+# Ventana de lookback para compile_strategy en modo draft (opt-in, ver
+# "compile" abajo) -- mismas 500 velas "recientes" que el resto del sistema
+# ya usa como lookback por defecto (`get_recent_history`'s default `limit`),
+# medidas en el timeframe del propio trigger. Aplica como UNA sola ventana
+# de tiempo a TODAS las necesidades de velas del grafo (no una por
+# timeframe) -- simplificación deliberada, ver `compile_strategy`.
+_COMPILE_LOOKBACK_CANDLES = 500
 
 # How far back to look when topping up the candle cache before a single-node
 # Execute on "On Candle" -- just enough to guarantee the latest closed candle
@@ -71,18 +81,24 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
                 status=409,
             )
 
+        mode = request.data.get("mode", "cascade")
         target_node = graph.nodes.select_related("type").filter(client_id=node_client_id).first()
         if target_node is None:
             return Response({"error": "Node not found in the saved graph."}, status=404)
 
         edges = list(graph.edges.all())
         trigger_node = None
-        for trigger in trigger_nodes(graph):
-            if target_node.pk in reachable_from(trigger.pk, edges):
-                trigger_node = trigger
-                break
+        if mode == "single":
+            triggers = trigger_nodes(graph)
+            trigger_node = triggers[0] if triggers else None
+        else:
+            for trigger in trigger_nodes(graph):
+                if target_node.pk in reachable_from(trigger.pk, edges):
+                    trigger_node = trigger
+                    break
         if trigger_node is None:
-            return Response({"error": "This node isn't connected to any trigger yet."}, status=422)
+            msg = "No trigger node found in the graph." if mode == "single" else "This node isn't connected to any trigger yet."
+            return Response({"error": msg}, status=422)
 
         timeframe = trigger_node.config.get("timeframe") or "4h"
         symbol = graph.strategy.symbol_id
@@ -99,6 +115,29 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             run = WorkflowEngine(graph).start_run(WorkflowRunMode.MANUAL)
             graph.active_run = run
             graph.save(update_fields=["active_run"])
+
+        # `compile` is opt-in for draft (unlike Backtest/Deploy, which
+        # always compile) -- a quick test click doesn't necessarily need
+        # the overhead of validating every node + bulk-fetching candle
+        # coverage for the whole graph every time. The frontend asks the
+        # user first (AlertDialog) and only sends `compile: true` when they
+        # choose "Compilar y ejecutar". `compile: false`/absent -> the rest
+        # of this view behaves EXACTLY as before (its own on-candle-only
+        # broker resolution + `ensure_coverage` below, untouched).
+        if request.data.get("compile"):
+            now = timezone.now()
+            lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[timeframe]) * _COMPILE_LOOKBACK_CANDLES
+            compile_result = compile_strategy(
+                graph,
+                WorkflowRunMode.MANUAL,
+                start=now - lookback,
+                end=now,
+                on_progress=lambda step, status, message=None: broadcast_workflow_run_event(
+                    run.pk, "workflow_compile", {"step": step, "status": status, "message": message}
+                ),
+            )
+            if not compile_result.ok:
+                return Response({"error": "; ".join(compile_result.errors), "errors": compile_result.errors}, status=422)
 
         # "On Candle" is only genuinely testable through whichever real
         # Broker sub-node is actually wired to it -- reuses the SAME
@@ -200,13 +239,14 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             broker = PaperBroker()
 
         engine = WorkflowEngine(graph)
-        state = engine.execute(
-            run, trigger_node, tick, df, broker=broker,
-            stop_at_pk=stop_at_node.pk if stop_at_node else None, edges=edges,
-        )
+        state = engine.execute(run, trigger_node, tick, df, broker=broker, stop_at_pk=stop_at_node.pk if stop_at_node else None, edges=edges, mode=mode, target_node_pk=target_node.pk if mode == "single" else None)
 
         # Build response using NodeExecutionLog rows so we can include
         # the backend-generated timestamp (`tick_time`) for each node.
+        # Deliberately NOT falling back to `state.executed_nodes` here
+        # (removed): the engine now pre-loads cached node outputs into
+        # `state.executed_nodes` for `_should_skip_node`, so iterating it
+        # would include stale cached results from previous passes.
         executed: dict[str, dict] = {}
         logs = NodeExecutionLog.objects.filter(run=run).exclude(pk__in=existing_log_ids).select_related("node")
         for log in logs:
@@ -218,15 +258,8 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             elif log.status == NodeExecutionLogStatus.FAILED:
                 executed[cid] = {"status": "failed", "error": log.error_message, "time": ts}
             else:
-                # SKIPPED and any other statuses
-                executed.setdefault(cid, {"status": "skipped", "time": ts})
-
-        # Ensure any executed nodes that for some reason don't have a
-        # NodeExecutionLog row are still reported (fallback to now).
-        for pk, node in state.executed_nodes.items():
-            cid = node.client_id
-            if cid not in executed:
-                result = state.node_outputs.get(pk)
-                executed[cid] = {"status": "success", "output": result.output if result else None, "time": timezone.now().isoformat()}
+                # SKIPPED and any other statuses — include error_message so
+                # the frontend can show WHY it was skipped.
+                executed[cid] = {"status": "skipped", "error": log.error_message, "time": ts}
 
         return Response({"executed": executed})

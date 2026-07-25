@@ -10,7 +10,7 @@ from django.utils import timezone
 from workflows.execution import nodes  # noqa: F401  (puebla el registro de NodeExecutor)
 from workflows.execution.graph_utils import reachable_from
 from workflows.execution.registry import get_executor
-from workflows.execution.types import ExecutionState, WorkflowHalt
+from workflows.execution.types import ExecutionState, NodeExecutionResult, WorkflowHalt
 from workflows.models import (
     NodeErrorPolicy,
     NodeExecutionLog,
@@ -49,47 +49,65 @@ class WorkflowEngine:
         df: pd.DataFrame,
         broker: Broker | None = None,
         stop_at_pk: int | None = None,
+        mode: str = "cascade",
+        target_node_pk: int | None = None,
         edges: list | None = None,
     ) -> ExecutionState:
-        """Una pasada: sub-red alcanzable desde `trigger_node`, sobre un `run`
-        ya existente — muta `run.context_data` in-place (con su propio save
-        al final) y agrega NodeExecutionLog. No crea ni cierra el WorkflowRun.
-        `broker` (opcional) es el PaperBroker de un backtest — lo necesitan
-        los nodos de ejecución (market-order/etc.) para colocar órdenes
-        reales; en despliegues en vivo/dispatch manual todavía no aplica.
-        Devuelve el ExecutionState de esta pasada (antes no devolvía nada;
-        dispatch.py lo usa para persistir elementos SMC detectados, ver
-        indicator_persistence.py — runner.py/paper_runner.py, backtest,
-        siguen ignorando el retorno).
-        `stop_at_pk` (opcional) — si se pasa, el motor se detiene DESPUÉS de
-        ejecutar (o skippear) ese nodo, sin continuar a sus downstream. Útil
-        para debug paso a paso ("Execute Up To" desde el menú contextual del
-        builder).
+        """Una pasada sobre un `run` ya existente.
+
+        `mode="cascade"`: sub-red alcanzable desde `trigger_node` (comportamiento
+            histórico). `stop_at_pk` opcional trunca la lista (Execute Up To).
+        `mode="single"`: ejecuta UN nodo (`target_node_pk`) reusando outputs
+            cacheados de sus upstreams (Execute aislado para debug).
+        `mode="up_to"`: igual que cascade, pero con truncado en stop_at_pk.
+
+        Muta `run.context_data` in-place (con su propio save al final) y agrega
+        NodeExecutionLog. No crea ni cierra el WorkflowRun. Los outputs de cada
+        nodo ejecutado se guardan en `run.context_data["__cached_outputs__"]`
+        (por client_id) para reuso en ejecuciones single posteriores.
         `edges` (opcional) — lista de `WorkflowEdge` ya traída por el
         caller (ej. `WorkflowNodeExecuteView`, que ya la necesita para
         resolver el trigger antes de llamar acá) — si se pasa, evita que
         `execute()` dispare su propia query idéntica (`self.graph.edges.all()`)
-        por segunda vez en el mismo request. Ver el plan de perf."""
+        por segunda vez en el mismo request. Ver el plan de perf.
+        """
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker)
 
-        db_edges = edges if edges is not None else list(self.graph.edges.all())
-        reachable_pks = reachable_from(trigger_node.pk, db_edges)
-        db_nodes = list(self.graph.nodes.select_related("type").filter(pk__in=reachable_pks))
-        db_edges = [e for e in db_edges if e.source_node_id in reachable_pks and e.target_node_id in reachable_pks]
+        # ---- Build node lookups across the entire graph ----
+        all_db_nodes = list(self.graph.nodes.select_related("type").all())
+        all_db_edges = edges if edges is not None else list(self.graph.edges.all())
+        nodes_by_client_id = {n.client_id: n for n in all_db_nodes}
 
-        ordered_nodes = self._topological_order(db_nodes, db_edges)
+        # ---- Pre-load cached outputs into state (all modes) ----
+        cached = run.context_data.get("__cached_outputs__", {})
+        for client_id, output in cached.items():
+            node = nodes_by_client_id.get(client_id)
+            if node is not None:
+                state.node_outputs[node.pk] = NodeExecutionResult(output=output)
+                state.executed_nodes[node.pk] = node
 
-        # stop_at_pk: trunca la lista ordenada para que el motor se detenga
-        # después de procesar el nodo indicado (debug paso a paso). Si el
-        # nodo no está en el subgraph (p.ej. no es reachable desde el
-        # trigger), la lista se deja intacta — caso borde improbable.
-        if stop_at_pk is not None:
-            for idx, n in enumerate(ordered_nodes):
-                if n.pk == stop_at_pk:
-                    ordered_nodes = ordered_nodes[: idx + 1]
-                    break
+        # ---- Build ordered node list ----
+        if mode == "single":
+            if target_node_pk is None:
+                raise ValueError("target_node_pk required for mode='single'")
+            ordered_nodes = [n for n in all_db_nodes if n.pk == target_node_pk]
+            if not ordered_nodes:
+                raise ValueError(f"Target node pk={target_node_pk} not found in graph")
+            db_nodes = all_db_nodes
+            db_edges = all_db_edges
+        else:
+            reachable_pks = reachable_from(trigger_node.pk, all_db_edges)
+            db_nodes = [n for n in all_db_nodes if n.pk in reachable_pks]
+            db_edges = [e for e in all_db_edges if e.source_node_id in reachable_pks and e.target_node_id in reachable_pks]
+            ordered_nodes = self._topological_order(db_nodes, db_edges)
 
-        nodes_by_pk = {node.pk: node for node in db_nodes}
+            if mode == "up_to" and stop_at_pk is not None:
+                for idx, n in enumerate(ordered_nodes):
+                    if n.pk == stop_at_pk:
+                        ordered_nodes = ordered_nodes[: idx + 1]
+                        break
+
+        nodes_by_pk = {n.pk: n for n in db_nodes}
 
         outgoing_by_source = defaultdict(list)
         for edge in db_edges:
@@ -114,7 +132,7 @@ class WorkflowEngine:
             # db_edges (solo aristas del sub-grafo actual) en vez de
             # node.incoming_edges.all() (TODO el grafo) para no confundir
             # aristas de fuera de la sub-red alcanzable.
-            if self._should_skip_node(node, state, db_edges):
+            if mode != "single" and self._should_skip_node(node, state, db_edges):
                 pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
                     error_message="Pruned by IF branch (no open path)", tick_time=tick.open_time,
@@ -191,6 +209,13 @@ class WorkflowEngine:
 
         if pending_logs:
             NodeExecutionLog.objects.bulk_create(pending_logs)
+
+        # ---- Save outputs to cache (by client_id, stable across syncs) ----
+        cached = run.context_data.setdefault("__cached_outputs__", {})
+        for pk, result in state.node_outputs.items():
+            node = nodes_by_pk.get(pk)
+            if node is not None:
+                cached[node.client_id] = result.output
 
         run.save(update_fields=["context_data"])
         return state

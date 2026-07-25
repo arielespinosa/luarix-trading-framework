@@ -33,3 +33,9 @@ class BacktestConsumer(AsyncWebsocketConsumer):
 
     async def backtest_log(self, event):
         await self.send(text_data=json.dumps({"type": "log", **event["data"]}))
+
+    async def backtest_compile(self, event):
+        """`compile_strategy` (`workflows/execution/compile.py`) progress --
+        mismo shape que `workflows/consumer.py::WorkflowRunConsumer.
+        workflow_compile`, ver `PaperBacktestRunner.run()`."""
+        await self.send(text_data=json.dumps({"type": "compile", **event["data"]}))
