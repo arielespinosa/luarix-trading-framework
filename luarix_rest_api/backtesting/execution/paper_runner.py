@@ -26,7 +26,8 @@ from backtesting.execution.run_log import append_run_log
 from backtesting.execution.speed_control import get_speed
 from marketdata.models import Candle
 from marketdata.partition_utils import partition_key
-from marketdata.services import ensure_coverage, get_history
+from marketdata.services import get_history
+from workflows.execution.compile import compile_strategy
 from workflows.execution.context_ns import internal_ns
 from workflows.execution.dispatch import dispatch_on_start
 from workflows.execution.engine import WorkflowEngine
@@ -96,8 +97,47 @@ class PaperBacktestRunner:
     def run(self) -> None:
         run = self.backtest_run
         self._log("info", "Backtest run started")
+
+        # Valida el grafo y garantiza cobertura de velas para TODOS los
+        # `on-candle`/`get-candles` del grafo (no solo el (symbol, timeframe)
+        # propio de este BacktestRun) -- reemplaza el `ensure_coverage`
+        # puntual que había acá antes, que solo cubría el propio símbolo/
+        # timeframe del run y dejaba cualquier otro `get-candles` de otro
+        # timeframe resolviéndose perezosamente durante la corrida (con
+        # riesgo real de fallar a mitad de camino por datos faltantes). Sin
+        # fecha de fin real de backtest hoy (confirmado con el usuario) --
+        # mismo rango [start_time, ahora] que esta corrida ya usaba.
+        compile_result = compile_strategy(
+            self.graph,
+            WorkflowRunMode.BACKTEST,
+            start=run.start_time,
+            end=timezone.now(),
+            get_candles_broker_account=run.data_source_account,
+            on_progress=lambda step, status, message=None: (
+                async_to_sync(self.channel_layer.group_send)(
+                    self.group_name,
+                    {"type": "backtest_compile", "data": {"step": step, "status": status, "message": message}},
+                )
+                if self.channel_layer
+                else None
+            ),
+        )
+        if not compile_result.ok:
+            run.status = BacktestRunStatus.FAILED
+            run.save(update_fields=["status"])
+            message = "; ".join(compile_result.errors)
+            logger.warning("Backtest run %s failed to compile: %s", run.pk, message)
+            # No `self._build_and_save_logs()` here -- `self.workflow_run`
+            # doesn't exist yet at this point (the engine's own `WorkflowRun`
+            # is only created further down, AFTER compile succeeds), so
+            # there's no `NodeExecutionLog` to curate. `self._log(...)`
+            # already appended a real entry to `BacktestRun.logs` directly.
+            self._log("error", f"Backtest failed to compile: {message}")
+            self._send_failure()
+            return
+
         # PAPER no tiene una "fuente" real propia — significa "lo que ya esté
-        # cacheado, venga de donde venga" (igual que ensure_coverage ya lo
+        # cacheado, venga de donde venga" (igual que compile_strategy ya lo
         # trata especial). Pasar provider="paper" filtraría por una
         # partición que nunca existe (los datos reales están bajo
         # provider="binance" etc.), rompiendo el camino de backtest más común.
@@ -118,7 +158,9 @@ class PaperBacktestRunner:
         # en `warmup_count`, no en 0); solo hace falta que `history_df`
         # arranque más atrás. Si no hay nada más
         # antiguo cacheado, degrada al comportamiento de siempre (fetch_start
-        # == run.start_time, sin warm-up).
+        # == run.start_time, sin warm-up). Este warm-up es best-effort (no
+        # pasa por `compile_strategy`'s chequeo riguroso) -- si no está
+        # cacheado, simplemente no hay warm-up extra, no es un error.
         candle_filters = {"interval_code": run.timeframe}
         if provider:
             candle_filters["provider_symbol"] = partition_key(provider, run.symbol_id)
@@ -129,7 +171,6 @@ class PaperBacktestRunner:
         )
         fetch_start = earliest_cached if earliest_cached and earliest_cached < run.start_time else run.start_time
 
-        ensure_coverage(run.data_source_account, run.symbol_id, run.timeframe, fetch_start, timezone.now())
         history_df = get_history(
             run.symbol_id, run.timeframe, fetch_start, timezone.now(),
             provider=provider,

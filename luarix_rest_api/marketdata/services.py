@@ -18,7 +18,7 @@ from marketdata.models import Candle
 from marketdata.partition_utils import ensure_partition_exists, partition_key
 
 
-def _instantiate_broker(broker_account: BrokerAccount) -> Broker:
+def instantiate_broker(broker_account: BrokerAccount) -> Broker:
     """Único punto que sabe construir un `Broker` real a partir de una
     `BrokerAccount` — antes vivía inline dentro de `ensure_coverage`;
     factorizado para que `get_live_feed_for` (abajo) no tenga que repetir el
@@ -46,11 +46,11 @@ def get_live_feed_for(broker_account: BrokerAccount) -> LiveMarketDataFeed:
         return WebSocketMarketDataFeed(
             api_key=broker_account.api_key, api_secret=broker_account.api_secret, testnet=broker_account.testnet
         )
-    broker = _instantiate_broker(broker_account)
+    broker = instantiate_broker(broker_account)
     return PollingMarketDataFeed(broker.market_data_provider)
 
 
-def _aware(dt: datetime) -> datetime:
+def aware(dt: datetime) -> datetime:
     """El frontend manda rangos mezclados (`start` sin offset -- naive --,
     `end` con "Z" -- aware, ej. `normalizeEndDate()`) — `pd.date_range()`
     revienta con `TypeError: Start and end cannot both be tz-aware with
@@ -81,7 +81,7 @@ def _group_contiguous(missing_times: list[datetime], freq: str) -> list[tuple[da
     return ranges
 
 
-def _bulk_upsert_candles(provider: str, symbol: str, timeframe: str, df: pd.DataFrame) -> None:
+def bulk_upsert_candles(provider: str, symbol: str, timeframe: str, df: pd.DataFrame) -> None:
     """Inserta/actualiza velas en Candle a partir de un DataFrame con columnas
     date/open/high/low/close/volume/close_time (mismo formato que ya usan
     PaperBroker/BinanceMarketDataProvider)."""
@@ -109,12 +109,25 @@ def ensure_coverage(broker_account: BrokerAccount, symbol: str, timeframe: str, 
 
     Si broker_account.broker == PAPER no hay de dónde traer datos nuevos —
     se asume que ya están cacheados (de una corrida anterior con una cuenta
-    real); no se intenta ningún fetch."""
+    real); no se intenta ningún fetch.
+
+    `timeframe` sintético (3M/6M/12M, ver `marketdata/synthetic_timeframes.py`)
+    -- ningún broker lo ofrece, así que "asegurar cobertura" acá significa
+    asegurar la "1M" subyacente en su lugar; el resample real ocurre recién
+    al LEER (`get_history`), nunca acá."""
+    from marketdata.synthetic_timeframes import is_synthetic_timeframe
+
+    if is_synthetic_timeframe(timeframe):
+        from core.choices import TimeframeChoices
+
+        ensure_coverage(broker_account, symbol, TimeframeChoices.MONTH1, start, end)
+        return
+
     provider = broker_account.broker_id.lower()
     if broker_account.broker_id == "PAPER":
         return
 
-    start, end = _aware(start), _aware(end)
+    start, end = aware(start), aware(end)
     freq = TIMEFRAME_PANDAS_FREQ[timeframe]
     expected = pd.date_range(start=start, end=end, freq=freq)
     existing = set(
@@ -129,22 +142,36 @@ def ensure_coverage(broker_account: BrokerAccount, symbol: str, timeframe: str, 
     # NOTA: BitunixMarketDataProvider.get_historical_candles() ignora
     # start/end (solo devuelve las últimas N velas, ver app/brokers/market_data/
     # bitunix.py) -- limitación real de esa integración, no se resuelve acá.
-    broker = _instantiate_broker(broker_account)
+    broker = instantiate_broker(broker_account)
 
     for gap_start, gap_end in _group_contiguous(missing, freq):
         df = broker.market_data_provider.get_historical_candles(
             symbol, interval=timeframe, start=gap_start, end=gap_end, format=DataFormat.OHLCV
         )
         if df is not None and not df.empty:
-            _bulk_upsert_candles(provider, symbol, timeframe, df)
+            bulk_upsert_candles(provider, symbol, timeframe, df)
 
 
 def get_history(symbol: str, timeframe: str, start: datetime, end: datetime, provider: str | None = None) -> pd.DataFrame:
     """Lee directo de Candle — llamar DESPUÉS de ensure_coverage(). `provider`
     es opcional (filtra por `symbol` solo si se omite) pero recomendado: con
     él, Postgres poda directo a la partición del símbolo en vez de escanear
-    todas las particiones."""
-    start, end = _aware(start), _aware(end)
+    todas las particiones.
+
+    `timeframe` sintético (3M/6M/12M) delega TODO a
+    `synthetic_timeframes.get_or_build_history` (resample de "1M" + caché de
+    períodos cerrados) en vez de leer Candle directo -- así todo caller de
+    esta función (resolve_df, PaperBacktestRunner, vistas de indicadores)
+    hereda soporte para estas temporalidades sin cambios propios."""
+    from marketdata.synthetic_timeframes import is_synthetic_timeframe
+
+    if is_synthetic_timeframe(timeframe):
+        from marketdata.synthetic_timeframes import get_or_build_history
+
+        df, _ = get_or_build_history(provider, symbol, timeframe, start, end)
+        return df
+
+    start, end = aware(start), aware(end)
     filters = {"interval_code": timeframe, "time__range": (start, end)}
     if provider:
         filters["provider_symbol"] = partition_key(provider, symbol)
@@ -169,7 +196,7 @@ def upsert_candle(broker_account: BrokerAccount, candle: FrameworkCandle) -> Non
         "volume": candle.volume,
         "close_time": candle.close_time,
     }])
-    _bulk_upsert_candles(broker_account.broker_id.lower(), candle.symbol, candle.timeframe, df)
+    bulk_upsert_candles(broker_account.broker_id.lower(), candle.symbol, candle.timeframe, df)
 
 
 def get_recent_history(
@@ -179,8 +206,26 @@ def get_recent_history(
     para que los nodos indicadores tengan suficiente historia al procesar
     una vela en vivo (ver `workflows/execution/live_manager.py`).
     Equivalente a `get_history` pero acotado por cantidad en vez de un rango
-    `start`/`end` explícito."""
-    upto = _aware(upto)
+    `start`/`end` explícito.
+
+    `timeframe` sintético (3M/6M/12M) traduce "últimas `limit` velas" a un
+    rango que cubra de sobra `limit` períodos hacia atrás (+1, por si el
+    período en curso está incompleto) y delega en
+    `synthetic_timeframes.get_or_build_history`, recortando al final a las
+    últimas `limit` filas -- mismo mecanismo que `get_history`, así
+    `GetCandlesExecutor`/`dispatch_on_start`/`live_manager.py` heredan
+    soporte sin cambios propios."""
+    upto = aware(upto)
+    from marketdata.synthetic_timeframes import is_synthetic_timeframe
+
+    if is_synthetic_timeframe(timeframe):
+        from marketdata.synthetic_timeframes import _MONTHS_PER_PERIOD, get_or_build_history
+
+        months = _MONTHS_PER_PERIOD[timeframe]
+        start = pd.Timestamp(upto) - pd.DateOffset(months=months * (limit + 1))
+        df, _ = get_or_build_history(provider, symbol, timeframe, start, upto)
+        return df.tail(limit).reset_index(drop=True)
+
     filters: dict = {"interval_code": timeframe, "time__lte": upto}
     if provider:
         filters["provider_symbol"] = partition_key(provider, symbol)

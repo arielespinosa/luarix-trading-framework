@@ -77,3 +77,12 @@ class WorkflowRunConsumer(AsyncWebsocketConsumer):
 
     async def workflow_operations(self, event):
         await self.send(text_data=json.dumps({"type": "operations", **event["data"]}))
+
+    async def workflow_compile(self, event):
+        """`compile_strategy` (`workflows/execution/compile.py`) progress --
+        un mensaje `{status: "plan", ...}` inicial con la lista completa de
+        checks (para pintar el checklist en gris de una vez), seguido de un
+        `{step, status: "running"|"ok"|"error", message?}` por cada uno a
+        medida que se resuelve. Ver `lifecycle.py::_deploy_or_resume` y
+        `node_execution.py`'s draft `compile: true` opt-in."""
+        await self.send(text_data=json.dumps({"type": "compile", **event["data"]}))

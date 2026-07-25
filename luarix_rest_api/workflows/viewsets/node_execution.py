@@ -8,6 +8,8 @@ from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle
 from core.choices import TIMEFRAME_PANDAS_FREQ
 from marketdata.services import ensure_coverage, get_recent_history
+from workflows.execution.broadcast import broadcast_workflow_run_event
+from workflows.execution.compile import compile_strategy
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
 from workflows.execution.live_manager import connected_broker_subnode, resolve_broker_account_for_on_candle
@@ -20,6 +22,14 @@ from workflows.models import (
     WorkflowRunMode,
 )
 from workflows.viewsets.mixins import StrategyScopedMixin
+
+# Ventana de lookback para compile_strategy en modo draft (opt-in, ver
+# "compile" abajo) -- mismas 500 velas "recientes" que el resto del sistema
+# ya usa como lookback por defecto (`get_recent_history`'s default `limit`),
+# medidas en el timeframe del propio trigger. Aplica como UNA sola ventana
+# de tiempo a TODAS las necesidades de velas del grafo (no una por
+# timeframe) -- simplificación deliberada, ver `compile_strategy`.
+_COMPILE_LOOKBACK_CANDLES = 500
 
 # How far back to look when topping up the candle cache before a single-node
 # Execute on "On Candle" -- just enough to guarantee the latest closed candle
@@ -99,6 +109,29 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             run = WorkflowEngine(graph).start_run(WorkflowRunMode.MANUAL)
             graph.active_run = run
             graph.save(update_fields=["active_run"])
+
+        # `compile` is opt-in for draft (unlike Backtest/Deploy, which
+        # always compile) -- a quick test click doesn't necessarily need
+        # the overhead of validating every node + bulk-fetching candle
+        # coverage for the whole graph every time. The frontend asks the
+        # user first (AlertDialog) and only sends `compile: true` when they
+        # choose "Compilar y ejecutar". `compile: false`/absent -> the rest
+        # of this view behaves EXACTLY as before (its own on-candle-only
+        # broker resolution + `ensure_coverage` below, untouched).
+        if request.data.get("compile"):
+            now = timezone.now()
+            lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[timeframe]) * _COMPILE_LOOKBACK_CANDLES
+            compile_result = compile_strategy(
+                graph,
+                WorkflowRunMode.MANUAL,
+                start=now - lookback,
+                end=now,
+                on_progress=lambda step, status, message=None: broadcast_workflow_run_event(
+                    run.pk, "workflow_compile", {"step": step, "status": status, "message": message}
+                ),
+            )
+            if not compile_result.ok:
+                return Response({"error": "; ".join(compile_result.errors), "errors": compile_result.errors}, status=422)
 
         # "On Candle" is only genuinely testable through whichever real
         # Broker sub-node is actually wired to it -- reuses the SAME

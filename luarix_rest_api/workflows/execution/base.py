@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
 if TYPE_CHECKING:
-    from workflows.models import WorkflowNode
+    from workflows.models import WorkflowGraph, WorkflowNode
 
 
 class NodeExecutor(ABC):
@@ -21,3 +21,15 @@ class NodeExecutor(ABC):
 
     @abstractmethod
     def execute(self, node: "WorkflowNode", state: ExecutionState) -> NodeExecutionResult: ...
+
+    def validate(self, node: "WorkflowNode", graph: "WorkflowGraph") -> list[str]:
+        """Validación semántica propia de este tipo de nodo, más allá de lo
+        genérico ya cubierto por `workflows/execution/validation.py`
+        (params/sub-nodos requeridos, tipos de puerto, ciclos). Default: sin
+        chequeos extra — override en un executor concreto cuando la
+        combinación de `node.config` sea estructuralmente válida pero
+        semánticamente sin sentido (ej. un rango de parámetros imposible).
+        Llamado por `workflows/execution/compile.py::compile_strategy` antes
+        de correr una estrategia (draft/backtest/deploy), nunca durante
+        `execute()` en sí."""
+        return []
