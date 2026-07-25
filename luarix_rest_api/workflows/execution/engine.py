@@ -41,7 +41,16 @@ class WorkflowEngine:
             graph=self.graph, run_mode=run_mode, status=WorkflowRunStatus.RUNNING, started_at=timezone.now()
         )
 
-    def execute(self, run: WorkflowRun, trigger_node: WorkflowNode, tick: Candle, df: pd.DataFrame, broker: Broker | None = None, stop_at_pk: int | None = None) -> ExecutionState:
+    def execute(
+        self,
+        run: WorkflowRun,
+        trigger_node: WorkflowNode,
+        tick: Candle,
+        df: pd.DataFrame,
+        broker: Broker | None = None,
+        stop_at_pk: int | None = None,
+        edges: list | None = None,
+    ) -> ExecutionState:
         """Una pasada: sub-red alcanzable desde `trigger_node`, sobre un `run`
         ya existente — muta `run.context_data` in-place (con su propio save
         al final) y agrega NodeExecutionLog. No crea ni cierra el WorkflowRun.
@@ -55,16 +64,17 @@ class WorkflowEngine:
         `stop_at_pk` (opcional) — si se pasa, el motor se detiene DESPUÉS de
         ejecutar (o skippear) ese nodo, sin continuar a sus downstream. Útil
         para debug paso a paso ("Execute Up To" desde el menú contextual del
-        builder)."""
+        builder).
+        `edges` (opcional) — lista de `WorkflowEdge` ya traída por el
+        caller (ej. `WorkflowNodeExecuteView`, que ya la necesita para
+        resolver el trigger antes de llamar acá) — si se pasa, evita que
+        `execute()` dispare su propia query idéntica (`self.graph.edges.all()`)
+        por segunda vez en el mismo request. Ver el plan de perf."""
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker)
 
-        db_edges = list(self.graph.edges.all())
+        db_edges = edges if edges is not None else list(self.graph.edges.all())
         reachable_pks = reachable_from(trigger_node.pk, db_edges)
-        db_nodes = [
-            node
-            for node in self.graph.nodes.select_related("type").all()
-            if node.pk in reachable_pks
-        ]
+        db_nodes = list(self.graph.nodes.select_related("type").filter(pk__in=reachable_pks))
         db_edges = [e for e in db_edges if e.source_node_id in reachable_pks and e.target_node_id in reachable_pks]
 
         ordered_nodes = self._topological_order(db_nodes, db_edges)
@@ -85,6 +95,14 @@ class WorkflowEngine:
         for edge in db_edges:
             outgoing_by_source[edge.source_node_id].append(edge)
 
+        # Se acumulan acá y se escriben con UN `bulk_create` al final del
+        # loop (ver el plan de perf) en vez de un `.create()` por nodo --
+        # nada lee estas filas hasta que `execute()` retorna del todo
+        # (el único lugar que las consulta es el caller, después de este
+        # método), así que no hace falta que cada una quede persistida al
+        # instante.
+        pending_logs: list[NodeExecutionLog] = []
+
         for node in ordered_nodes:
             # Branch pruning: nodos conectados a un gate booleano (cualquier
             # nodo cuyo NodeDefinition.outputs declare puertos "true"/"false"
@@ -97,37 +115,37 @@ class WorkflowEngine:
             # node.incoming_edges.all() (TODO el grafo) para no confundir
             # aristas de fuera de la sub-red alcanzable.
             if self._should_skip_node(node, state, db_edges):
-                NodeExecutionLog.objects.create(
+                pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
                     error_message="Pruned by IF branch (no open path)", tick_time=tick.open_time,
-                )
+                ))
                 continue
 
             # Bypass real de "Disable node" (antes solo un estado visual del
             # cliente, nunca respetado acá) -- mismo camino de log que "no
             # hay executor registrado", el nodo simplemente no corre.
             if node.disabled:
-                NodeExecutionLog.objects.create(
+                pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
                     error_message="Node is disabled in graph", tick_time=tick.open_time,
-                )
+                ))
                 continue
 
             executor = get_executor(node.type_id)
             if executor is None:
-                NodeExecutionLog.objects.create(
+                pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
                     error_message=f"No executor registered for '{node.type_id}'", tick_time=tick.open_time,
-                )
+                ))
                 continue
 
             try:
                 result = executor.execute(node, state)
             except WorkflowHalt:
-                NodeExecutionLog.objects.create(
+                pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
                     error_message="Workflow halted by Stop Workflow node.", tick_time=tick.open_time,
-                )
+                ))
                 break
             except Exception as exc:
                 # `on_error="stop"` (nuevo default, antes el motor SIEMPRE
@@ -142,19 +160,19 @@ class WorkflowEngine:
                 message = str(exc)
                 if halted:
                     message = f"{message} — execution halted, remaining nodes in this pass were not run."
-                NodeExecutionLog.objects.create(
+                pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.FAILED, error_message=message, tick_time=tick.open_time
-                )
+                ))
                 if halted:
                     break
                 continue
 
             state.node_outputs[node.pk] = result
             state.executed_nodes[node.pk] = node
-            NodeExecutionLog.objects.create(
+            pending_logs.append(NodeExecutionLog(
                 run=run, node=node, status=NodeExecutionLogStatus.SUCCESS,
                 output=self._safe_output(result.output), tick_time=tick.open_time,
-            )
+            ))
 
             if result.context_key:
                 for edge in outgoing_by_source.get(node.pk, []):
@@ -170,6 +188,9 @@ class WorkflowEngine:
                             bucket.extend(result.output)
                         else:
                             bucket.append(result.output)
+
+        if pending_logs:
+            NodeExecutionLog.objects.bulk_create(pending_logs)
 
         run.save(update_fields=["context_data"])
         return state
@@ -227,20 +248,20 @@ class WorkflowEngine:
         Trigger nodes (sin incoming edges) siempre corren.
 
         `db_edges` es la lista de aristas del sub-grafo actual (alcanzable
-        desde el trigger). Si se pasa, solo se consideran edges de este
-        sub-grafo (evita que aristas de fuera interfieran).
+        desde el trigger) -- si se pasa (siempre, desde `execute()`), se
+        filtra en memoria en vez de disparar una query propia por nodo
+        (`node.incoming_edges.all()`, un N+1 real sobre la cascada completa
+        -- ver el plan de perf). Solo se cae a la query cuando se llama sin
+        `db_edges` (ningún caller real hoy).
         """
-        all_edges = list(node.incoming_edges.all())
-        if not all_edges:
-            return False
-
-        # Si tenemos el sub-grafo, filtrar solo edges dentro de él
         if db_edges is not None:
-            sub_graph_ids = {e.pk for e in db_edges}
-            edges = [e for e in all_edges if e.pk in sub_graph_ids]
+            edges = [e for e in db_edges if e.target_node_id == node.pk]
             if not edges:
-                return False  # ningún edge de este sub-grafo apunta al nodo
+                return False
         else:
+            all_edges = list(node.incoming_edges.all())
+            if not all_edges:
+                return False
             edges = all_edges
 
         for edge in edges:

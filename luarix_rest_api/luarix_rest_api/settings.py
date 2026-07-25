@@ -138,6 +138,13 @@ ASGI_APPLICATION = "luarix_rest_api.asgi.application"
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
+# CONN_MAX_AGE: ambas BD están en un Postgres remoto (Supabase, pooler
+# PgBouncer en modo transacción -- ver .env) -- sin esto, Django abre una
+# conexión nueva (handshake TLS + auth) en CADA request HTTP, y un solo
+# click de "Execute" en el builder dispara 2 (sync + execute). Seguro con
+# PgBouncer en modo transacción: esto solo mantiene viva la conexión
+# Django<->PgBouncer entre requests, PgBouncer sigue multiplexando hacia
+# Postgres por su cuenta (ver el plan de perf).
 DATABASES = {
     "default": {
         "ENGINE": "psql_partition.backend",
@@ -146,6 +153,7 @@ DATABASES = {
         "PASSWORD": os.environ["LUARIX_BACKEND_SERVER_PASSWORD"],
         "HOST": os.environ["LUARIX_BACKEND_SERVER_HOST"],
         "PORT": os.environ["LUARIX_BACKEND_SERVER_PORT"],
+        "CONN_MAX_AGE": 60,
     },
     # marketdata (Candle) — mismo proyecto/BD que "default" por decisión
     # explícita del usuario (no un segundo Supabase separado), ver
@@ -157,6 +165,7 @@ DATABASES = {
         "PASSWORD": os.environ["LUARIX_BACKTESTING_SERVER_PASSWORD"],
         "HOST": os.environ["LUARIX_BACKTESTING_SERVER_HOST"],
         "PORT": os.environ["LUARIX_BACKTESTING_SERVER_PORT"],
+        "CONN_MAX_AGE": 60,
     },
 }
 

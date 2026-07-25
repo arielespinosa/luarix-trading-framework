@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from workflows.execution.graph_utils import has_cycle, reachable_from, trigger_nodes
 
 if TYPE_CHECKING:
-    from workflows.models import WorkflowGraph
+    from workflows.models import WorkflowGraph, WorkflowNode
 
 
 def _port_type_errors(edges: list) -> list[str]:
@@ -35,7 +35,9 @@ def _port_type_errors(edges: list) -> list[str]:
     return errors
 
 
-def _missing_subnode_errors(graph: "WorkflowGraph", edges: list) -> list[str]:
+def _missing_subnode_errors(
+    graph: "WorkflowGraph", edges: list, nodes: list["WorkflowNode"] | None = None
+) -> list[str]:
     """n8n-style sub-nodes: an input port with `is_subnode_slot` + `required`
     (ver `workflows/models/catalog.py::NodeDefinition.node_kind`) must have a
     connected edge before going LIVE — ej. "On Candle" necesita su sub-nodo
@@ -47,12 +49,18 @@ def _missing_subnode_errors(graph: "WorkflowGraph", edges: list) -> list[str]:
     real acá -- el motor (engine.py) salta ese nodo sin ejecutarlo, así que
     "conectado pero deshabilitado" debe leer como "no conectado" para la
     validación, o el usuario ve luz verde mientras el motor igual bloquea/
-    ignora esa entrada."""
+    ignora esa entrada.
+
+    `nodes`, si se pasa (ya con `select_related("type")`), evita una query
+    propia -- ver `validate_graph_health`, que trae nodos/edges UNA vez y los
+    reusa acá y en las otras dos sub-validaciones."""
     errors: list[str] = []
     connected_slots = {
         (edge.target_node_id, edge.target_port) for edge in edges if not edge.source_node.disabled
     }
-    for node in graph.nodes.select_related("type").all():
+    if nodes is None:
+        nodes = list(graph.nodes.select_related("type").all())
+    for node in nodes:
         for port in node.type.inputs:
             if port.get("is_subnode_slot") and port.get("required"):
                 if (node.pk, port["id"]) not in connected_slots:
@@ -63,13 +71,15 @@ def _missing_subnode_errors(graph: "WorkflowGraph", edges: list) -> list[str]:
     return errors
 
 
-def _required_param_warnings(graph: "WorkflowGraph") -> list[str]:
+def _required_param_warnings(graph: "WorkflowGraph", nodes: list["WorkflowNode"] | None = None) -> list[str]:
     """Nodos cuyo tipo declara `required: true` en un param (ver fixture,
-    conjunto acotado a los tipos ya ejecutables -- ver plan) pero cuyo
-    `config` no tiene un valor real puesto (falta la clave, o está vacío/
-    None/"")."""
+    conjunto acotado a los tipos ya ejecutables) pero cuyo `config` no tiene
+    un valor real puesto (falta la clave, o está vacío/None/""). `nodes`,
+    si se pasa, evita una query propia -- ver `validate_graph_health`."""
     warnings: list[str] = []
-    for node in graph.nodes.select_related("type").all():
+    if nodes is None:
+        nodes = list(graph.nodes.select_related("type").all())
+    for node in nodes:
         for param in node.type.params:
             if not param.get("required"):
                 continue
@@ -80,7 +90,9 @@ def _required_param_warnings(graph: "WorkflowGraph") -> list[str]:
     return warnings
 
 
-def _orphan_node_warnings(graph: "WorkflowGraph", edges: list) -> list[str]:
+def _orphan_node_warnings(
+    graph: "WorkflowGraph", edges: list, nodes: list["WorkflowNode"] | None = None
+) -> list[str]:
     """Nodo sin NINGUNA arista (ni entrante ni saliente) -- no es candidato a
     trigger legítimo (esos ya se cubren en `validate_for_deploy`), es
     simplemente un nodo suelto en el canvas que nunca corre ni aporta nada."""
@@ -90,28 +102,48 @@ def _orphan_node_warnings(graph: "WorkflowGraph", edges: list) -> list[str]:
         connected_pks.add(edge.target_node_id)
 
     warnings: list[str] = []
-    for node in graph.nodes.select_related("type").all():
+    if nodes is None:
+        nodes = list(graph.nodes.select_related("type").all())
+    for node in nodes:
         if node.pk not in connected_pks:
             node_label = node.label or node.type.label
             warnings.append(f"'{node_label}' no está conectado a nada.")
     return warnings
 
 
-def validate_for_deploy(graph: "WorkflowGraph") -> list[str]:
+def validate_for_deploy(
+    graph: "WorkflowGraph",
+    *,
+    nodes: list["WorkflowNode"] | None = None,
+    edges: list | None = None,
+) -> list[str]:
     """Validación mínima antes de permitir status=LIVE: al menos un trigger
     conectado a algo más, sin ciclos, y sin conexiones de tipo incompatible
     (ver `_port_type_errors`). NO es un port completo del validador del
     frontend (graphValidator.ts) — eso queda para más adelante. Los
     "dangling edges" que sí chequea el frontend no aplican aquí: WorkflowEdge
-    usa FKs reales a WorkflowNode, Django ya lo garantiza a nivel de BD."""
+    usa FKs reales a WorkflowNode, Django ya lo garantiza a nivel de BD.
+
+    `nodes`/`edges`, si se pasan ya cargados (`select_related` incluido),
+    evitan que esta función dispare sus propias queries -- usado por
+    `validate_graph_health` (corre en CADA sync del grafo) para traer nodos/
+    edges UNA sola vez y pasarlos acá y a las sub-validaciones de warnings,
+    en vez de cada una re-consultando por su cuenta."""
 
     errors: list[str] = []
 
-    triggers = trigger_nodes(graph)
+    if nodes is not None:
+        # Deriva triggers de la lista ya cargada en vez de una query propia
+        # (`trigger_nodes(graph)` hace exactamente ese filtro, pero contra
+        # la BD) -- mismo criterio ("categoría events"), sin round-trip.
+        triggers = [n for n in nodes if n.type.category_id == "events"]
+    else:
+        triggers = trigger_nodes(graph)
     if not triggers:
         errors.append("El grafo no tiene ningún nodo trigger (Manual Trigger / On Candle / etc.).")
 
-    edges = list(graph.edges.select_related("source_node__type", "target_node__type").all())
+    if edges is None:
+        edges = list(graph.edges.select_related("source_node__type", "target_node__type").all())
 
     if triggers:
         reachable_from_any_trigger: set[int] = set()
@@ -120,12 +152,12 @@ def validate_for_deploy(graph: "WorkflowGraph") -> list[str]:
         if reachable_from_any_trigger == {t.pk for t in triggers}:
             errors.append("Ningún trigger está conectado a otro nodo.")
 
-    node_pks = list(graph.nodes.values_list("pk", flat=True))
+    node_pks = [n.pk for n in nodes] if nodes is not None else list(graph.nodes.values_list("pk", flat=True))
     if has_cycle(node_pks, edges):
         errors.append("El grafo tiene un ciclo.")
 
     errors.extend(_port_type_errors(edges))
-    errors.extend(_missing_subnode_errors(graph, edges))
+    errors.extend(_missing_subnode_errors(graph, edges, nodes))
 
     return errors
 
@@ -138,10 +170,18 @@ def validate_graph_health(graph: "WorkflowGraph") -> list[dict]:
     frenan un deploy) como avisos nuevos no bloqueantes (`level: "warning"`:
     param requerido vacío, nodo sin conectar). `validate_for_deploy` en sí
     NO cambia -- sigue devolviendo solo los errores, para no alterar el
-    comportamiento de deploy()/resume()."""
+    comportamiento de deploy()/resume().
+
+    Trae nodos y edges UNA sola vez (antes: `validate_for_deploy` traía
+    edges, y esta función volvía a traerlos aparte; nodos se traían por
+    separado en cada una de las 3 sub-validaciones, 4 queries de nodos en
+    total) y los reusa en las 4 llamadas de abajo -- ver el plan de perf."""
+    nodes = list(graph.nodes.select_related("type").all())
     edges = list(graph.edges.select_related("source_node__type", "target_node__type").all())
 
-    results: list[dict] = [{"level": "error", "message": msg} for msg in validate_for_deploy(graph)]
-    results.extend({"level": "warning", "message": msg} for msg in _required_param_warnings(graph))
-    results.extend({"level": "warning", "message": msg} for msg in _orphan_node_warnings(graph, edges))
+    results: list[dict] = [
+        {"level": "error", "message": msg} for msg in validate_for_deploy(graph, nodes=nodes, edges=edges)
+    ]
+    results.extend({"level": "warning", "message": msg} for msg in _required_param_warnings(graph, nodes))
+    results.extend({"level": "warning", "message": msg} for msg in _orphan_node_warnings(graph, edges, nodes))
     return results

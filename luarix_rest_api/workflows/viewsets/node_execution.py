@@ -200,7 +200,10 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             broker = PaperBroker()
 
         engine = WorkflowEngine(graph)
-        state = engine.execute(run, trigger_node, tick, df, broker=broker, stop_at_pk=stop_at_node.pk if stop_at_node else None)
+        state = engine.execute(
+            run, trigger_node, tick, df, broker=broker,
+            stop_at_pk=stop_at_node.pk if stop_at_node else None, edges=edges,
+        )
 
         # Build response using NodeExecutionLog rows so we can include
         # the backend-generated timestamp (`tick_time`) for each node.
