@@ -71,18 +71,24 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
                 status=409,
             )
 
+        mode = request.data.get("mode", "cascade")
         target_node = graph.nodes.select_related("type").filter(client_id=node_client_id).first()
         if target_node is None:
             return Response({"error": "Node not found in the saved graph."}, status=404)
 
         edges = list(graph.edges.all())
         trigger_node = None
-        for trigger in trigger_nodes(graph):
-            if target_node.pk in reachable_from(trigger.pk, edges):
-                trigger_node = trigger
-                break
+        if mode == "single":
+            triggers = trigger_nodes(graph)
+            trigger_node = triggers[0] if triggers else None
+        else:
+            for trigger in trigger_nodes(graph):
+                if target_node.pk in reachable_from(trigger.pk, edges):
+                    trigger_node = trigger
+                    break
         if trigger_node is None:
-            return Response({"error": "This node isn't connected to any trigger yet."}, status=422)
+            msg = "No trigger node found in the graph." if mode == "single" else "This node isn't connected to any trigger yet."
+            return Response({"error": msg}, status=422)
 
         timeframe = trigger_node.config.get("timeframe") or "4h"
         symbol = graph.strategy.symbol_id
@@ -200,10 +206,14 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             broker = PaperBroker()
 
         engine = WorkflowEngine(graph)
-        state = engine.execute(run, trigger_node, tick, df, broker=broker, stop_at_pk=stop_at_node.pk if stop_at_node else None)
+        state = engine.execute(run, trigger_node, tick, df, broker=broker, stop_at_pk=stop_at_node.pk if stop_at_node else None, mode=mode, target_node_pk=target_node.pk if mode == "single" else None)
 
         # Build response using NodeExecutionLog rows so we can include
         # the backend-generated timestamp (`tick_time`) for each node.
+        # Deliberately NOT falling back to `state.executed_nodes` here
+        # (removed): the engine now pre-loads cached node outputs into
+        # `state.executed_nodes` for `_should_skip_node`, so iterating it
+        # would include stale cached results from previous passes.
         executed: dict[str, dict] = {}
         logs = NodeExecutionLog.objects.filter(run=run).exclude(pk__in=existing_log_ids).select_related("node")
         for log in logs:
@@ -215,15 +225,8 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             elif log.status == NodeExecutionLogStatus.FAILED:
                 executed[cid] = {"status": "failed", "error": log.error_message, "time": ts}
             else:
-                # SKIPPED and any other statuses
-                executed.setdefault(cid, {"status": "skipped", "time": ts})
-
-        # Ensure any executed nodes that for some reason don't have a
-        # NodeExecutionLog row are still reported (fallback to now).
-        for pk, node in state.executed_nodes.items():
-            cid = node.client_id
-            if cid not in executed:
-                result = state.node_outputs.get(pk)
-                executed[cid] = {"status": "success", "output": result.output if result else None, "time": timezone.now().isoformat()}
+                # SKIPPED and any other statuses — include error_message so
+                # the frontend can show WHY it was skipped.
+                executed[cid] = {"status": "skipped", "error": log.error_message, "time": ts}
 
         return Response({"executed": executed})
