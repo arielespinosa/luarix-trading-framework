@@ -28,7 +28,7 @@ class Candle(PostgresPartitionedModel):
     `provider_symbol` (ej. "binance_btcusdt") se calcula en Python
     (`partition_key()`), no con un `GeneratedField` de Django — se setea
     explícitamente en los únicos 2 lugares donde se crea un Candle
-    (`services.py::_bulk_upsert_candles`, `management/commands/
+    (`services.py::bulk_upsert_candles`, `management/commands/
     load_backtests_data.py`). Postgres exige que la columna de partición
     esté incluida en cualquier constraint único, incluida la primary key —
     por eso la PK usa `provider_symbol` en vez de `provider`+`symbol` sueltos

@@ -14,7 +14,7 @@ un output normal, no una excepción."""
 import pandas as pd
 
 from marketdata.partition_utils import ensure_partition_exists
-from marketdata.services import _bulk_upsert_candles, get_recent_history
+from marketdata.services import bulk_upsert_candles, get_recent_history
 from workflows.execution.base import NodeExecutor
 from workflows.execution.nodes._shared import records, resolve_data_provider
 from workflows.execution.registry import register_executor
@@ -41,7 +41,7 @@ class SaveCandleExecutor(NodeExecutor):
                 "close_time": tick.close_time,
             }])
             ensure_partition_exists(provider, tick.symbol)
-            _bulk_upsert_candles(provider, tick.symbol, tick.timeframe, df)
+            bulk_upsert_candles(provider, tick.symbol, tick.timeframe, df)
         except Exception as exc:
             return NodeExecutionResult(output={"status": "error", "message": str(exc)})
         return NodeExecutionResult(output={

@@ -1,3 +1,4 @@
+from marketdata.synthetic_timeframes import is_synthetic_timeframe
 from workflows.execution.base import NodeExecutor
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
@@ -44,6 +45,24 @@ class OnCandleExecutor(NodeExecutor):
                 "volume": state.tick.volume,
             }
         )
+
+    def validate(self, node, graph) -> list[str]:
+        """3M/6M/12M (`marketdata/synthetic_timeframes.py`) son sintéticas --
+        se sirven resampleando "1M" bajo demanda para LECTURAS (Get
+        Candles/backtest/chart), pero no hay ningún feed en vivo (websocket
+        ni polling, ver `marketdata/services.py::get_live_feed_for`) capaz
+        de "disparar" un cierre real de trimestre/semestre/año -- solo
+        broker-native hasta "1M". El frontend ya no las ofrece como opción
+        acá, esto es la salvaguarda del lado del servidor para un grafo
+        importado/editado a mano."""
+        timeframe = node.config.get("timeframe")
+        if timeframe and is_synthetic_timeframe(timeframe):
+            return [
+                f"'{timeframe}' es una temporalidad sintética (derivada de velas 1M) -- "
+                "no se puede usar como disparador en vivo, solo para leer velas históricas "
+                "(nodo Get Candles, backtesting, chart)."
+            ]
+        return []
 
 
 @register_executor

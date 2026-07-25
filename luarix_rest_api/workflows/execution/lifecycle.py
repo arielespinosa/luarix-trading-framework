@@ -6,10 +6,10 @@ from django.utils import timezone
 
 from indicators.models import DetectionRun, DetectionRunStatus
 from workflows.execution.broadcast import broadcast_workflow_run_event
+from workflows.execution.compile import compile_strategy
 from workflows.execution.dispatch import discard_execution_broker, dispatch_on_start
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.paperbroker_sim import discard_test_broker
-from workflows.execution.validation import validate_for_deploy
 from workflows.models import (
     WorkflowDeployment,
     WorkflowDeploymentAction,
@@ -22,6 +22,14 @@ from workflows.models import (
 if TYPE_CHECKING:
     from workflows.models import WorkflowGraph
 
+# Ventana de lookback que compile_strategy verifica/completa antes de un
+# deploy real -- mismo criterio "500 velas recientes" que el resto del
+# sistema ya usa por defecto (ver node_execution.py's _COMPILE_LOOKBACK_CANDLES).
+# No hay un rango "X-Y" real para un deploy (a diferencia de un backtest) --
+# es simplemente "suficiente historial reciente para que los indicadores
+# arranquen calientes cuando llegue el primer tick en vivo".
+_DEPLOY_COMPILE_LOOKBACK_CANDLES = 500
+
 
 def _record_deployment(graph, action, performed_by, validation_errors, resulting_run=None, snapshot=None):
     WorkflowDeployment.objects.create(
@@ -30,9 +38,26 @@ def _record_deployment(graph, action, performed_by, validation_errors, resulting
     )
 
 
+def _deploy_compile_lookback(graph: "WorkflowGraph"):
+    """`(start, end)` para `compile_strategy` en un deploy real -- basado en
+    el timeframe del primer trigger `on-candle` del grafo (o "4h" si no hay
+    ninguno, mismo default que `node_execution.py`). Una sola ventana
+    aplicada a TODAS las necesidades de velas del grafo, misma
+    simplificación deliberada que el modo draft."""
+    import pandas as pd
+
+    from core.choices import TIMEFRAME_PANDAS_FREQ
+
+    trigger = graph.nodes.filter(type_id="on-candle").first()
+    timeframe = (trigger.config.get("timeframe") if trigger else None) or "4h"
+    now = timezone.now()
+    lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[timeframe]) * _DEPLOY_COMPILE_LOOKBACK_CANDLES
+    return now - lookback, now
+
+
 def _deploy_or_resume(graph: "WorkflowGraph", action: str, performed_by=None) -> list[str]:
     """Núcleo compartido de deploy()/resume() — misma transición de estado
-    en ambos casos (validar, crear active_run si falta, pasar a LIVE), la
+    en ambos casos (compilar, crear active_run si falta, pasar a LIVE), la
     única diferencia real es qué `action` queda auditado en
     WorkflowDeployment. Idempotente en `active_run`: no arranca uno nuevo si
     ya existe Y ya es un run real (así resume() no pierde el contexto
@@ -42,19 +67,38 @@ def _deploy_or_resume(graph: "WorkflowGraph", action: str, performed_by=None) ->
     para efectos de disparar "On Start": sigue siendo un deploy fresco, solo
     que asciende ese mismo run a `ON_CANDLE` en vez de crear uno nuevo,
     conservando el contexto de las pruebas (coherente con la regla de que
-    todo se va acumulando)."""
-    errors = validate_for_deploy(graph)
-    if errors:
-        _record_deployment(graph, action, performed_by, errors)
-        return errors
+    todo se va acumulando).
 
+    El `active_run` se crea/reusa ANTES de compilar (no después de validar,
+    como antes) -- así ya existe un `run.pk` al que `compile_strategy` puede
+    transmitir progreso en vivo (`ws://.../ws/workflow_run/{run_id}/`)
+    mientras compila. Si la compilación falla, el run NO se asciende a
+    `ON_CANDLE` ni el grafo pasa a `LIVE` -- se queda como estaba (en
+    `MANUAL` si ya existía de pruebas de borrador, o recién creado en
+    `MANUAL` si no había ninguno)."""
     is_fresh_run = graph.active_run_id is None or graph.active_run.run_mode != WorkflowRunMode.ON_CANDLE
+    if graph.active_run_id is None:
+        graph.active_run = WorkflowEngine(graph).start_run(WorkflowRunMode.MANUAL)
+        graph.save(update_fields=["active_run"])
+    run = graph.active_run
+
+    start, end = _deploy_compile_lookback(graph)
+    compile_result = compile_strategy(
+        graph,
+        WorkflowRunMode.ON_CANDLE,
+        start=start,
+        end=end,
+        on_progress=lambda step, status, message=None: broadcast_workflow_run_event(
+            run.pk, "workflow_compile", {"step": step, "status": status, "message": message}
+        ),
+    )
+    if not compile_result.ok:
+        _record_deployment(graph, action, performed_by, compile_result.errors)
+        return compile_result.errors
+
     if is_fresh_run:
-        if graph.active_run_id is None:
-            graph.active_run = WorkflowEngine(graph).start_run(WorkflowRunMode.ON_CANDLE)
-        else:
-            graph.active_run.run_mode = WorkflowRunMode.ON_CANDLE
-            graph.active_run.save(update_fields=["run_mode"])
+        graph.active_run.run_mode = WorkflowRunMode.ON_CANDLE
+        graph.active_run.save(update_fields=["run_mode"])
     graph.status = WorkflowGraphStatus.LIVE
     graph.save(update_fields=["status", "active_run"])
 

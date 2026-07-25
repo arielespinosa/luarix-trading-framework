@@ -11699,7 +11699,11 @@
             {"label": "1h", "value": "1h"},
             {"label": "4h", "value": "4h"},
             {"label": "1d", "value": "1d"},
-            {"label": "1w", "value": "1w"}
+            {"label": "1w", "value": "1w"},
+            {"label": "1M", "value": "1M"},
+            {"label": "3M", "value": "3M"},
+            {"label": "6M", "value": "6M"},
+            {"label": "12M", "value": "12M"}
           ]
         },
         {
