@@ -43,7 +43,21 @@ class WorkflowManualRunView(StrategyScopedMixin, APIView):
 
         timeframe = trigger.config.get("timeframe") or "4h"
         symbol = graph.strategy.symbol_id
-        df = get_recent_history(symbol, timeframe, timezone.now())
+        # Filtrar por proveedor NO es opcional acá: `get_recent_history` sin
+        # `provider` filtra solo por símbolo + timeframe, o sea que junta en
+        # un mismo DataFrame las velas de TODAS las cuentas que hayan
+        # guardado ese par. Con el mismo símbolo cacheado desde dos brokers
+        # (caso real: 19.5k velas de 4h de binance + 200 de bitunix para
+        # BTCUSDT) el resultado son timestamps duplicados intercalados, y
+        # sobre eso corren los detectores que no llevan timeframe propio
+        # (los Order Blocks leen `state.df` tal cual). Mismo criterio que ya
+        # usaba `GetCandlesExecutor` vía `resolve_data_provider`.
+        provider = (
+            graph.data_broker_account.broker_id.lower()
+            if graph.data_broker_account_id is not None
+            else None
+        )
+        df = get_recent_history(symbol, timeframe, timezone.now(), provider=provider)
         if df.empty:
             return Response(
                 {"error": f"No recent {timeframe} history for {symbol}. Deploy first or wait for live data."},
