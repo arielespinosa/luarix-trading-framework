@@ -1,6 +1,7 @@
 import pandas_luarix  # noqa: F401  (import registra el accessor df.smc)
 
 from workflows.execution.base import NodeExecutor
+from workflows.execution.nodes._shared import filter_recent, groups_near_price, recent_cutoff
 from workflows.execution.nodes._shared import records as _records
 from workflows.execution.nodes._shared import resolve_df
 from workflows.execution.registry import register_executor
@@ -13,8 +14,22 @@ class EqualHighExecutor(NodeExecutor):
     context_key = "equal_levels"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        # SIN filtro de recencia, igual que los Order Blocks: un nivel de
+        # máximos iguales es liquidez que sigue ahí hasta que alguien la
+        # barre, no un evento que caduca -- y cuanto más antiguo sin barrer,
+        # más liquidez acumulada, o sea MÁS relevante. Lo que sí lo invalida
+        # es la mitigación, y de eso ya se encarga `include_mitigated=False`
+        # (default del accessor): descarta los grupos cuyo nivel ya fue
+        # perforado por un cierre posterior (`_is_mitigated_after`).
         groups = resolve_df(node, state).smc.equal_high()
-        output = [record for group in groups for record in _records(group)]
+        # `groups` entero -> el chart (vía indicator_persistence), para que se
+        # sigan dibujando todos los niveles. Solo el `output` -- lo que puntúa
+        # en el Weighted Score -- se recorta a la liquidez cercana al precio.
+        output = [
+            record
+            for group in groups_near_price(groups, "high", state, node)
+            for record in _records(group)
+        ]
         return NodeExecutionResult(output=output, context_key=self.context_key, groups=groups)
 
 
@@ -24,8 +39,14 @@ class EqualLowExecutor(NodeExecutor):
     context_key = "equal_levels"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        # Sin filtro de recencia y con filtro de cercanía al precio — mismo
+        # criterio que EqualHighExecutor, sobre la columna `low`.
         groups = resolve_df(node, state).smc.equal_low()
-        output = [record for group in groups for record in _records(group)]
+        output = [
+            record
+            for group in groups_near_price(groups, "low", state, node)
+            for record in _records(group)
+        ]
         return NodeExecutionResult(output=output, context_key=self.context_key, groups=groups)
 
 
@@ -37,6 +58,13 @@ class BullishOrderBlockExecutor(NodeExecutor):
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         length = int(node.config.get("lookback", 50))
         atr_period = int(node.config.get("atr_period", 200))
+        # SIN filtro de recencia, a diferencia de los detectores de eventos
+        # (divergencias / liquidity sweep): un Order Block no es un evento que
+        # caduca, es una zona que sigue vigente hasta que el precio la mitiga.
+        # Preguntar "¿se formó en las últimas N velas?" descartaría zonas
+        # perfectamente operables solo por ser antiguas. El criterio correcto
+        # es "¿sigue activa?", y de eso ya se encarga `include_mitigated=False`
+        # (default del accessor): los mitigados nunca llegan acá.
         df = resolve_df(node, state).smc.bullish_order_block(length=length, atr_period=atr_period)
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
@@ -49,6 +77,7 @@ class BearishOrderBlockExecutor(NodeExecutor):
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         length = int(node.config.get("lookback", 50))
         atr_period = int(node.config.get("atr_period", 200))
+        # Sin filtro de recencia — mismo motivo que en BullishOrderBlockExecutor.
         df = resolve_df(node, state).smc.bearish_order_block(length=length, atr_period=atr_period)
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
@@ -103,8 +132,12 @@ class LiquiditySweepExecutor(NodeExecutor):
     context_key = "liquidity_sweeps"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = resolve_df(node, state).smc.liquidity_sweep()
-        return NodeExecutionResult(output=_records(df), context_key=self.context_key)
+        source = resolve_df(node, state)
+        df = source.smc.liquidity_sweep()
+        return NodeExecutionResult(
+            output=_records(filter_recent(df, recent_cutoff(source, node))),
+            context_key=self.context_key,
+        )
 
 
 @register_executor

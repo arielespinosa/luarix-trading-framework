@@ -186,3 +186,99 @@ def records(df):
     if df is None or df.empty:
         return []
     return [{key: json_safe(value) for key, value in record.items()} for record in df.to_dict("records")]
+
+
+# Cuántas velas hacia atrás sigue contando un evento como "recién ocurrido".
+# 10 y no 1 a propósito: la reacción institucional a una barrida/divergencia
+# rara vez cabe en la vela que la confirma, y el usuario necesita margen para
+# que el precio llegue al Order Block.
+DEFAULT_MAX_AGE_BARS = 10
+
+
+def recent_cutoff(source_df, node, default: int = DEFAULT_MAX_AGE_BARS):
+    """Índice de la vela a partir de la cual un evento se considera vigente:
+    la `max_age_bars`-ésima contando desde el final de `source_df`.
+
+    Solo para detectores de EVENTOS -- las dos divergencias y liquidity sweep.
+    Los de ZONA (order blocks, equal high/low) no caducan: siguen vigentes
+    hasta que el precio los mitiga, y un nivel viejo sin barrer acumula MÁS
+    liquidez, no menos; su filtro es `include_mitigated=False`.
+
+    Existe porque los detectores calculan sobre TODA la ventana que cargó el
+    motor (500 velas por defecto, ver
+    `marketdata.services.get_recent_history`) y devolvían cada evento
+    encontrado en ese año y pico de historia. Como
+    `WeightedScoreExecutor` solo mira `bool(output)`, una lista con 18
+    divergencias viejas pesaba igual que una con la de esta misma vela: la
+    señal estaba encendida permanentemente y el score dejaba de discriminar.
+
+    Se filtra la SALIDA, no la ventana de cálculo: la detección necesita las
+    500 velas para encontrar pivotes fiables, lo que sobra son los eventos
+    rancios. `max_age_bars <= 0` desactiva el filtro (comportamiento previo).
+
+    Devuelve `None` cuando no hay que filtrar, para que quien llama se ahorre
+    la comparación."""
+    raw = node.config.get("max_age_bars", default)
+    try:
+        max_age = int(raw)
+    except (TypeError, ValueError):
+        max_age = default
+    if max_age <= 0 or source_df is None or source_df.empty:
+        return None
+    return source_df.index[-min(max_age, len(source_df))]
+
+
+# Distancia máxima al precio para que un nivel de liquidez siga siendo
+# operable. 5% y no menos: en diario es aproximadamente el ancho de la BB50 y
+# un movimiento de pocos días, o sea liquidez a la que el precio puede llegar
+# de verdad. Ajustar según símbolo/timeframe -- es la primera perilla a tocar
+# si la señal se queda muda o si suma de más.
+DEFAULT_MAX_DISTANCE_PCT = 5.0
+
+
+def groups_near_price(groups, price_col: str, state: ExecutionState, node,
+                      default: float = DEFAULT_MAX_DISTANCE_PCT):
+    """Los grupos de niveles iguales que caen dentro de `max_distance_pct` del
+    cierre actual.
+
+    "Liquidez CERCANA" es criterio explícito de la estrategia (Estrategia
+    Luis.md §4), y sin esto no existía: `equal_high`/`equal_low` devuelven
+    todos los grupos no mitigados de la ventana de 500 velas, así que un
+    mínimo igual en 40.000 con el precio en 90.000 puntuaba lo mismo que uno
+    pegado al precio. Como esa señal vale 30 puntos -- la de más peso de
+    `puntuaciones.md` -- estaba encendida casi siempre y el score no
+    discriminaba.
+
+    El precio del nivel es la media de la columna del lado (`high` para
+    máximos iguales, `low` para mínimos), la misma convención que usa
+    `_groups_to_records` en el accessor.
+
+    `max_distance_pct <= 0` desactiva el filtro.
+
+    OJO: esto filtra SOLO lo que puntúa. La lista `groups` cruda sigue yendo
+    entera a `NodeExecutionResult.groups`, que es de donde
+    `indicator_persistence.py` saca las filas de `EqualLevel` para el gráfico
+    -- en el chart se siguen viendo todos los niveles, cerca y lejos."""
+    raw = node.config.get("max_distance_pct", default)
+    try:
+        max_pct = float(raw)
+    except (TypeError, ValueError):
+        max_pct = default
+    if max_pct <= 0 or not groups:
+        return groups
+
+    price = float(state.tick.close)
+    if price == 0:
+        return groups
+    limit = max_pct / 100
+    return [g for g in groups if abs(float(g[price_col].mean()) - price) / price <= limit]
+
+
+def filter_recent(df, cutoff):
+    """Filas de `df` en o después de `cutoff`. Los detectores devuelven filas
+    tomadas del df fuente (`df.loc[...]` / `df.iloc[...]`), así que comparten
+    su índice y esta comparación vale tanto si es un DatetimeIndex como si es
+    posicional."""
+    if cutoff is None or df is None or df.empty:
+        return df
+    return df[df.index >= cutoff]

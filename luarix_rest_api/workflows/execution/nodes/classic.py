@@ -1,7 +1,13 @@
 import pandas_luarix  # noqa: F401  (import registra el accessor df.indicators)
 
 from workflows.execution.base import NodeExecutor
-from workflows.execution.nodes._shared import json_safe, records as _records, resolve_df
+from workflows.execution.nodes._shared import (
+    filter_recent,
+    json_safe,
+    recent_cutoff,
+    records as _records,
+    resolve_df,
+)
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
@@ -107,7 +113,12 @@ def _divergence_records(node, state: ExecutionState, wanted_types: tuple[str, ..
     length = int(node.config.get("length", 5))
     stochastic = df.indicators.stochastic_oscillator(length=stochastic_length, d_length=stochastic_d_length)
     result = df.analysis.divergence(indicator=stochastic[source], length=length)
-    return _records(result[result["divergence_type"].isin(wanted_types)])
+    matching = result[result["divergence_type"].isin(wanted_types)]
+    # Solo las divergencias todavía vigentes -- `divergence()` devuelve una
+    # fila por evento en TODA la ventana (500 velas), y sin este filtro la
+    # lista traía decenas de eventos de hace meses, dejando la señal
+    # permanentemente encendida en el Weighted Score. Ver `recent_cutoff`.
+    return _records(filter_recent(matching, recent_cutoff(df, node)))
 
 
 @register_executor

@@ -2960,6 +2960,14 @@
           "label": "Stochastic D Length",
           "type": "number",
           "default": 3
+        },
+        {
+          "key": "max_age_bars",
+          "label": "Max Event Age",
+          "type": "number",
+          "default": 10,
+          "unit": "velas",
+          "hint": "Solo se reportan eventos detectados en las ultimas N velas. 0 = sin filtro (toda la ventana de calculo)."
         }
       ],
       "dynamic_inputs": null,
@@ -3025,6 +3033,14 @@
           "label": "Stochastic D Length",
           "type": "number",
           "default": 3
+        },
+        {
+          "key": "max_age_bars",
+          "label": "Max Event Age",
+          "type": "number",
+          "default": 10,
+          "unit": "velas",
+          "hint": "Solo se reportan eventos detectados en las ultimas N velas. 0 = sin filtro (toda la ventana de calculo)."
         }
       ],
       "dynamic_inputs": null,
@@ -3759,6 +3775,14 @@
               "value": "large-dashed"
             }
           ]
+        },
+        {
+          "key": "max_distance_pct",
+          "label": "Max Distance to Price",
+          "type": "number",
+          "default": 5,
+          "unit": "%",
+          "hint": "Solo puntuan los niveles a menos de este % del precio actual. El grafico sigue mostrandolos todos. 0 = sin filtro."
         }
       ],
       "dynamic_inputs": null,
@@ -3836,6 +3860,14 @@
               "value": "large-dashed"
             }
           ]
+        },
+        {
+          "key": "max_distance_pct",
+          "label": "Max Distance to Price",
+          "type": "number",
+          "default": 5,
+          "unit": "%",
+          "hint": "Solo puntuan los niveles a menos de este % del precio actual. El grafico sigue mostrandolos todos. 0 = sin filtro."
         }
       ],
       "dynamic_inputs": null,
@@ -3878,7 +3910,16 @@
           ]
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "max_age_bars",
+          "label": "Max Event Age",
+          "type": "number",
+          "default": 10,
+          "unit": "velas",
+          "hint": "Solo se reportan eventos detectados en las ultimas N velas. 0 = sin filtro (toda la ventana de calculo)."
+        }
+      ],
       "dynamic_inputs": null,
       "is_executable": true,
       "label_template": ""
@@ -5038,32 +5079,32 @@
         {
           "id": "a",
           "label": "Input A",
-          "data_type": "signal"
+          "data_type": "any"
         },
         {
           "id": "b",
           "label": "Input B",
-          "data_type": "signal"
+          "data_type": "any"
         },
         {
           "id": "c",
           "label": "Input C",
-          "data_type": "signal"
+          "data_type": "any"
         },
         {
           "id": "d",
           "label": "Input D",
-          "data_type": "signal"
+          "data_type": "any"
         },
         {
           "id": "e",
           "label": "Input E",
-          "data_type": "signal"
+          "data_type": "any"
         },
         {
           "id": "f",
           "label": "Input F",
-          "data_type": "signal"
+          "data_type": "any"
         }
       ],
       "outputs": [
