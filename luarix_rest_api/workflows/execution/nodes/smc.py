@@ -50,6 +50,21 @@ class EqualLowExecutor(NodeExecutor):
         return NodeExecutionResult(output=output, context_key=self.context_key, groups=groups)
 
 
+def _with_mid(recs: list[dict]) -> list[dict]:
+    """Agrega `mid` = punto medio entre `top` y `bottom` a cada Order Block.
+
+    El accessor solo devuelve los dos bordes, pero la estrategia entra DENTRO
+    de la zona, no en su borde (`create_entries` del framework reparte los
+    tramos en top / mid / bottom). Sin esta clave no había forma de apuntar a
+    la mitad desde el campo `price` de un Limit Order, porque las expresiones
+    resuelven claves del output -- no hacen aritmética."""
+    for record in recs:
+        top, bottom = record.get("top"), record.get("bottom")
+        if top is not None and bottom is not None:
+            record["mid"] = (top + bottom) / 2
+    return recs
+
+
 @register_executor
 class BullishOrderBlockExecutor(NodeExecutor):
     type_key = "bullish-ob"
@@ -66,7 +81,7 @@ class BullishOrderBlockExecutor(NodeExecutor):
         # es "¿sigue activa?", y de eso ya se encarga `include_mitigated=False`
         # (default del accessor): los mitigados nunca llegan acá.
         df = resolve_df(node, state).smc.bullish_order_block(length=length, atr_period=atr_period)
-        return NodeExecutionResult(output=_records(df), context_key=self.context_key)
+        return NodeExecutionResult(output=_with_mid(_records(df)), context_key=self.context_key)
 
 
 @register_executor
@@ -79,7 +94,7 @@ class BearishOrderBlockExecutor(NodeExecutor):
         atr_period = int(node.config.get("atr_period", 200))
         # Sin filtro de recencia — mismo motivo que en BullishOrderBlockExecutor.
         df = resolve_df(node, state).smc.bearish_order_block(length=length, atr_period=atr_period)
-        return NodeExecutionResult(output=_records(df), context_key=self.context_key)
+        return NodeExecutionResult(output=_with_mid(_records(df)), context_key=self.context_key)
 
 
 @register_executor

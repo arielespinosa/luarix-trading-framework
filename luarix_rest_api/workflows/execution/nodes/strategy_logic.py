@@ -1,5 +1,6 @@
 from workflows.execution.base import NodeExecutor
 from workflows.execution.expr_template import resolve_node_template
+from workflows.execution.nodes._shared import truthy_output
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
@@ -8,11 +9,17 @@ def _input_values(node, state: ExecutionState) -> dict[str, bool]:
     """Mapea cada puerto de entrada conectado (a/b/c, ver NodeDefinition
     "weighted-score"/"entry-condition") a si su upstream produjo output
     truthy. A diferencia de `_upstream_triggered` (OR ciego sobre todos los
-    edges), acá se necesita el detalle por puerto para poder ponderar/combinar."""
+    edges), acá se necesita el detalle por puerto para poder ponderar/combinar.
+
+    `truthy_output` y no `bool(...)`: sin eso, un IF o un Max Filled
+    Operations enchufado a un puerto valía SIEMPRE su peso completo (emiten
+    un dict de detalle, no un bool), así que no había forma de meter una
+    condición compuesta ni un gate de riesgo dentro de un Weighted Score o un
+    Entry Condition."""
     values: dict[str, bool] = {}
     for edge in node.incoming_edges.all():
         result = state.node_outputs.get(edge.source_node_id)
-        values[edge.target_port] = bool(result is not None and result.output)
+        values[edge.target_port] = result is not None and truthy_output(result.output)
     return values
 
 

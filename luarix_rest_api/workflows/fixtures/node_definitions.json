@@ -3986,6 +3986,7 @@
             {"key": "volume", "type": "number"},
             {"key": "top", "type": "number"},
             {"key": "bottom", "type": "number"},
+            {"key": "mid", "type": "number"},
             {"key": "mitigated", "type": "boolean"}
           ]
         }
@@ -4065,6 +4066,7 @@
             {"key": "volume", "type": "number"},
             {"key": "top", "type": "number"},
             {"key": "bottom", "type": "number"},
+            {"key": "mid", "type": "number"},
             {"key": "mitigated", "type": "boolean"}
           ]
         }
@@ -5530,7 +5532,7 @@
         {
           "id": "gate",
           "label": "Gate",
-          "data_type": "signal"
+          "data_type": "any"
         },
         {
           "id": "structure",
@@ -5668,7 +5670,7 @@
         {
           "id": "gate",
           "label": "Gate",
-          "data_type": "signal"
+          "data_type": "any"
         },
         {
           "id": "structure",
@@ -6652,7 +6654,12 @@
         {
           "id": "in",
           "label": "Input",
-          "data_type": "signal"
+          "data_type": "any"
+        },
+        {
+          "id": "structure",
+          "label": "Structure (Order Block)",
+          "data_type": "structure"
         }
       ],
       "outputs": [
@@ -6666,8 +6673,9 @@
         {
           "key": "price",
           "label": "Price",
-          "type": "number",
-          "default": 0
+          "type": "expression",
+          "default": "",
+          "hint": "Vacio = cierre de la vela. Acepta una expresion apuntando a un nodo conectado, p.ej. {{ $node[\"bull_ob\"].json.mid }} para entrar a la mitad del Order Block."
         },
         {
           "key": "color",
@@ -6726,7 +6734,7 @@
         {
           "id": "gate",
           "label": "Gate",
-          "data_type": "signal"
+          "data_type": "any"
         },
         {
           "id": "structure",
@@ -7301,7 +7309,13 @@
       "icon": "WalletDone01Icon",
       "description": "Lista de posiciones abiertas.",
       "summary_key": "",
-      "inputs": [],
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input",
+          "data_type": "any"
+        }
+      ],
       "outputs": [
         {
           "id": "out",
@@ -7325,7 +7339,13 @@
       "icon": "Invoice04Icon",
       "description": "Lista de órdenes pendientes.",
       "summary_key": "",
-      "inputs": [],
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input",
+          "data_type": "any"
+        }
+      ],
       "outputs": [
         {
           "id": "out",
