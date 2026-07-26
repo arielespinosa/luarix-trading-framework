@@ -1,3 +1,4 @@
+import importlib
 from unittest import TestCase
 
 from django.apps import apps as django_apps
