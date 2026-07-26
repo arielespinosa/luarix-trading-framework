@@ -11,6 +11,15 @@ from workflows.models.execution import (
 )
 from workflows.models.snapshot import WorkflowGraphSnapshot, WorkflowGraphSnapshotReason
 from workflows.models.deployment import WorkflowDeployment, WorkflowDeploymentAction
+from workflows.models.trade import (
+    Order,
+    OrderRole,
+    Trade,
+    TradeEvent,
+    TradeEventType,
+    TradeExitReasonChoices,
+    TradeStatus,
+)
 
 __all__ = [
     "WorkflowGraph",
@@ -32,4 +41,11 @@ __all__ = [
     "WorkflowGraphSnapshotReason",
     "WorkflowDeployment",
     "WorkflowDeploymentAction",
+    "Order",
+    "OrderRole",
+    "Trade",
+    "TradeEvent",
+    "TradeEventType",
+    "TradeExitReasonChoices",
+    "TradeStatus",
 ]

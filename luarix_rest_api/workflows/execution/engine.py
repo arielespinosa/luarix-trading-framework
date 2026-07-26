@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from collections.abc import Callable
 
 import pandas as pd
 from app.brokers.base import Broker
@@ -44,22 +45,37 @@ class WorkflowEngine:
     def execute(
         self,
         run: WorkflowRun,
-        trigger_node: WorkflowNode,
-        tick: Candle,
-        df: pd.DataFrame,
+        trigger_node: WorkflowNode | None,
+        tick: Candle | None,
+        df: pd.DataFrame | None,
         broker: Broker | None = None,
         stop_at_pk: int | None = None,
         mode: str = "cascade",
         target_node_pk: int | None = None,
         edges: list | None = None,
+        resolve_trigger_data: Callable[[WorkflowNode], tuple[Candle, pd.DataFrame]] | None = None,
     ) -> ExecutionState:
         """Una pasada sobre un `run` ya existente.
 
-        `mode="cascade"`: sub-red alcanzable desde `trigger_node` (comportamiento
-            histórico). `stop_at_pk` opcional trunca la lista (Execute Up To).
+        `mode="cascade"`: sin `target_node_pk`, sub-red alcanzable desde
+            `trigger_node` (comportamiento histórico, usado por dispatch.py/
+            paper_runner.py/manual_run.py). CON `target_node_pk`, sub-red
+            alcanzable desde ESE nodo hacia adelante (Execute Cascade real:
+            "este nodo y lo que sigue", nunca sus ancestros/hermanos).
         `mode="single"`: ejecuta UN nodo (`target_node_pk`) reusando outputs
             cacheados de sus upstreams (Execute aislado para debug).
-        `mode="up_to"`: igual que cascade, pero con truncado en stop_at_pk.
+        `mode="up_to"`: sub-red alcanzable desde `trigger_node`, truncada en
+            `stop_at_pk` (Execute Up To: raíz → nodo, inclusive).
+
+        `tick`/`df` pueden ser `None` — no se premedita si esta pasada
+        necesita datos de mercado reales: `resolve_trigger_data`, si se
+        pasa, se invoca perezosamente DENTRO del loop, justo antes de correr
+        cualquier nodo trigger (`type.category_id == "events"`) que todavía
+        no tenga `state.tick` — sea el nodo raíz de un `up_to`, el propio
+        nodo clickeado en `single`/`cascade`, o cualquier otro trigger que
+        aparezca más abajo en el camino. Los callers que ya traen un tick
+        real de entrada (dispatch.py, paper_runner.py, manual_run.py) nunca
+        pasan este callback y no ven ningún cambio de comportamiento.
 
         Muta `run.context_data` in-place (con su propio save al final) y agrega
         NodeExecutionLog. No crea ni cierra el WorkflowRun. Los outputs de cada
@@ -73,10 +89,14 @@ class WorkflowEngine:
         """
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker)
 
+        def _tick_time():
+            return state.tick.open_time if state.tick is not None else None
+
         # ---- Build node lookups across the entire graph ----
         all_db_nodes = list(self.graph.nodes.select_related("type").all())
         all_db_edges = edges if edges is not None else list(self.graph.edges.all())
         nodes_by_client_id = {n.client_id: n for n in all_db_nodes}
+        all_nodes_by_pk = {n.pk: n for n in all_db_nodes}
 
         # ---- Pre-load cached outputs into state (all modes) ----
         cached = run.context_data.get("__cached_outputs__", {})
@@ -96,7 +116,13 @@ class WorkflowEngine:
             db_nodes = all_db_nodes
             db_edges = all_db_edges
         else:
-            reachable_pks = reachable_from(trigger_node.pk, all_db_edges)
+            if mode == "cascade" and target_node_pk is not None:
+                # "Execute Cascade" real: el nodo clickeado y todo lo que
+                # sigue hacia adelante -- nunca sus ancestros/hermanos (a
+                # diferencia de "up_to", que sí parte de la raíz).
+                reachable_pks = reachable_from(target_node_pk, all_db_edges)
+            else:
+                reachable_pks = reachable_from(trigger_node.pk, all_db_edges)
             db_nodes = [n for n in all_db_nodes if n.pk in reachable_pks]
             db_edges = [e for e in all_db_edges if e.source_node_id in reachable_pks and e.target_node_id in reachable_pks]
             ordered_nodes = self._topological_order(db_nodes, db_edges)
@@ -121,6 +147,14 @@ class WorkflowEngine:
         # instante.
         pending_logs: list[NodeExecutionLog] = []
 
+        # Solo relevante para una pasada AISLADA (un nodo suelto, o una
+        # cascada que arranca en un nodo cualquiera, no en la raíz real) --
+        # en una pasada real de producción (dispatch_candle/backtest/manual-
+        # run, `target_node_pk is None`) es NORMAL que una rama de OTRO
+        # trigger real todavía no tenga output en este ciclo; activar esto
+        # ahí saltearía nodos legítimos. Ver el plan de perf.
+        missing_input_check_active = mode == "single" or (mode == "cascade" and target_node_pk is not None)
+
         for node in ordered_nodes:
             # Branch pruning: nodos conectados a un gate booleano (cualquier
             # nodo cuyo NodeDefinition.outputs declare puertos "true"/"false"
@@ -135,7 +169,7 @@ class WorkflowEngine:
             if mode != "single" and self._should_skip_node(node, state, db_edges):
                 pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
-                    error_message="Pruned by IF branch (no open path)", tick_time=tick.open_time,
+                    error_message="Pruned by IF branch (no open path)", tick_time=_tick_time(),
                 ))
                 continue
 
@@ -145,24 +179,60 @@ class WorkflowEngine:
             if node.disabled:
                 pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
-                    error_message="Node is disabled in graph", tick_time=tick.open_time,
+                    error_message="Node is disabled in graph", tick_time=_tick_time(),
                 ))
                 continue
+
+            # "Execute"/"Execute Cascade" sobre un nodo aislado: si TODOS sus
+            # padres (`all_db_edges`, no `db_edges` -- incluye aristas desde
+            # nodos fuera de esta pasada) nunca corrieron (ni están en el
+            # caché precargado ni se ejecutaron recién en este mismo loop --
+            # ambos casos ya viven en `state.executed_nodes`), el nodo se
+            # saltea con un log claro en vez de correr con un input que
+            # nadie le dio. "TODOS ausentes" (no "alguno") para no romper
+            # nodos con entradas opcionales tipo OR-gate.
+            if missing_input_check_active:
+                incoming = [e for e in all_db_edges if e.target_node_id == node.pk]
+                if incoming and not any(e.source_node_id in state.executed_nodes for e in incoming):
+                    labels = [
+                        source.label or source.type.label
+                        for source in (all_nodes_by_pk.get(e.source_node_id) for e in incoming)
+                        if source is not None
+                    ]
+                    pending_logs.append(NodeExecutionLog(
+                        run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
+                        error_message=(
+                            f"Waiting on upstream node(s) that haven't run yet: {', '.join(labels)}. "
+                            "Run Execute Cascade first."
+                        ),
+                        tick_time=_tick_time(),
+                    ))
+                    continue
 
             executor = get_executor(node.type_id)
             if executor is None:
                 pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
-                    error_message=f"No executor registered for '{node.type_id}'", tick_time=tick.open_time,
+                    error_message=f"No executor registered for '{node.type_id}'", tick_time=_tick_time(),
                 ))
                 continue
 
             try:
+                # Resolución de mercado "just-in-time", nunca premeditada:
+                # se invoca acá, no antes de arrancar el loop, para CUALQUIER
+                # nodo trigger que todavía no tenga vela propia -- sea la
+                # raíz de un "up_to", el nodo clickeado en "single"/"cascade",
+                # o cualquier otro trigger más abajo en el camino. Los
+                # callers que ya traen `state.tick` desde el inicio
+                # (dispatch.py/paper_runner.py/manual_run.py, nunca pasan
+                # `resolve_trigger_data`) nunca entran acá.
+                if state.tick is None and node.type.category_id == "events" and resolve_trigger_data is not None:
+                    state.tick, state.df = resolve_trigger_data(node)
                 result = executor.execute(node, state)
             except WorkflowHalt:
                 pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
-                    error_message="Workflow halted by Stop Workflow node.", tick_time=tick.open_time,
+                    error_message="Workflow halted by Stop Workflow node.", tick_time=_tick_time(),
                 ))
                 break
             except Exception as exc:
@@ -179,7 +249,7 @@ class WorkflowEngine:
                 if halted:
                     message = f"{message} — execution halted, remaining nodes in this pass were not run."
                 pending_logs.append(NodeExecutionLog(
-                    run=run, node=node, status=NodeExecutionLogStatus.FAILED, error_message=message, tick_time=tick.open_time
+                    run=run, node=node, status=NodeExecutionLogStatus.FAILED, error_message=message, tick_time=_tick_time()
                 ))
                 if halted:
                     break
@@ -189,7 +259,7 @@ class WorkflowEngine:
             state.executed_nodes[node.pk] = node
             pending_logs.append(NodeExecutionLog(
                 run=run, node=node, status=NodeExecutionLogStatus.SUCCESS,
-                output=self._safe_output(result.output), tick_time=tick.open_time,
+                output=self._safe_output(result.output), tick_time=_tick_time(),
             ))
 
             if result.context_key:

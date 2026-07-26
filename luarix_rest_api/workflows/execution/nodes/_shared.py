@@ -102,6 +102,24 @@ def latest_record(output) -> dict | None:
     return None
 
 
+def find_entry_order_ids(state: ExecutionState) -> list[str]:
+    """Todos los `exchange_order_id`/`order_ids` que cualquier nodo YA
+    ejecutado en esta pasada produjo -- mismo patrón genérico (no
+    hardcodeado por type_id) que `PaperBacktestRunner._track_entry_nodes`,
+    pero disponible DENTRO de la misma pasada: le permite a stop-loss/
+    take-profit crear la fila PENDING de `Trade` (modo independiente) apenas
+    la entrada se coloca, sin esperar a que llene."""
+    order_ids: list[str] = []
+    for result in state.node_outputs.values():
+        if not isinstance(result.output, dict):
+            continue
+        if result.output.get("exchange_order_id"):
+            order_ids.append(str(result.output["exchange_order_id"]))
+        for order_id in result.output.get("order_ids", []):
+            order_ids.append(str(order_id))
+    return order_ids
+
+
 def upstream_value(node, state: ExecutionState):
     """El valor conectado a la (primera) entrada de `node` -- el motor ya
     ejecutó ese nodo antes (orden topológico), su resultado está en

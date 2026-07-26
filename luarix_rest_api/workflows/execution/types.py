@@ -41,10 +41,21 @@ class ExecutionState:
     anteriores (`node_outputs`, por client_id) además del tick/df/contexto.
     `executed_nodes` guarda el WorkflowNode (no solo su resultado) de cada
     nodo ya ejecutado en esta pasada — lo necesita indicator_persistence.py
-    para saber type_id/config al persistir."""
+    para saber type_id/config al persistir.
 
-    tick: Candle
-    df: pd.DataFrame
+    `tick`/`df` son Optional: un "Execute" sobre un nodo suelto o una
+    "Execute Cascade" que no arranca en un trigger no tienen ninguna vela
+    real que ofrecer de entrada — el motor las resuelve on-demand (ver
+    `WorkflowEngine.execute()`'s `resolve_trigger_data`) recién cuando
+    encuentra, dentro del propio pase, un nodo trigger (`on-candle`/
+    `on-tick`) que las necesita para hacer su trabajo. Un executor que lea
+    `state.tick`/`state.df` sin que nadie se los haya dado explota con un
+    `AttributeError` sobre `None`, capturado por el `try/except` genérico
+    del loop y logueado como nodo FAILED — comportamiento deseado, no un
+    caso a blindar node por nodo."""
+
+    tick: Candle | None
+    df: pd.DataFrame | None
     run: "WorkflowRun"
     broker: Broker | None = None
     node_outputs: dict[str, NodeExecutionResult] = field(default_factory=dict)

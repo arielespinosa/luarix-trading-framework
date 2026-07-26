@@ -3,7 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from app.brokers.paper import EngineState, PaperOCO, PaperOrder
+from core.choices import SideChoices
 from workflows.execution.broadcast import broadcast_workflow_run_event
+from workflows.models.trade import Order, OrderRole, Trade, TradeStatus
 
 if TYPE_CHECKING:
     from app.brokers.paper import PaperBroker
@@ -39,7 +41,11 @@ def _pair_entries_with_ocos(state: EngineState) -> list[tuple[PaperOrder, PaperO
     reasonable approximation given this framework's one-position-at-a-time
     node pattern (market/limit-order → take-profit/stop-loss in sequence),
     though it isn't robust to genuinely overlapping concurrent positions on
-    the same symbol."""
+    the same symbol.
+
+    Only relevant for `order_mode="oco"` (the default/legacy path) —
+    `order_mode="independent"` trades have a REAL structural link (`Trade`/
+    `Order`, see below) and don't need this heuristic at all."""
     entries = sorted(
         (o for o in state.filled_orders if not o.is_oco_leg),
         key=lambda o: o.transact_time or o.working_time,
@@ -111,14 +117,59 @@ def _serialize_closed_trade(entry: PaperOrder, oco: PaperOCO) -> dict:
     }
 
 
+def _serialize_open_trade(trade: Trade) -> dict:
+    """Mismo shape que `_serialize_open_position` (arriba, camino OCO) --
+    `order_mode="independent"` no necesita heurística de emparejamiento, el
+    `Trade` YA sabe cuál es su entrada/TP/SL por FK real."""
+    entry = trade.entry_order
+    return {
+        "entry_id": entry.exchange_order_id if entry else None,
+        "symbol": trade.symbol,
+        "direction": "LONG" if trade.side == SideChoices.BUY else "SHORT",
+        "quantity": trade.quantity,
+        "fill_price": trade.entry_price,
+        "fill_time": trade.fill_time.isoformat() if trade.fill_time else None,
+        "tp_price": trade.tp_price,
+        "sl_price": trade.sl_price,
+    }
+
+
+def _serialize_closed_trade_row(trade: Trade) -> dict:
+    """Mismo shape que `_serialize_closed_trade` (camino OCO) -- todos los
+    campos ya son columnas directas de `Trade`, sin heurística."""
+    entry = trade.entry_order
+    return {
+        "entry_id": entry.exchange_order_id if entry else None,
+        "symbol": trade.symbol,
+        "direction": "LONG" if trade.side == SideChoices.BUY else "SHORT",
+        "quantity": trade.quantity,
+        "fill_price": trade.entry_price,
+        "fill_time": trade.fill_time.isoformat() if trade.fill_time else None,
+        "tp_price": trade.tp_price,
+        "sl_price": trade.sl_price,
+        "exit_price": trade.exit_price,
+        "exit_reason": trade.exit_reason,
+        "exit_time": trade.exit_time.isoformat() if trade.exit_time else None,
+        "pnl": trade.pnl,
+        "pnl_pct": trade.pnl_pct,
+    }
+
+
 def sync_operations_snapshot(run: "WorkflowRun", broker: "PaperBroker") -> None:
-    """Refleja el estado operativo actual del `PaperBroker` de esta corrida
-    (pending/open/closed) en `WorkflowRun` (persistido, para hidratar el tab
-    "Operations" del builder por REST al recargar) y lo transmite en vivo por
-    el WS de `workflow_run_{id}` (`workflows/consumer.py`). Los 3 campos se
-    sobreescriben completos cada vez — se derivan del estado COMPLETO y
-    acumulado de `broker.state` (que retiene todo el historial de la
-    corrida), así que no hace falta diffear contra la pasada anterior.
+    """Refleja el estado operativo actual (pending/open/closed) en
+    `WorkflowRun` (persistido, para hidratar el tab "Operations" del builder
+    por REST al recargar) y lo transmite en vivo por el WS de
+    `workflow_run_{id}` (`workflows/consumer.py`). Los 3 campos se
+    sobreescriben completos cada vez.
+
+    Combina AMBOS caminos de salida, cada uno con su propia fuente:
+    - `order_mode="oco"` (default/legacy): heurística `_pair_entries_with_ocos`
+      sobre `broker.state`, sin cambios de comportamiento.
+    - `order_mode="independent"`: filas reales de `Trade`/`Order` (ver
+      `workflows/models/trade.py`) -- sin heurística, el vínculo ya es
+      estructural. El shape de salida (los 3 arrays JSON) es IDÉNTICO entre
+      ambos caminos -- el frontend (`operations-panel.tsx`) no necesita saber
+      cuál produjo cada fila.
 
     Llamado una vez por `dispatch_candle`, después de `broker.on_candle(...)`
     y de que los nodos de ejecución de esta pasada ya corrieron — el momento
@@ -127,7 +178,25 @@ def sync_operations_snapshot(run: "WorkflowRun", broker: "PaperBroker") -> None:
         return
 
     state = broker.state
-    pending_orders = [_serialize_pending_order(o) for o in state.pending_orders if not o.is_oco_leg]
+
+    # Órdenes TP/SL independientes ACTIVAS -- ya no son "pendientes" en el
+    # sentido de `pending_orders` (son la salida de una posición YA abierta),
+    # a diferencia de las piernas OCO (`is_oco_leg`), que el filtro de abajo
+    # ya excluía. Sin esto, una orden de stop independiente (is_oco_leg=False
+    # por diseño, ver PositionManager) aparecería mal clasificada como
+    # "pendiente" en vez de como parte de una posición abierta.
+    active_exit_order_ids = set(
+        Order.objects.filter(
+            trade__workflow_run=run, trade__status=TradeStatus.ACTIVE,
+            role__in=[OrderRole.TAKE_PROFIT, OrderRole.STOP_LOSS],
+        )
+        .exclude(exchange_order_id=None)
+        .values_list("exchange_order_id", flat=True)
+    )
+    pending_orders = [
+        _serialize_pending_order(o) for o in state.pending_orders
+        if not o.is_oco_leg and str(o.order_id) not in active_exit_order_ids
+    ]
 
     open_positions = []
     closed_trades = []
@@ -136,6 +205,16 @@ def sync_operations_snapshot(run: "WorkflowRun", broker: "PaperBroker") -> None:
             closed_trades.append(_serialize_closed_trade(entry, oco))
         else:
             open_positions.append(_serialize_open_position(entry, oco))
+
+    independent_trades = Trade.objects.filter(
+        workflow_run=run,
+        status__in=[TradeStatus.ACTIVE, TradeStatus.CLOSED_TP, TradeStatus.CLOSED_SL],
+    ).prefetch_related("orders")
+    for trade in independent_trades:
+        if trade.status == TradeStatus.ACTIVE:
+            open_positions.append(_serialize_open_trade(trade))
+        else:
+            closed_trades.append(_serialize_closed_trade_row(trade))
 
     run.pending_orders = pending_orders
     run.open_positions = open_positions

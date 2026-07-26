@@ -10,6 +10,7 @@ from marketdata.services import get_recent_history
 
 from workflows.execution.broadcast import broadcast_workflow_run_event
 from workflows.execution.engine import WorkflowEngine
+from workflows.execution.execution_report_bridge import handle_execution_report
 from workflows.execution.indicator_persistence import persist_smc_elements
 from workflows.execution.log_utils import curate_and_append_logs
 from workflows.execution.operations_snapshot import sync_operations_snapshot
@@ -36,6 +37,13 @@ def _execution_broker_for(graph: WorkflowGraph) -> PaperBroker:
     if broker is None:
         broker = PaperBroker(initial_balance=graph.strategy.capital)
         broker.on_kline = lambda tick: None
+        # ANTES esto no se enganchaba en absoluto -- una entrada llenada en
+        # vivo nunca recibía su OCO (ni, ahora, su TP/SL independiente)
+        # automáticamente (bug real, documentado en el plan de "Trade:
+        # Entry+TP+SL"). `graph.active_run` no cambia durante un despliegue
+        # (mismo supuesto que ya hace el resto de este archivo), así que
+        # cerrar sobre `graph` acá es seguro.
+        broker.on_execution_report = lambda report: handle_execution_report(graph.active_run, broker, report)
         _live_paper_brokers[graph.pk] = broker
     return broker
 

@@ -1,10 +1,12 @@
 from app.core.models.orders import OrderRequest, OrderType
 from app.core.models.signals import Side
 from app.strategy_conditions import calc_quantity
+from workflows.execution import position_manager
 from workflows.execution.base import NodeExecutor
 from workflows.execution.context_ns import internal_ns
 from workflows.execution.nodes._shared import (
     _upstream_triggered,
+    find_entry_order_ids,
     gate_triggered,
     latest_record,
     upstream_output_by_type,
@@ -136,12 +138,36 @@ class LimitOrderExecutor(NodeExecutor):
         })
 
 
+def _ensure_pending_trade(node, state: ExecutionState) -> None:
+    """Crea la fila PENDING de `Trade` (modo `order_mode="independent"`)
+    apenas la entrada se COLOCA (no cuando llena) -- idempotente
+    (`create_pending_trade` no duplica si ya existe una para este
+    `exchange_order_id`), así que da igual si stop-loss Y take-profit lo
+    llaman ambos en la misma pasada. `entry_price` se aproxima con el close
+    del tick actual (mismo criterio que `_compute_exit_level` ya usa para
+    "precio de referencia") -- no hay un `price` real en el output de
+    Market/LimitOrderExecutor para leer directo."""
+    entry_order_ids = find_entry_order_ids(state)
+    if not entry_order_ids:
+        return
+    strategy = state.run.graph.strategy
+    price = float(state.tick.close)
+    quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
+    entry_order_id = entry_order_ids[0]
+    position_manager.create_pending_trade(
+        state.run, symbol=strategy.symbol_id, side=strategy.side, quantity=quantity,
+        entry_price=price, entry_client_order_id=entry_order_id, entry_exchange_order_id=entry_order_id,
+        node=node,
+    )
+
+
 @register_executor
 class StopLossExecutor(NodeExecutor):
-    """Solo calcula y guarda el nivel en context_data — el OCO real se
-    coloca cuando la orden de entrada efectivamente llena (ver
-    PaperBacktestRunner._on_execution_report), no en este mismo pase, para
-    no dejar la salida activa antes de tener posición abierta."""
+    """Solo calcula y guarda el nivel en context_data — el OCO real (o, en
+    `order_mode="independent"`, la orden de SL independiente) se coloca
+    cuando la orden de entrada efectivamente llena (ver
+    `workflows/execution/execution_report_bridge.py`), no en este mismo
+    pase, para no dejar la salida activa antes de tener posición abierta."""
 
     type_key = "stop-loss"
 
@@ -149,7 +175,11 @@ class StopLossExecutor(NodeExecutor):
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
         level = _compute_exit_level(node, state, direction=-1)
+        order_mode = node.config.get("order_mode", "oco")
         internal_ns(state.run.context_data)["_pending_stop_loss"] = level
+        internal_ns(state.run.context_data)["_pending_stop_loss_mode"] = order_mode
+        if order_mode == "independent":
+            _ensure_pending_trade(node, state)
         return NodeExecutionResult(output=level)
 
 
@@ -163,7 +193,11 @@ class TakeProfitExecutor(NodeExecutor):
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
         level = _compute_exit_level(node, state, direction=1)
+        order_mode = node.config.get("order_mode", "oco")
         internal_ns(state.run.context_data)["_pending_take_profit"] = level
+        internal_ns(state.run.context_data)["_pending_take_profit_mode"] = order_mode
+        if order_mode == "independent":
+            _ensure_pending_trade(node, state)
         return NodeExecutionResult(output=level)
 
 
@@ -237,11 +271,25 @@ class TrancheEntryExecutor(NodeExecutor):
         tp_cfg = {"type": node.config.get("tp_type", "bb50_target"), "value": node.config.get("tp_value", 6)}
         sl_level = _compute_exit_level(node, state, direction=-1, cfg=sl_cfg)
         tp_level = _compute_exit_level(node, state, direction=1, cfg=tp_cfg)
+        order_mode = node.config.get("order_mode", "oco")
 
         group_key = order_ids[0]
         internal_ns(state.run.context_data).setdefault("_tranche_groups", {})[group_key] = {
-            "order_ids": order_ids, "sl": sl_level, "tp": tp_level,
+            "order_ids": order_ids, "sl": sl_level, "tp": tp_level, "order_mode": order_mode,
         }
+
+        if order_mode == "independent":
+            # Una fila PENDING de Trade por tramo -- cada una se activa (TP+SL
+            # propios) independientemente cuando SU entrada llena, ver
+            # execution_report_bridge.py. `tranche_group_key` las vincula
+            # entre sí para la limpieza de pendientes-hermanas al cerrar.
+            for order_id, price, quantity in zip(order_ids, prices, quantities):
+                position_manager.create_pending_trade(
+                    state.run, symbol=strategy.symbol_id, side=strategy.side, quantity=quantity,
+                    entry_price=price, entry_client_order_id=order_id, entry_exchange_order_id=order_id,
+                    node=node, tranche_group_key=group_key,
+                )
+
         return NodeExecutionResult(output={"order_ids": order_ids, "quantities": quantities, "side": strategy.side})
 
 

@@ -42,6 +42,8 @@ class BinanceBroker(Broker):
     de Binance sin ejecutarla realmente (útil para verificar parámetros).
     """
 
+    supports_independent_orders = True
+
     def __init__(
         self,
         api_key: str,
@@ -494,9 +496,13 @@ class BinanceBroker(Broker):
         - Redondea la cantidad al step_size permitido.
         - Para órdenes LIMIT: redondea el precio al tick_size.
 
-        Diferencia entre MARKET y LIMIT en el payload:
-            MARKET: solo necesita symbol, side, type, quantity.
-            LIMIT:  además necesita price y timeInForce (cuánto dura activa).
+        Diferencia entre MARKET, LIMIT y STOP_LOSS_LIMIT en el payload:
+            MARKET:          solo necesita symbol, side, type, quantity.
+            LIMIT:           además necesita price y timeInForce (cuánto dura activa).
+            STOP_LOSS_LIMIT: orden de stop independiente (no OCO) -- necesita
+                              stopPrice (nivel de activación) además de price
+                              y timeInForce, mismo tipo real que Binance Spot
+                              soporta fuera de un OCO.
 
         Args:
             order:   El OrderRequest con los parámetros de la orden.
@@ -506,8 +512,9 @@ class BinanceBroker(Broker):
             Dict listo para pasar a `client.create_order(**payload)`.
 
         Raises:
-            ValueError: Si la cantidad redondeada resulta en 0 o si una orden
-                        LIMIT no especifica precio.
+            ValueError: Si la cantidad redondeada resulta en 0, si una orden
+                        LIMIT no especifica precio, o si una STOP_LOSS_LIMIT
+                        no especifica precio y/o stop_price.
         """
         # Redondea hacia abajo al múltiplo más cercano del step_size
         quantity = _round_to_step(order.quantity, filters.step_size)
@@ -527,6 +534,12 @@ class BinanceBroker(Broker):
                 raise ValueError("Limit orders require price")
             payload["price"] = _round_to_step(order.price, filters.tick_size)
             # GTC por defecto: la orden queda activa hasta ejecutarse o cancelarse
+            payload["timeInForce"] = order.time_in_force.value if order.time_in_force else "GTC"
+        elif order.order_type == OrderType.STOP_LOSS_LIMIT:
+            if order.price is None or order.stop_price is None:
+                raise ValueError("Stop-loss-limit orders require both price and stop_price")
+            payload["price"] = _round_to_step(order.price, filters.tick_size)
+            payload["stopPrice"] = _round_to_step(order.stop_price, filters.tick_size)
             payload["timeInForce"] = order.time_in_force.value if order.time_in_force else "GTC"
 
         return payload

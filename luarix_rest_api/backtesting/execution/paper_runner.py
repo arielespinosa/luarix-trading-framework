@@ -7,7 +7,6 @@ from datetime import datetime, timezone as dt_timezone
 
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle as FrameworkCandle
-from app.core.models.signals import Side
 from app.rendering.stats import BacktestStats
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -28,9 +27,9 @@ from marketdata.models import Candle
 from marketdata.partition_utils import partition_key
 from marketdata.services import get_history
 from workflows.execution.compile import compile_strategy
-from workflows.execution.context_ns import internal_ns
 from workflows.execution.dispatch import dispatch_on_start
 from workflows.execution.engine import WorkflowEngine
+from workflows.execution.execution_report_bridge import handle_execution_report
 from workflows.execution.log_utils import curate_and_append_logs
 from workflows.models import WorkflowRunMode
 
@@ -312,27 +311,22 @@ class PaperBacktestRunner:
             for order_id in result.output.get("order_ids", []):
                 self._entry_node_by_order_id[str(order_id)] = state.executed_nodes[node_pk]
 
-    @staticmethod
-    def _find_tranche_group(context: dict, order_id: str) -> tuple[str | None, dict | None]:
-        """Busca a qué grupo de tramos (`TrancheEntryExecutor`) pertenece
-        `order_id`, si a alguno."""
-        for group_key, group in context.get("_internal", {}).get("_tranche_groups", {}).items():
-            if order_id in group["order_ids"]:
-                return group_key, group
-        return None, None
-
     # --- Puente PaperBroker -> BacktestStats ----------------------------------
 
     def _on_execution_report(self, report: dict) -> None:
         """Traduce los execution reports de PaperBroker (formato Binance) a
-        eventos de BacktestStats. El SL/TP real se coloca acá (no en los
-        NodeExecutor) reaccionando al fill de la orden de ENTRADA, para no
-        dejar la salida activa antes de tener posición abierta."""
+        eventos de BacktestStats/TradeEvent -- backtest-only, ALREDEDOR de
+        `handle_execution_report` (workflows/execution/execution_report_bridge.py),
+        que hace el trabajo COMPARTIDO con el camino en vivo (dispatch.py):
+        decidir OCO vs independiente, colocar TP/SL, cancelar la orden
+        hermana al cerrar, limpiar pendientes de tranche. Este método ya no
+        decide nada de eso -- solo traduce el `ExecutionReportOutcome` que
+        devuelve a lo que BacktestStats/el journal/el WS "backtest_*"
+        necesitan, sin importar si la salida fue OCO o independiente."""
         exec_type = report["x"]
         order_id = str(report["i"])
         oco_list_id = str(report["g"]) if report["g"] not in (-1, None) else None
         side = report["S"]
-        order_type = report["o"]
         event_time = datetime.fromtimestamp(report["T"] / 1000, tz=dt_timezone.utc)
 
         if exec_type == "NEW" and oco_list_id is None:
@@ -348,13 +342,13 @@ class PaperBacktestRunner:
         # La pata perdedora del OCO (el TP o SL que NO se ejecutó) llega acá
         # como "CANCELED" -- `PaperBroker._cancel_other_leg` la emite sola en
         # cuanto la otra pata llena, sin que este runner tenga que pedirlo.
-        # Antes se ignoraba en silencio (caía al `return` de abajo); ahora se
-        # manda un evento liviano para que el frontend pueda mostrar que esa
-        # pata quedó cancelada (ver `_send_order_cancelled`).
+        # Sin cambios: el camino independiente no pasa por acá (sus
+        # cancelaciones tampoco llevan oco_list_id, ver execution_report_bridge.py).
         if exec_type == "CANCELED" and oco_list_id is not None:
             context = self.workflow_run.context_data
             entry_id = context.get("_internal", {}).get("_oco_entry_map", {}).get(oco_list_id)
             if entry_id:
+                order_type = report["o"]
                 cancelled_side = "tp" if order_type == "LIMIT" else "sl"
                 self._send_order_cancelled(entry_id, cancelled_side, event_time)
             return
@@ -362,84 +356,44 @@ class PaperBacktestRunner:
         if exec_type != "TRADE":
             return
 
-        fill_price = float(report["L"])
-        qty = float(report["z"])
+        outcome = handle_execution_report(self.workflow_run, self.broker, report)
 
-        if oco_list_id is None:
-            direction = "LONG" if side == "BUY" else "SHORT"
-            context = self.workflow_run.context_data
-            internal = internal_ns(context)
-            tranche_key, tranche_group = self._find_tranche_group(context, order_id)
-            if tranche_group is not None:
-                # Grupo de tramos (TrancheEntryExecutor) -- sl/tp propios del
-                # grupo, NO el singleton compartido (con 3 órdenes pendientes
-                # simultáneas, la 2da/3ra en llenar encontraría el singleton
-                # ya vaciado por la 1ra, ver execution.py::TrancheEntryExecutor).
-                sl_level = tranche_group.get("sl")
-                tp_level = tranche_group.get("tp")
-            else:
-                sl_level = internal.get("_pending_stop_loss")
-                tp_level = internal.get("_pending_take_profit")
-            self.stats.on_fill(entry_id=order_id, fill_price=fill_price, tp_price=tp_level,
-                                sl_price=sl_level, fill_time=event_time, quantity=qty, direction=direction)
-            self._pending_trade_events[order_id].append({
-                "event_type": TradeEventType.FILL, "timestamp": event_time,
-                "payload": {"fill_price": fill_price, "quantity": qty, "tp_price": tp_level, "sl_price": sl_level},
+        if outcome.kind == "entry_fill":
+            self.stats.on_fill(
+                entry_id=outcome.entry_id, fill_price=outcome.fill_price, tp_price=outcome.tp_price,
+                sl_price=outcome.sl_price, fill_time=outcome.event_time, quantity=outcome.quantity,
+                direction=outcome.direction,
+            )
+            self._pending_trade_events[outcome.entry_id].append({
+                "event_type": TradeEventType.FILL, "timestamp": outcome.event_time,
+                "payload": {
+                    "fill_price": outcome.fill_price, "quantity": outcome.quantity,
+                    "tp_price": outcome.tp_price, "sl_price": outcome.sl_price,
+                },
             })
-            # Contador leido por MaxOpenPositionsExecutor (workflows/execution/
-            # nodes/risk.py) -- solo backtesting, no hay equivalente en vivo.
-            internal["_open_positions_count"] = internal.get("_open_positions_count", 0) + 1
-            if sl_level is not None and tp_level is not None:
-                closing_side = Side.SELL if side == "BUY" else Side.BUY
-                new_oco_list_id, _, _ = self.broker.place_oco_order(
-                    symbol=self.backtest_run.symbol_id, side=closing_side, quantity=qty,
-                    take_profit_price=tp_level, stop_price=sl_level, stop_limit_price=sl_level,
-                )
-                internal.setdefault("_oco_entry_map", {})[str(new_oco_list_id)] = order_id
-                if tranche_group is None:
-                    internal.pop("_pending_stop_loss", None)
-                    internal.pop("_pending_take_profit", None)
+            if outcome.sl_price is not None and outcome.tp_price is not None:
                 self._send_position_opened(
-                    entry_id=order_id, direction=direction, fill_price=fill_price,
-                    tp_price=tp_level, sl_price=sl_level, fill_time=event_time,
+                    entry_id=outcome.entry_id, direction=outcome.direction, fill_price=outcome.fill_price,
+                    tp_price=outcome.tp_price, sl_price=outcome.sl_price, fill_time=outcome.event_time,
                 )
-            self.workflow_run.save(update_fields=["context_data"])
-        else:
-            context = self.workflow_run.context_data
-            entry_id = context.get("_internal", {}).get("_oco_entry_map", {}).get(oco_list_id)
-            if not entry_id:
-                return
-            if order_type == "LIMIT":
-                self.stats.on_tp_hit(entry_id=entry_id, exit_price=fill_price, exit_time=event_time)
-                self._pending_trade_events[entry_id].append({
-                    "event_type": TradeEventType.TP_HIT, "timestamp": event_time,
-                    "payload": {"exit_price": fill_price},
+        elif outcome.kind == "exit_fill":
+            if outcome.exit_reason == "TP":
+                self.stats.on_tp_hit(entry_id=outcome.entry_id, exit_price=outcome.fill_price, exit_time=outcome.event_time)
+                self._pending_trade_events[outcome.entry_id].append({
+                    "event_type": TradeEventType.TP_HIT, "timestamp": outcome.event_time,
+                    "payload": {"exit_price": outcome.fill_price},
+                })
+            elif outcome.exit_reason == "SL":
+                self.stats.on_sl_hit(entry_id=outcome.entry_id, exit_price=outcome.fill_price, exit_time=outcome.event_time)
+                self._pending_trade_events[outcome.entry_id].append({
+                    "event_type": TradeEventType.SL_HIT, "timestamp": outcome.event_time,
+                    "payload": {"exit_price": outcome.fill_price},
                 })
             else:
-                self.stats.on_sl_hit(entry_id=entry_id, exit_price=fill_price, exit_time=event_time)
-                self._pending_trade_events[entry_id].append({
-                    "event_type": TradeEventType.SL_HIT, "timestamp": event_time,
-                    "payload": {"exit_price": fill_price},
-                })
-            self._send_trade(entry_id)
-            # Cancelar hermanas + reset (docs/Estrategia Luis.md sección 9,
-            # `cancel_pending_entries`/`context.reset()` del framework legacy)
-            # -- en cuanto UN tramo cierra (TP O SL, no solo TP: si no se
-            # limpia acá también en SL, un ciclo que cierra por SL deja
-            # `_tranche_groups` vivo para siempre y `TrancheEntryExecutor`
-            # bloquea toda entrada futura -- bug real encontrado en
-            # verificación), se cancelan los tramos que sigan pendientes
-            # (LIMIT de entrada sin llenar) y se cierra el ciclo. Antes esto
-            # nunca corría porque solo se colocaba 1 de los 3 tramos.
-            tranche_key, tranche_group = self._find_tranche_group(context, entry_id)
-            internal = internal_ns(context)
-            if tranche_group is not None:
-                for sibling_id in tranche_group["order_ids"]:
-                    if sibling_id != entry_id:
-                        self.broker.cancel_order(self.backtest_run.symbol_id, sibling_id)
-                del internal["_tranche_groups"][tranche_key]
-            internal["_open_positions_count"] = max(0, internal.get("_open_positions_count", 0) - 1)
-            self.workflow_run.save(update_fields=["context_data"])
+                return  # entry_id no resoluble -- nada que journalizar (mismo comportamiento que antes)
+            self._send_trade(outcome.entry_id)
+        # kind == "ignored" -- nada que hacer, mismo comportamiento que el
+        # `return` temprano que ya tenía el código original en este caso.
 
     # --- WebSocket -------------------------------------------------------------
 

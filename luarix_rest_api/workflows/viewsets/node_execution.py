@@ -50,22 +50,30 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
     dos cosas escribiendo en el mismo `active_run` a la vez. Ver
     `workflows/execution/lifecycle.py::_deploy_or_resume` para cómo un
     Deploy real después de haber probado nodos en draft sigue disparando
-    "On Start" correctamente. Siempre ejecuta contra un `PaperBroker`
-    nuevo, nunca el broker real configurado para el grafo -- un click de
-    "Execute" para inspeccionar un nodo no debe poder colocar una orden
-    real. Para un trigger "On Candle" sí resuelve y consulta el broker de
-    DATOS real conectado (`resolve_broker_account_for_on_candle`, misma
-    función que usa un despliegue en vivo) -- trae el último candle YA
-    CERRADO de ese broker específico, sin bloquear esperando el próximo
-    cierre en tiempo real. EXCEPCIÓN: si el sub-nodo conectado es
-    `paperbroker` (simulación de fecha, NO backtesting -- sigue siendo este
-    mismo `WorkflowRun`/Execute, solo con una referencia de tiempo distinta),
-    no hace falta ninguna `BrokerAccount` real -- lee datos cacheados (por
-    defecto Binance, sin filtrar) hasta un cursor de tiempo simulado que
-    arranca en `start_date` y avanza un candle por click, y ejecuta las
-    órdenes contra un `PaperBroker` que persiste entre clicks (en vez de uno
-    nuevo y desechable en cada click) para que fills/OCO sobrevivan de un
-    click al siguiente -- ver `workflows/execution/paperbroker_sim.py`."""
+    "On Start" correctamente. Siempre ejecuta contra un `PaperBroker`,
+    nunca el broker real configurado para el grafo -- un click de "Execute"
+    para inspeccionar un nodo no debe poder colocar una orden real.
+
+    Un nodo es una caja cerrada: esta vista NO premedita si una pasada va a
+    necesitar datos de mercado reales. "Execute" (`mode="single"`) y
+    "Execute Cascade" nunca resuelven ningún trigger ni vela por
+    adelantado -- si el nodo clickeado (o cualquiera más abajo en su
+    camino) resulta ser un trigger real (`on-candle`/`on-tick`), es EL
+    MOTOR quien lo resuelve, perezosamente, justo cuando llega a correrlo
+    (ver `_resolve_trigger_market_data` abajo y `WorkflowEngine.execute`'s
+    `resolve_trigger_data`). "Execute Up To" sigue necesitando saber, de
+    antemano, cuál es el trigger raíz -- eso es una pregunta estructural de
+    alcanzabilidad ("root -> nodo"), no de datos de mercado; si el nodo es
+    alcanzable desde más de un trigger real, se le pregunta al frontend
+    cuál usar (`ambiguous_triggers`) en vez de elegir uno arbitrariamente.
+
+    `get_candles_from_broker` (bool, default `False`) -- cuando un On Candle
+    SÍ termina resolviéndose (es el nodo clickeado o aparece más abajo en el
+    camino), controla si además golpea al broker real (`ensure_coverage`,
+    la llamada de red que hace lenta esta acción) o se conforma con lo que
+    ya haya cacheado en la BD para ese broker/símbolo/timeframe. El
+    frontend lo expone como un switch en el mismo modal de "¿compilar?".
+    """
 
     permission_classes = [IsAuthenticated]
 
@@ -87,29 +95,44 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             return Response({"error": "Node not found in the saved graph."}, status=404)
 
         edges = list(graph.edges.all())
-        trigger_node = None
-        if mode == "single":
-            triggers = trigger_nodes(graph)
-            trigger_node = triggers[0] if triggers else None
-        else:
-            for trigger in trigger_nodes(graph):
-                if target_node.pk in reachable_from(trigger.pk, edges):
-                    trigger_node = trigger
-                    break
-        if trigger_node is None:
-            msg = "No trigger node found in the graph." if mode == "single" else "This node isn't connected to any trigger yet."
-            return Response({"error": msg}, status=422)
 
-        timeframe = trigger_node.config.get("timeframe") or "4h"
-        symbol = graph.strategy.symbol_id
+        # `trigger_node` solo se resuelve acá por una razón ESTRUCTURAL (qué
+        # nodos corren), nunca para buscar una vela de antemano -- eso lo
+        # hace el motor, perezosamente (ver `_resolve_trigger_market_data`
+        # más abajo).
+        #
+        # "up_to" SÍ necesita saber de antemano cuál es la raíz (pregunta de
+        # alcanzabilidad: "root -> nodo" no se puede listar sin saber el
+        # root). Los candidatos son estrictamente los triggers que
+        # REALMENTE alcanzan a `target_node` (`target_node.pk` en su
+        # alcance hacia adelante) -- nunca "todos los triggers del grafo".
+        # "single"/"cascade": si el propio nodo clickeado es un trigger, ES
+        # el trigger de esta pasada, sin ambigüedad posible (es literalmente
+        # el que se clickeó); si no, no hay ningún trigger en juego.
+        trigger_node = None
+        if mode == "up_to":
+            candidates = [t for t in trigger_nodes(graph) if target_node.pk in reachable_from(t.pk, edges)]
+            if not candidates:
+                return Response({"error": "This node isn't connected to any trigger yet."}, status=422)
+            requested_trigger_id = request.data.get("trigger_client_id")
+            if len(candidates) > 1 and not requested_trigger_id:
+                return Response(
+                    {
+                        "error": "This node is reachable from more than one trigger — choose one.",
+                        "ambiguous_triggers": [
+                            {"client_id": t.client_id, "label": t.label or t.type.label} for t in candidates
+                        ],
+                    },
+                    status=422,
+                )
+            trigger_node = next((t for t in candidates if t.client_id == requested_trigger_id), None) or candidates[0]
+        elif target_node.type.category_id == "events":
+            trigger_node = target_node
 
         # Reuse the graph's real, persisted `active_run` -- same field a
         # real deploy uses. Guaranteed `None` here (never set outside a real
         # deploy) unless a previous manual test already created one, in
         # which case that's exactly the accumulating context we want.
-        # Fetched BEFORE resolving the broker/history below because the
-        # `paperbroker` branch needs it -- its simulated-time cursor lives
-        # in `run.context_data`.
         run = graph.active_run
         if run is None:
             run = WorkflowEngine(graph).start_run(WorkflowRunMode.MANUAL)
@@ -121,12 +144,11 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
         # the overhead of validating every node + bulk-fetching candle
         # coverage for the whole graph every time. The frontend asks the
         # user first (AlertDialog) and only sends `compile: true` when they
-        # choose "Compilar y ejecutar". `compile: false`/absent -> the rest
-        # of this view behaves EXACTLY as before (its own on-candle-only
-        # broker resolution + `ensure_coverage` below, untouched).
+        # choose "Compilar y ejecutar".
         if request.data.get("compile"):
+            compile_timeframe = trigger_node.config.get("timeframe") if trigger_node else None
             now = timezone.now()
-            lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[timeframe]) * _COMPILE_LOOKBACK_CANDLES
+            lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[compile_timeframe or "4h"]) * _COMPILE_LOOKBACK_CANDLES
             compile_result = compile_strategy(
                 graph,
                 WorkflowRunMode.MANUAL,
@@ -139,68 +161,88 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             if not compile_result.ok:
                 return Response({"error": "; ".join(compile_result.errors), "errors": compile_result.errors}, status=422)
 
-        # "On Candle" is only genuinely testable through whichever real
-        # Broker sub-node is actually wired to it -- reuses the SAME
-        # resolution `LiveFeedManager` already uses for real live
-        # deployments (`resolve_broker_account_for_on_candle`), so Execute
-        # behaves identically to a live run: Binance connected -> Binance's
-        # own latest candle, Bitunix -> Bitunix's. Previously this always
-        # read `get_recent_history(..., provider=None)` -- whatever was
-        # cached for ANY provider -- so which broker sub-node was attached
-        # never actually mattered.
-        provider = None
-        reference_time = timezone.now()
+        # Selección de broker: barata (sin red), así que se resuelve de una
+        # sola vez para toda la pasada -- a diferencia de la vela/mercado
+        # real (cara, con red), que se resuelve perezosamente más abajo.
+        # Solo tiene sentido preguntarlo si HAY un trigger real en juego; si
+        # no (single/cascade sobre un nodo cualquiera), un PaperBroker
+        # descartable de siempre es la respuesta correcta.
         is_paperbroker = False
-        if trigger_node.type_id == "on-candle":
+        if trigger_node is not None and trigger_node.type_id == "on-candle":
             subnode = connected_broker_subnode(trigger_node)
-            if subnode is not None and subnode.type_id == "paperbroker":
-                is_paperbroker = True
-                start_date_str = subnode.config.get("start_date")
-                if not start_date_str:
-                    return Response(
-                        {
-                            "error": "This Paper broker sub-node needs a Start date before testing -- "
+            is_paperbroker = subnode is not None and subnode.type_id == "paperbroker"
+
+        # Opt-in explícito del usuario (switch en el mismo modal de compile,
+        # default False): golpear al broker real (`ensure_coverage`, la
+        # llamada de red que hace lenta a esta acción) solo si lo pide
+        # explícitamente. Por defecto lee lo que ya esté cacheado en la BD
+        # para ese broker/symbol/timeframe, sin red -- sigue resolviendo la
+        # cuenta conectada (barato, sin red) para saber DE QUÉ broker leer,
+        # simplemente no la usa para pedirle nada nuevo.
+        get_candles_from_broker = bool(request.data.get("get_candles_from_broker", False))
+
+        def _resolve_trigger_market_data(node):
+            """Invocada por el motor, perezosamente, apenas encuentra (en
+            CUALQUIER modo) un nodo trigger sin vela todavía -- contenido
+            idéntico a lo que antes vivía siempre inline en este `post()`,
+            corrido incondicionalmente para cualquier nodo clickeado; ahora
+            solo corre si un trigger de verdad está en el camino. Lanza
+            `ValueError` en vez de devolver una `Response` -- lo captura el
+            `try/except` genérico del motor y queda como `NodeExecutionLog`
+            FAILED solo para ESE nodo, no como un 422 que aborta todo el
+            request."""
+            node_timeframe = node.config.get("timeframe") or "4h"
+            symbol = graph.strategy.symbol_id
+            provider = None
+            reference_time = timezone.now()
+            if node.type_id == "on-candle":
+                subnode = connected_broker_subnode(node)
+                if subnode is not None and subnode.type_id == "paperbroker":
+                    start_date_str = subnode.config.get("start_date")
+                    if not start_date_str:
+                        raise ValueError(
+                            "This Paper broker sub-node needs a Start date before testing -- "
                             "set one to simulate trading forward from that date."
-                        },
-                        status=422,
-                    )
-                reference_time = paperbroker_sim_time(run, start_date_str, timeframe)
-                # provider stays None -- same "Binance by default" cached
-                # data every other unfiltered lookup already used before
-                # Part 1, left as-is; no `ensure_coverage` call either
-                # (mirrors `ensure_coverage`'s own PAPER-account exception:
-                # there's no real broker to fetch fresh candles from, data
-                # is assumed to already be cached).
-            else:
-                account = resolve_broker_account_for_on_candle(trigger_node, graph)
-                if account is None:
-                    return Response(
-                        {
-                            "error": "This On Candle node has no Broker sub-node connected (or its account "
+                        )
+                    reference_time = paperbroker_sim_time(run, start_date_str, node_timeframe)
+                    # provider stays None -- same "Binance by default" cached
+                    # data every other unfiltered lookup already used; no
+                    # `ensure_coverage` either (mirrors its own PAPER-account
+                    # exception: no real broker to fetch fresh candles from).
+                else:
+                    account = resolve_broker_account_for_on_candle(node, graph)
+                    if account is None:
+                        raise ValueError(
+                            "This On Candle node has no Broker sub-node connected (or its account "
                             "has no active credentials) -- attach one (Binance, Bitunix, Paper broker...) "
                             "before testing it."
-                        },
-                        status=422,
-                    )
-                provider = account.broker_id.lower()
-                lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[timeframe]) * _EXECUTE_COVERAGE_LOOKBACK_CANDLES
-                ensure_coverage(account, symbol, timeframe, reference_time - lookback, reference_time)
+                        )
+                    provider = account.broker_id.lower()
+                    if get_candles_from_broker:
+                        lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[node_timeframe]) * _EXECUTE_COVERAGE_LOOKBACK_CANDLES
+                        ensure_coverage(account, symbol, node_timeframe, reference_time - lookback, reference_time)
 
-        df = get_recent_history(symbol, timeframe, reference_time, provider=provider)
-        if df.empty:
-            return Response({"error": f"No recent {timeframe} history available for {symbol}."}, status=422)
+            df = get_recent_history(symbol, node_timeframe, reference_time, provider=provider)
+            if df.empty:
+                hint = (
+                    " Turn on \"Get Candles from Broker\" to fetch it."
+                    if node.type_id == "on-candle" and not get_candles_from_broker and provider is not None
+                    else ""
+                )
+                raise ValueError(f"No recent {node_timeframe} history available for {symbol}.{hint}")
 
-        last_row = df.iloc[-1]
-        tick = Candle(
-            symbol=symbol,
-            timeframe=timeframe,
-            open_time=last_row["date"] if "date" in df.columns else df.index[-1],
-            open=float(last_row["open"]),
-            high=float(last_row["high"]),
-            low=float(last_row["low"]),
-            close=float(last_row["close"]),
-            volume=float(last_row.get("volume", 0) or 0),
-        )
+            last_row = df.iloc[-1]
+            tick = Candle(
+                symbol=symbol,
+                timeframe=node_timeframe,
+                open_time=last_row["date"] if "date" in df.columns else df.index[-1],
+                open=float(last_row["open"]),
+                high=float(last_row["high"]),
+                low=float(last_row["low"]),
+                close=float(last_row["close"]),
+                volume=float(last_row.get("volume", 0) or 0),
+            )
+            return tick, df
 
         # `run` now persists across calls (it's no longer deleted at the end
         # of this request), so `NodeExecutionLog.objects.filter(run=run)`
@@ -239,7 +281,18 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             broker = PaperBroker()
 
         engine = WorkflowEngine(graph)
-        state = engine.execute(run, trigger_node, tick, df, broker=broker, stop_at_pk=stop_at_node.pk if stop_at_node else None, edges=edges, mode=mode, target_node_pk=target_node.pk if mode == "single" else None)
+        state = engine.execute(
+            run,
+            trigger_node,
+            None,
+            None,
+            broker=broker,
+            stop_at_pk=stop_at_node.pk if stop_at_node else None,
+            edges=edges,
+            mode=mode,
+            target_node_pk=target_node.pk if mode in ("single", "cascade") else None,
+            resolve_trigger_data=_resolve_trigger_market_data,
+        )
 
         # Build response using NodeExecutionLog rows so we can include
         # the backend-generated timestamp (`tick_time`) for each node.

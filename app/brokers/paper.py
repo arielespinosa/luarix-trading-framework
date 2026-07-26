@@ -267,6 +267,7 @@ class PaperBroker(Broker):
     toca el precio objetivo.
     """
     DATA_PATH = "backtests_data"
+    supports_independent_orders = True
 
     def __init__(
         self,
@@ -350,7 +351,17 @@ class PaperBroker(Broker):
         side = OrderSide(order.side.value)
         qty = Decimal(str(order.quantity))
         price = Decimal(str(order.price)) if order.price else None
-        order_type = OrderType.LIMIT
+        # Históricamente esto ignoraba `order.order_type` por completo (MARKET
+        # también terminaba como LIMIT interno -- comportamiento pre-existente,
+        # no se toca). La única rama nueva es STOP_LOSS_LIMIT, para una orden
+        # de stop independiente (no ligada a un OCO) -- ver
+        # workflows/execution/position_manager.py.
+        stop_price = None
+        if order.order_type == CoreOrderType.STOP_LOSS_LIMIT:
+            order_type = OrderType.STOP_LOSS_LIMIT
+            stop_price = Decimal(str(order.stop_price)) if order.stop_price is not None else None
+        else:
+            order_type = OrderType.LIMIT
 
         paper_order = PaperOrder(
             symbol=order.symbol,
@@ -358,6 +369,7 @@ class PaperBroker(Broker):
             type=order_type,
             quantity=qty,
             price=price,
+            stop_price=stop_price,
             client_order_id=order.client_order_id,
             order_id=self.state.generate_order_id(),
             status=OrderStatus.NEW,

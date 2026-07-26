@@ -5555,6 +5555,22 @@
           "default": false
         },
         {
+          "key": "order_mode",
+          "label": "Order Mode",
+          "type": "select",
+          "default": "oco",
+          "options": [
+            {
+              "label": "OCO (exchange-managed)",
+              "value": "oco"
+            },
+            {
+              "label": "Independent (Entry+TP+SL)",
+              "value": "independent"
+            }
+          ]
+        },
+        {
           "key": "color",
           "label": "Color",
           "type": "color",
@@ -5658,6 +5674,22 @@
           "type": "number",
           "default": 4,
           "unit": "%"
+        },
+        {
+          "key": "order_mode",
+          "label": "Order Mode",
+          "type": "select",
+          "default": "oco",
+          "options": [
+            {
+              "label": "OCO (exchange-managed)",
+              "value": "oco"
+            },
+            {
+              "label": "Independent (Entry+TP+SL)",
+              "value": "independent"
+            }
+          ]
         },
         {
           "key": "color",
@@ -6719,6 +6751,22 @@
           "label": "Take Profit Value",
           "type": "number",
           "default": 6
+        },
+        {
+          "key": "order_mode",
+          "label": "Order Mode",
+          "type": "select",
+          "default": "oco",
+          "options": [
+            {
+              "label": "OCO (exchange-managed)",
+              "value": "oco"
+            },
+            {
+              "label": "Independent (Entry+TP+SL)",
+              "value": "independent"
+            }
+          ]
         }
       ],
       "dynamic_inputs": null,

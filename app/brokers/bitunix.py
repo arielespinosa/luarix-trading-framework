@@ -8,6 +8,12 @@ from app.core.models.signals import Side
 
 
 class BitunixBroker(Broker):
+    # supports_independent_orders queda en el default False heredado de
+    # Broker -- Bitunix no tiene soporte de stop-order todavía (sin entrada
+    # en su _TYPE_MAP más abajo) y cancel_order()/update_order() tienen bugs
+    # confirmados (construyen OrderAck con kwargs que no existen). Decisión
+    # explícita: no se arregla como parte del trabajo de órdenes
+    # independientes -- ver el plan de "Trade: Entry+TP+SL".
 
     def __init__(
         self,

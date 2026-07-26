@@ -10,13 +10,24 @@ from app.core.models.signals import Side
 
 class Broker(ABC):
     """
-    Abstract base class for implementing a broker interface. 
+    Abstract base class for implementing a broker interface.
     Brokers are responsible for handling connections, managing orders, and retrieving market data.
     """
     on_kline: Callable
     on_execution_report: Callable
     market_data_provider: MarketDataProvider
-    account_data_provider: AccountDataProvider 
+    account_data_provider: AccountDataProvider
+
+    # Capability flag, not abstract -- same pattern as on_order_status_change/
+    # on_candle/load_csv below (concrete no-op defaults a subclass may
+    # override, not a hard ABC contract). True means this broker's
+    # place_order()/cancel_order() can be used to open/close an independent
+    # Entry+TP+SL Trade (see workflows/execution/position_manager.py) instead
+    # of the OCO-only place_oco_order()/cancel_oco()/update_oco() path.
+    # Mirrored (not derived at runtime) onto the Django brokers.Broker
+    # catalog row so the frontend can surface it without importing this
+    # package -- same relationship already documented on that model.
+    supports_independent_orders: bool = False
 
     @abstractmethod
     def connect(self) -> None:

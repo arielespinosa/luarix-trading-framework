@@ -10,13 +10,21 @@ from app.core.models.signals import Side
 class OrderType(Enum):
     """Tipo de orden que se enviará a Binance.
 
-    MARKET: Se ejecuta inmediatamente al precio actual del mercado.
-            No requiere especificar precio.
-    LIMIT:  Se ejecuta solo cuando el precio llega al nivel indicado.
-            Requiere especificar `price` y `time_in_force`.
+    MARKET:           Se ejecuta inmediatamente al precio actual del mercado.
+                       No requiere especificar precio.
+    LIMIT:            Se ejecuta solo cuando el precio llega al nivel indicado.
+                       Requiere especificar `price` y `time_in_force`.
+    STOP_LOSS_LIMIT:  Orden de stop independiente (no ligada a un OCO) -- se
+                       activa cuando el precio cruza `stop_price`, y coloca una
+                       LIMIT a `price` en ese momento. Requiere `stop_price` y
+                       `price`. Usada por el flujo de "órdenes independientes"
+                       (Entry+TP+SL como 3 órdenes propias, ver PositionManager
+                       en workflows/) -- el leg de Take Profit de ese mismo
+                       flujo no necesita un tipo nuevo, es una LIMIT normal.
     """
     MARKET = "MARKET"
     LIMIT = "LIMIT"
+    STOP_LOSS_LIMIT = "STOP_LOSS_LIMIT"
 
 
 class TimeInForce(Enum):
@@ -105,8 +113,10 @@ class OrderRequest:
         symbol:           Par de trading (ej: "BTCUSDT").
         side:             BUY o SELL.
         quantity:         Cantidad a operar (será redondeada al step_size del símbolo).
-        order_type:       MARKET (precio actual) o LIMIT (precio específico).
-        price:            Precio deseado. Solo requerido para órdenes LIMIT.
+        order_type:       MARKET (precio actual), LIMIT (precio específico), o
+                          STOP_LOSS_LIMIT (orden de stop independiente).
+        price:            Precio deseado. Requerido para LIMIT y STOP_LOSS_LIMIT.
+        stop_price:       Precio de activación del stop. Solo para STOP_LOSS_LIMIT.
         time_in_force:    Cuánto dura la orden activa. Requerido para LIMIT (GTC recomendado).
         client_order_id:  ID único generado automáticamente con prefijo "tb-". Permite
                           rastrear la orden en Binance aunque se pierda el orderId.
@@ -118,6 +128,7 @@ class OrderRequest:
     quantity: float
     order_type: OrderType = OrderType.LIMIT
     price: float | None = None
+    stop_price: float | None = None
     time_in_force: TimeInForce | None = None
     client_order_id: str = field(default_factory=lambda: f"tb-{uuid4().hex}")
     strategy_name: str | None = None
