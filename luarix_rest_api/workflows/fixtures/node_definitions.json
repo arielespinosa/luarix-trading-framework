@@ -2917,6 +2917,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -2990,6 +2997,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -3063,6 +3077,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -3146,6 +3167,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -3371,6 +3399,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -3449,6 +3484,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -3720,6 +3762,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -3805,6 +3854,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -3890,6 +3946,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -3970,6 +4033,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -4049,6 +4119,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -4135,6 +4212,13 @@
           "data_type": "demand-zone-origin",
           "is_subnode_slot": true,
           "required": true
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -4354,6 +4438,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -4434,6 +4525,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "candles"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -11580,38 +11678,13 @@
   },
   {
     "model": "workflows.nodedefinition",
-    "pk": "use-candles",
+    "pk": "use-in-chart",
     "fields": {
-      "label": "Use Candles",
-      "category": "chart",
-      "tier": "basic",
-      "icon": "ChartCandlestickIcon",
-      "description": "Marca este nodo como la fuente de velas real del chart visual del builder.",
-      "summary_key": "",
-      "inputs": [],
-      "outputs": [
-        {
-          "id": "out",
-          "label": "Chart",
-          "data_type": "chart"
-        }
-      ],
-      "params": [],
-      "dynamic_inputs": null,
-      "is_executable": false,
-      "label_template": "",
-      "node_kind": "subnode"
-    }
-  },
-  {
-    "model": "workflows.nodedefinition",
-    "pk": "use-indicator",
-    "fields": {
-      "label": "Use Indicator",
+      "label": "Use in Chart",
       "category": "chart",
       "tier": "basic",
       "icon": "ChartLineData02Icon",
-      "description": "Marca este indicador como visible en el chart del builder, con sus valores reales.",
+      "description": "Marca este nodo (velas, indicador o detector SMC) como visible en el chart del builder, con sus valores/eventos reales.",
       "summary_key": "",
       "inputs": [],
       "outputs": [
