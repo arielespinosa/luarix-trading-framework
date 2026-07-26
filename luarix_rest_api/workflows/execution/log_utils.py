@@ -16,6 +16,17 @@ def summarize_log_entry(node_type_id: str, output) -> str:
     """Narración corta y legible de lo que produjo un nodo — mismo espíritu
     que `describeOutput()` del lado del frontend (`hooks/useBacktestStream.ts`),
     reusada tanto para `BacktestRun.logs` como para `Strategy.logs`."""
+    # `output is None` == el nodo corrió pero su gate estaba cerrado (todos
+    # los executors con gate devuelven `NodeExecutionResult(output=None)`
+    # cuando no disparan). Tiene que ir ANTES de las plantillas por tipo: sin
+    # esto, un limit-order que NO colocó nada se narraba igual que uno que sí
+    # ("Orden limit order colocada"), porque esa frase no miraba el output --
+    # exactamente el mensaje que hacía creer que una orden se había colocado
+    # con el IF en False. `is None` y no `not output` a propósito: un
+    # weighted-score en 0.0 o un numeric-threshold en False sí produjeron un
+    # resultado real y hay que mostrarlo.
+    if output is None:
+        return f"{node_type_id}: no disparó (sin salida)"
     if node_type_id in ("market-order", "limit-order"):
         return f"Orden {node_type_id.replace('-', ' ')} colocada"
     if node_type_id in ("stop-loss", "take-profit"):

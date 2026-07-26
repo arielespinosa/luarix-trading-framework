@@ -1,3 +1,5 @@
+import logging
+
 from app.core.models.orders import OrderRequest, OrderType
 from app.core.models.signals import Side
 from app.strategy_conditions import calc_quantity
@@ -11,6 +13,7 @@ from workflows.execution.nodes._shared import (
     latest_record,
     upstream_output_by_type,
 )
+from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.operations_snapshot import (
     _pair_entries_with_ocos,
     _serialize_open_position,
@@ -18,6 +21,8 @@ from workflows.execution.operations_snapshot import (
 )
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
+
+logger = logging.getLogger(__name__)
 
 # calc_quantity exige 0 < percent < 1 estricto — 0.99 es la aproximación a
 # "toda la posición" que permite reusarla tal cual cuando NO hay tramos
@@ -117,16 +122,60 @@ class MarketOrderExecutor(NodeExecutor):
         })
 
 
+def _resolve_price(node, state: ExecutionState) -> float:
+    """El `price` del catálogo, resuelto como expresión.
+
+    Antes era `float(node.config.get("price") or state.tick.close)` a secas:
+    un número fijo o el cierre de la vela. Eso hacía imposible lo que la
+    estrategia realmente pide -- dejar la orden EN el Order Block, no al
+    precio de mercado -- porque el nivel del OB solo se conoce en ejecución.
+
+    Ahora el campo pasa por `resolve_node_template`, así que acepta un token
+    apuntando a cualquier nodo conectado corriente arriba:
+
+        {{ $node["bull_ob"].json.bottom }}   -> borde inferior del OB
+        {{ $node["bull_ob"].json.mid }}      -> mitad del OB
+        {{ $node["bull_ob"].json.top }}      -> borde superior
+
+    Vacío -> cierre de la vela, igual que siempre. Un token que no resuelve
+    (nodo desconectado, clave inexistente, la lista de OBs vacía) tampoco
+    rompe: `resolve_node_template` devuelve el texto original sin tocar, y
+    acá se cae al cierre dejando aviso en el log -- colocar la orden al
+    precio equivocado sería peor que colocarla al de mercado."""
+    raw = node.config.get("price")
+    if raw in (None, ""):
+        return float(state.tick.close)
+
+    resolved = resolve_node_template(raw, node, state) if isinstance(raw, str) else raw
+    try:
+        return float(resolved)
+    except (TypeError, ValueError):
+        logger.warning(
+            "limit-order %s: `price` (%r) no resolvió a un número (quedó %r) -- usando el cierre de la vela.",
+            node.client_id, raw, resolved,
+        )
+        return float(state.tick.close)
+
+
 @register_executor
 class LimitOrderExecutor(NodeExecutor):
+    """`gate_triggered` y no `_upstream_triggered` (como market-order): desde
+    que `price` acepta una expresión, este nodo necesita el Order Block
+    cableado a su entrada para poder leerle el nivel, y `_upstream_triggered`
+    -- un OR ciego sobre la truthiness de TODOS los upstreams -- habría
+    tomado la lista de OBs (no vacía casi siempre) como señal de disparo.
+    `gate_triggered` ignora los tipos de referencia de estructura, así que
+    solo dispara la señal de verdad. Mismo criterio que stop-loss/take-profit
+    /tranche-entry, que ya recibían estructura además de su gate."""
+
     type_key = "limit-order"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        if not _upstream_triggered(node, state):
+        if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
-        price = float(node.config.get("price") or state.tick.close)
+        price = _resolve_price(node, state)
         quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
         order = OrderRequest(
             symbol=strategy.symbol_id, side=Side(strategy.side), quantity=quantity,

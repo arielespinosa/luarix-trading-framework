@@ -134,6 +134,31 @@ def upstream_value(node, state: ExecutionState):
     return None
 
 
+def truthy_output(output) -> bool:
+    """¿El output de un nodo cuenta como "disparó"?
+
+    Casi siempre es `bool(output)` a secas. La excepción son los gates
+    booleanos -- `IfExecutor` y `MaxFilledOperationsExecutor` -- que NO emiten
+    un bool sino un dict con el detalle de la evaluación
+    (`{"result": False, "conditions": [...], ...}`). Un dict no vacío es
+    truthy SIEMPRE, así que un IF en `False` seguía contando como disparo
+    para todo lo que lo leyera por esta vía: la única razón por la que un IF
+    llegaba a bloquear algo era la poda de rama del motor
+    (`engine.py::_should_skip_node`), y esa poda exige que TODOS los cables
+    de entrada del nodo vengan del gate por el puerto cerrado. Basta un
+    segundo cable desde un nodo normal -- p. ej. el Order Block que un
+    `limit-order` necesita enchufado para leerle el precio de entrada -- para
+    que el nodo deje de ser podable y entonces el `False` del IF se volviera
+    invisible: la orden se colocaba en cada vela.
+
+    `engine.py::_should_skip_node` ya leía `output["result"]` con este mismo
+    criterio; esto lo hace consistente en el otro lado del motor.
+    """
+    if isinstance(output, dict) and "result" in output:
+        return bool(output["result"])
+    return bool(output)
+
+
 def _upstream_triggered(node, state: ExecutionState) -> bool:
     """El motor no poda el sub-grafo según resultados condicionales (sin
     if/switch reales) — los nodos de ejecución/gate se auto-gatillan mirando
@@ -142,7 +167,7 @@ def _upstream_triggered(node, state: ExecutionState) -> bool:
     fue truthy — por eso un gate de riesgo debe ir EN SERIE, no en paralelo."""
     for edge in node.incoming_edges.all():
         upstream = state.node_outputs.get(edge.source_node_id)
-        if upstream is not None and upstream.output:
+        if upstream is not None and truthy_output(upstream.output):
             return True
     return False
 
@@ -167,7 +192,7 @@ def gate_triggered(node, state: ExecutionState) -> bool:
         if source_node is not None and source_node.type_id in _STRUCTURE_DATA_TYPES:
             continue
         upstream = state.node_outputs.get(edge.source_node_id)
-        if upstream is not None and upstream.output:
+        if upstream is not None and truthy_output(upstream.output):
             return True
     return False
 
