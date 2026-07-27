@@ -5641,6 +5641,13 @@
           "id": "reference",
           "label": "Reference (ATR/BB)",
           "data_type": "series"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -5779,6 +5786,13 @@
           "id": "reference",
           "label": "Reference (ATR/BB)",
           "data_type": "series"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -6685,6 +6699,13 @@
           "id": "in",
           "label": "Input",
           "data_type": "signal"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -6758,6 +6779,13 @@
           "id": "structure",
           "label": "Structure (Order Block)",
           "data_type": "structure"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [
@@ -6838,6 +6866,13 @@
           "id": "structure",
           "label": "Structure (Order Block)",
           "data_type": "structure"
+        },
+        {
+          "id": "chart",
+          "label": "Chart",
+          "data_type": "chart",
+          "is_subnode_slot": true,
+          "required": false
         }
       ],
       "outputs": [

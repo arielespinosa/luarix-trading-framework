@@ -374,6 +374,16 @@ class WorkflowChartCandlesView(StrategyScopedMixin, APIView):
             # `date`) -- mismo patrón que `CandleViewSet.list()`'s rama
             # sintética (`marketdata/viewsets/candle.py`).
             rows = df.rename(columns={"date": "time"}).to_dict("records")
+            # La vela más reciente (aún sin cerrar) puede tener `close_time`
+            # NULL en DB -- al pasar por `qs.values(...)` -> DataFrame, ese
+            # `None` se sube de tipo a `NaT` (columna datetime64), y
+            # `CandleSerializer` (pensado para instancias reales de Candle,
+            # donde `None` sigue siendo `None`) revienta con "NaTType does
+            # not support utcoffset" al recibir un dict con `NaT` en vez de
+            # `None`. Normalizar antes de serializar.
+            for row in rows:
+                if pd.isna(row.get("close_time")):
+                    row["close_time"] = None
             candles = CandleSerializer(rows, many=True).data
             series.append({
                 "provider": need.provider,

@@ -204,7 +204,26 @@ class WorkflowEngine:
             # arrastra en cadena a TODOS sus descendientes también (bug real,
             # atrapado corriendo esta misma suite por primera vez).
             if missing_input_check_active and not (mode == "cascade" and node.pk == target_node_pk):
-                incoming = [e for e in all_db_edges if e.target_node_id == node.pk]
+                # Sub-node slots (Broker/Chart, `is_subnode_slot` en el
+                # catálogo) quedan afuera de este chequeo -- el sub-node
+                # conectado (ej. Binance/PaperBroker) nunca corre por su
+                # propio executor (`is_executable=False`, es config, no un
+                # padre que produce datos), así que jamás podría aparecer en
+                # `state.executed_nodes` -- sin esta exclusión, CUALQUIER
+                # nodo con un sub-node requerido (ej. On Candle) quedaba
+                # permanentemente bloqueado en modo `single`, sin importar
+                # cuántas veces se haya corrido antes el grafo (bug real,
+                # atrapado seedeando una estrategia nueva desde cero por
+                # primera vez -- toda estrategia ya usada en este entorno
+                # tenía nodos on-candle con sub-nodes ya "tibios" por otros
+                # caminos, enmascarando esto).
+                subnode_slot_ports = {
+                    inp.get("id") for inp in (node.type.inputs or []) if inp.get("is_subnode_slot")
+                }
+                incoming = [
+                    e for e in all_db_edges
+                    if e.target_node_id == node.pk and e.target_port not in subnode_slot_ports
+                ]
                 if incoming and not any(e.source_node_id in state.executed_nodes for e in incoming):
                     labels = [
                         source.label or source.type.label

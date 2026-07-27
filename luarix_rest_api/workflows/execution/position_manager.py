@@ -49,7 +49,21 @@ def create_pending_trade(
     Idempotente por `entry_exchange_order_id`: `stop-loss` y `take-profit`
     (dos nodos separados para el mismo par de salida, ver `execution.py`)
     pueden ambos llamar esto en la misma pasada -- solo la primera llamada
-    crea la fila, la segunda encuentra la ya creada y la devuelve tal cual."""
+    crea la fila, la segunda encuentra la ya creada y la devuelve tal cual.
+
+    `entry_client_order_id` llega de los callers como el id de orden crudo
+    que el broker (real o `PaperBroker`) generó para ESTA pasada -- para
+    `PaperBroker` eso es un entero secuencial que arranca en 1 en cada
+    `WorkflowRun` nuevo (`app/brokers/paper.py::EngineState.next_order_id`),
+    así que el mismo valor se repite entre corridas distintas. `Order.
+    client_order_id` es único a nivel de TABLA (no por run), así que
+    guardarlo crudo revienta con un `IntegrityError` de clave duplicada en
+    cuanto una estrategia se corre más de una vez (bug real, atrapado
+    corriendo Execute Cascade repetidas veces sobre la misma estrategia
+    recién sembrada). Prefijar con `run.pk` (único de verdad en toda la
+    tabla) lo hace único sin tocar el broker ni el chequeo de idempotencia
+    de arriba, que sigue usando `entry_exchange_order_id` sin prefijo."""
+    entry_client_order_id = f"run{run.pk}-{entry_client_order_id}"
     if entry_exchange_order_id:
         existing = Trade.objects.filter(
             workflow_run=run, orders__role=OrderRole.ENTRY, orders__exchange_order_id=entry_exchange_order_id,

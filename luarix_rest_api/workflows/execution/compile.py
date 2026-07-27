@@ -65,10 +65,27 @@ def _get_candles_account(graph: "WorkflowGraph", mode: str, override: "BrokerAcc
     (pasada explícita por el caller, ver `override`, porque no hay forma de
     llegar a un `BacktestRun` desde `graph` solo); en draft/deploy es
     `graph.data_broker_account` (mismo campo que `GetCandlesExecutor` usa
-    hoy en tiempo de ejecución vía `resolve_data_provider`)."""
+    hoy en tiempo de ejecución vía `resolve_data_provider`) si ya está
+    seteado -- pero ese campo solo se llena al hacer deploy (ver
+    `WorkflowGraphLifecycleView`), así que en un grafo todavía en draft
+    (nunca desplegado) siempre da `None`, aunque su `on-candle` YA tenga un
+    sub-nodo Broker real conectado. Sin este fallback, `enumerate_candle_needs`
+    nunca resuelve cuenta para los `get-candles` de un grafo en draft, y
+    "Load Candles"/`WorkflowChartCandlesView` no tiene de dónde traer velas
+    para inicializar el chart -- justo el caso que ese endpoint existe para
+    cubrir. No cambia `resolve_data_provider` (tiempo de ejecución real de
+    `GetCandlesExecutor`, que sigue sin filtrar por proveedor si
+    `graph.data_broker_account` es `None` -- comportamiento ya probado en
+    vivo, fuera de alcance)."""
     if mode == WorkflowRunMode.BACKTEST:
         return override
-    return graph.data_broker_account
+    if graph.data_broker_account is not None:
+        return graph.data_broker_account
+    for trigger in graph.nodes.filter(type_id="on-candle").select_related("type"):
+        account = resolve_broker_account_for_on_candle(trigger, graph)
+        if account is not None:
+            return account
+    return None
 
 
 def enumerate_candle_needs(
