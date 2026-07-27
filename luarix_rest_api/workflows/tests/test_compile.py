@@ -1,7 +1,7 @@
 from unittest import TestCase
 from unittest.mock import MagicMock, call, patch
 
-from workflows.execution.compile import _CandleNeed, compile_strategy
+from workflows.execution.compile import CandleNeed, compile_strategy
 from workflows.models import WorkflowRunMode
 
 _START = "2024-01-01T00:00:00Z"
@@ -15,7 +15,7 @@ def _patched(**overrides):
         "node_executor_validation_errors": patch(
             "workflows.execution.compile.node_executor_validation_errors", return_value=[]
         ),
-        "enumerate_needs": patch("workflows.execution.compile._enumerate_candle_needs", return_value=[]),
+        "enumerate_needs": patch("workflows.execution.compile.enumerate_candle_needs", return_value=[]),
         "has_complete_coverage": patch("workflows.execution.compile.has_complete_coverage", return_value=True),
         "ensure_full_coverage": patch("workflows.execution.compile.ensure_full_coverage"),
     }
@@ -26,7 +26,7 @@ def _patched(**overrides):
 class CompileStrategyPhaseSequencingTests(TestCase):
     """Fase 1 (estructura + params requeridos + `NodeExecutor.validate()`)
     debe frenar ANTES de tocar velas -- estos tests verifican eso a nivel de
-    orquestación (`_enumerate_candle_needs` y las funciones de validación
+    orquestación (`enumerate_candle_needs` y las funciones de validación
     van mockeadas; cada una tiene sus propios tests -- `test_coverage.py`
     para `has_complete_coverage`/`ensure_full_coverage`, este archivo solo
     para la secuencia de `compile_strategy` en sí)."""
@@ -72,7 +72,7 @@ class CompileStrategyPhaseSequencingTests(TestCase):
 
         self.assertFalse(result.ok)
         self.assertEqual(result.errors, ["'RSI' necesita un valor para 'Period'."])
-        # `_enumerate_candle_needs` SÍ se llama (arma la lista completa de
+        # `enumerate_candle_needs` SÍ se llama (arma la lista completa de
         # steps para el mensaje "plan" inicial) pero el chequeo real de
         # cobertura no debe dispararse si la Fase 1 ya falló.
         mock_enumerate.assert_called_once()
@@ -81,8 +81,8 @@ class CompileStrategyPhaseSequencingTests(TestCase):
 
     def test_valid_graph_with_complete_coverage_never_calls_the_broker(self):
         graph = MagicMock()
-        need = _CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=MagicMock())
-        patches = _patched(enumerate_needs=patch("workflows.execution.compile._enumerate_candle_needs", return_value=[need]))
+        need = CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=MagicMock())
+        patches = _patched(enumerate_needs=patch("workflows.execution.compile.enumerate_candle_needs", return_value=[need]))
         with patches["validate_for_deploy"], patches["required_param_problems"], \
              patches["node_executor_validation_errors"], patches["enumerate_needs"], \
              patches["has_complete_coverage"] as mock_has_coverage, \
@@ -96,9 +96,9 @@ class CompileStrategyPhaseSequencingTests(TestCase):
     def test_missing_coverage_with_real_broker_fetches_then_succeeds(self):
         graph = MagicMock()
         account = MagicMock(broker_id="BINANCE")
-        need = _CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=account)
+        need = CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=account)
         patches = _patched(
-            enumerate_needs=patch("workflows.execution.compile._enumerate_candle_needs", return_value=[need]),
+            enumerate_needs=patch("workflows.execution.compile.enumerate_candle_needs", return_value=[need]),
             has_complete_coverage=patch(
                 "workflows.execution.compile.has_complete_coverage", side_effect=[False, True]
             ),
@@ -115,9 +115,9 @@ class CompileStrategyPhaseSequencingTests(TestCase):
 
     def test_missing_coverage_without_real_broker_reports_error_and_never_fetches(self):
         graph = MagicMock()
-        need = _CandleNeed(provider=None, symbol="BTCUSDT", timeframe="1h", broker_account=None)
+        need = CandleNeed(provider=None, symbol="BTCUSDT", timeframe="1h", broker_account=None)
         patches = _patched(
-            enumerate_needs=patch("workflows.execution.compile._enumerate_candle_needs", return_value=[need]),
+            enumerate_needs=patch("workflows.execution.compile.enumerate_candle_needs", return_value=[need]),
             has_complete_coverage=patch("workflows.execution.compile.has_complete_coverage", return_value=False),
         )
         with patches["validate_for_deploy"], patches["required_param_problems"], \
@@ -134,9 +134,9 @@ class CompileStrategyPhaseSequencingTests(TestCase):
     def test_paper_broker_account_is_treated_like_no_real_broker(self):
         graph = MagicMock()
         paper_account = MagicMock(broker_id="PAPER")
-        need = _CandleNeed(provider=None, symbol="BTCUSDT", timeframe="1h", broker_account=paper_account)
+        need = CandleNeed(provider=None, symbol="BTCUSDT", timeframe="1h", broker_account=paper_account)
         patches = _patched(
-            enumerate_needs=patch("workflows.execution.compile._enumerate_candle_needs", return_value=[need]),
+            enumerate_needs=patch("workflows.execution.compile.enumerate_candle_needs", return_value=[need]),
             has_complete_coverage=patch("workflows.execution.compile.has_complete_coverage", return_value=False),
         )
         with patches["validate_for_deploy"], patches["required_param_problems"], \
@@ -151,9 +151,9 @@ class CompileStrategyPhaseSequencingTests(TestCase):
     def test_broker_still_incomplete_after_fetch_reports_error(self):
         graph = MagicMock()
         account = MagicMock(broker_id="BINANCE")
-        need = _CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=account)
+        need = CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=account)
         patches = _patched(
-            enumerate_needs=patch("workflows.execution.compile._enumerate_candle_needs", return_value=[need]),
+            enumerate_needs=patch("workflows.execution.compile.enumerate_candle_needs", return_value=[need]),
             has_complete_coverage=patch("workflows.execution.compile.has_complete_coverage", return_value=False),
         )
         with patches["validate_for_deploy"], patches["required_param_problems"], \
@@ -196,8 +196,8 @@ class CompileStrategyModeAndProgressTests(TestCase):
 
     def test_progress_callback_sends_plan_then_running_then_ok_for_each_step(self):
         graph = MagicMock()
-        need = _CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=MagicMock())
-        patches = _patched(enumerate_needs=patch("workflows.execution.compile._enumerate_candle_needs", return_value=[need]))
+        need = CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=MagicMock())
+        patches = _patched(enumerate_needs=patch("workflows.execution.compile.enumerate_candle_needs", return_value=[need]))
         on_progress = MagicMock()
         with patches["validate_for_deploy"], patches["required_param_problems"], \
              patches["node_executor_validation_errors"], patches["enumerate_needs"], \

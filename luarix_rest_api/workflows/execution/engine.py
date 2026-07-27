@@ -166,7 +166,7 @@ class WorkflowEngine:
             # db_edges (solo aristas del sub-grafo actual) en vez de
             # node.incoming_edges.all() (TODO el grafo) para no confundir
             # aristas de fuera de la sub-red alcanzable.
-            if mode != "single" and self._should_skip_node(node, state, db_edges):
+            if mode != "single" and self._should_skip_node(node, state, db_edges, all_nodes_by_pk):
                 pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
                     error_message="Pruned by IF branch (no open path)", tick_time=_tick_time(),
@@ -191,7 +191,19 @@ class WorkflowEngine:
             # saltea con un log claro en vez de correr con un input que
             # nadie le dio. "TODOS ausentes" (no "alguno") para no romper
             # nodos con entradas opcionales tipo OR-gate.
-            if missing_input_check_active:
+            #
+            # Excepción: el propio nodo clickeado de un "Execute Cascade"
+            # (`node.pk == target_node_pk`) NUNCA se chequea acá -- es la
+            # RAÍZ de esta pasada por definición ("run this cell and below"),
+            # igual que "Execute" sobre ese mismo nodo en modo `single` ya lo
+            # trataría (correrlo con lo que tenga, no exigirle su ancestro
+            # externo). Sin esta excepción, cualquier "Execute Cascade" desde
+            # un nodo intermedio con un padre real fuera del cascade se
+            # saltearía a sí mismo de entrada -- y como solo se agrega a
+            # `state.executed_nodes` tras una ejecución EXITOSA, ese self-skip
+            # arrastra en cadena a TODOS sus descendientes también (bug real,
+            # atrapado corriendo esta misma suite por primera vez).
+            if missing_input_check_active and not (mode == "cascade" and node.pk == target_node_pk):
                 incoming = [e for e in all_db_edges if e.target_node_id == node.pk]
                 if incoming and not any(e.source_node_id in state.executed_nodes for e in incoming):
                     labels = [
@@ -327,7 +339,9 @@ class WorkflowEngine:
         return order
 
     @staticmethod
-    def _should_skip_node(node, state: ExecutionState, db_edges: list | None = None) -> bool:
+    def _should_skip_node(
+        node, state: ExecutionState, db_edges: list | None = None, nodes_by_pk: dict | None = None
+    ) -> bool:
         """Branch pruning para gates booleanos: un nodo se salta si TODOS sus
         incoming edges vienen de gates (cualquier nodo cuyo NodeDefinition.
         outputs declare AMBOS puertos "true"/"false" -- hoy IF/IF-ELSE y Max
@@ -341,6 +355,22 @@ class WorkflowEngine:
         el nodo SÍ se ejecuta (path abierto).
 
         Trigger nodes (sin incoming edges) siempre corren.
+
+        `nodes_by_pk` (pk -> WorkflowNode, TODO el grafo, no solo el
+        sub-grafo alcanzable) resuelve "¿el origen de este edge ES un gate
+        booleano?" de forma ESTÁTICA -- el tipo de un nodo no depende de si
+        ya corrió. Deliberadamente separado de `state.node_outputs`/
+        `state.executed_nodes` (que solo importan para "¿YA corrió, y con
+        qué resultado?"): antes ambas preguntas se resolvían con
+        `state.executed_nodes`, lo que confundía "es un gate que aún no
+        corrió" (conservador: podría estar cerrado, hay que esperar) con "es
+        un nodo CUALQUIERA -- no gate -- que aún no corrió por una razón
+        ajena a esta pasada" (ej. una rama de OTRO trigger, o un hermano
+        deshabilitado) -- ese segundo caso SIEMPRE debe ser un path abierto,
+        sin importar si corrió o no (bug real, atrapado corriendo esta suite
+        por primera vez -- ver el plan). Si no se pasa (compatibilidad con
+        los tests unitarios de `test_engine.py`, que no modelan un grafo
+        completo), cae al comportamiento anterior.
 
         `db_edges` es la lista de aristas del sub-grafo actual (alcanzable
         desde el trigger) -- si se pasa (siempre, desde `execute()`), se
@@ -360,14 +390,17 @@ class WorkflowEngine:
             edges = all_edges
 
         for edge in edges:
-            source_node = state.executed_nodes.get(edge.source_node_id)
+            source_node = (nodes_by_pk or {}).get(edge.source_node_id) or state.executed_nodes.get(edge.source_node_id)
             if source_node is None:
-                # Si no se ejecutó, no podemos saber su puerto → no bloquea
+                # Ni en el grafo ni ejecutado -- genuinamente desconocido, no
+                # podemos saber su puerto → no bloquea, pero tampoco rescata.
                 continue
             source_ports = {p["id"] for p in source_node.type.outputs}
             is_boolean_gate = "true" in source_ports and "false" in source_ports
             if not is_boolean_gate:
-                # Incoming de nodo no-gate = path abierto siempre
+                # Incoming de nodo no-gate = path abierto siempre, SIN
+                # IMPORTAR si ya corrió -- su tipo (no su estado de
+                # ejecución) es lo que dice que nunca bloquea.
                 return False
             source_output = state.node_outputs.get(edge.source_node_id)
             if source_output is None:

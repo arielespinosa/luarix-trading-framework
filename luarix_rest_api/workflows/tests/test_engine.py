@@ -88,3 +88,32 @@ class ShouldSkipNodeTests(TestCase):
         ])
         state = _state(executed_nodes={3: _FakeExecutedNode(PASSTHROUGH_OUTPUTS)})
         self.assertFalse(WorkflowEngine._should_skip_node(node, state, db_edges=None))
+
+    def test_non_gate_source_that_has_not_run_yet_never_blocks(self):
+        """Regresión real (`test_execute_modes.py::
+        test_cascade_from_intermediate_node_runs_only_it_and_descendants` la
+        atrapó primero): un origen que NUNCA es un gate booleano (tipo
+        estático, no depende de si corrió) no debe bloquear aunque todavía
+        no haya corrido en esta pasada -- ej. una rama de otro trigger, o un
+        hermano deshabilitado. Antes esto se confundía con "gate que aún no
+        corrió, conservador: podría bloquear" porque ambas preguntas se
+        resolvían con `state.executed_nodes`; ahora `nodes_by_pk` responde
+        "¿es un gate?" de forma estática, sin importar `executed_nodes`."""
+        node = FakeNode(incoming_edges=[FakeEdge(source_node_id=7, client_id="sibling", source_port="out")])
+        sibling = _FakeExecutedNode(PASSTHROUGH_OUTPUTS)
+        state = _state()  # sibling NUNCA ejecutó en esta pasada -- executed_nodes vacío
+        self.assertFalse(
+            WorkflowEngine._should_skip_node(node, state, db_edges=None, nodes_by_pk={7: sibling})
+        )
+
+    def test_unexecuted_gate_still_conservatively_blocks_even_with_nodes_by_pk(self):
+        """Contraparte del test anterior: si el origen SÍ es un gate booleano
+        (estáticamente) pero todavía no corrió, sigue siendo conservador --
+        `nodes_by_pk` solo cambia la respuesta para orígenes que NUNCA
+        podrían bloquear, no relaja el chequeo real de gates."""
+        node = FakeNode(incoming_edges=[FakeEdge(source_node_id=1, client_id="if1", source_port="true")])
+        gate = _FakeExecutedNode(IF_OUTPUTS)
+        state = _state()  # el gate todavía no corrió -- sin node_outputs[1]
+        self.assertTrue(
+            WorkflowEngine._should_skip_node(node, state, db_edges=None, nodes_by_pk={1: gate})
+        )

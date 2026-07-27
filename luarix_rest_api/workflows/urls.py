@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from workflows.viewsets import (
     NodeCatalogView,
     NodeDocsView,
+    WorkflowChartCandlesView,
     WorkflowDeploymentViewSet,
     WorkflowGraphContextView,
     WorkflowGraphLifecycleView,
@@ -11,6 +12,7 @@ from workflows.viewsets import (
     WorkflowGraphSnapshotViewSet,
     WorkflowGraphView,
     WorkflowNodeExecuteView,
+    WorkflowNodePreviewView,
 )
 from workflows.viewsets.manual_run import WorkflowManualRunView
 
@@ -39,6 +41,16 @@ urlpatterns = [
         "workflows/strategies/<int:strategy_id>/graph/nodes/<str:node_client_id>/execute/",
         WorkflowNodeExecuteView.as_view(),
         name="workflow-node-execute",
+    ),
+    path(
+        "workflows/strategies/<int:strategy_id>/graph/nodes/<str:node_client_id>/preview/",
+        WorkflowNodePreviewView.as_view(),
+        name="workflow-node-preview",
+    ),
+    path(
+        "workflows/strategies/<int:strategy_id>/graph/chart/candles/",
+        WorkflowChartCandlesView.as_view(),
+        name="workflow-chart-candles",
     ),
     path(
         "workflows/strategies/<int:strategy_id>/graph/manual-run/",

@@ -47,7 +47,7 @@ class CompileResult:
 
 
 @dataclass
-class _CandleNeed:
+class CandleNeed:
     provider: str | None
     symbol: str
     timeframe: str
@@ -71,23 +71,23 @@ def _get_candles_account(graph: "WorkflowGraph", mode: str, override: "BrokerAcc
     return graph.data_broker_account
 
 
-def _enumerate_candle_needs(
+def enumerate_candle_needs(
     graph: "WorkflowGraph", mode: str, get_candles_broker_account: "BrokerAccount | None"
-) -> list[_CandleNeed]:
+) -> list[CandleNeed]:
     """Enumera, sin ejecutar nada, cada `(provider, symbol, timeframe)`
     único que el grafo necesita -- mismo patrón que
     `live_manager.py::LiveFeedManager._compute_needed_subscriptions` (ya
     existe, hace esto mismo para todos los grafos LIVE), acotado a UN
     grafo y también cubriendo `get-candles` (que esa función no mira)."""
     symbol = graph.strategy.symbol_id
-    needs: dict[tuple, _CandleNeed] = {}
+    needs: dict[tuple, CandleNeed] = {}
 
     def add_need(provider: str | None, timeframe: str | None, account: "BrokerAccount | None") -> None:
         if not timeframe:
             return
         key = (provider, timeframe)
         if key not in needs:
-            needs[key] = _CandleNeed(provider=provider, symbol=symbol, timeframe=timeframe, broker_account=account)
+            needs[key] = CandleNeed(provider=provider, symbol=symbol, timeframe=timeframe, broker_account=account)
 
     for node in graph.nodes.filter(type_id="on-candle").select_related("type"):
         account = resolve_broker_account_for_on_candle(node, graph)
@@ -125,11 +125,11 @@ def _enumerate_candle_needs(
     return list(needs.values())
 
 
-def _candle_step_key(need: _CandleNeed) -> str:
+def _candle_step_key(need: CandleNeed) -> str:
     return f"candles:{need.provider or 'any'}:{need.symbol}:{need.timeframe}"
 
 
-def _candle_step_label(need: _CandleNeed) -> str:
+def _candle_step_label(need: CandleNeed) -> str:
     provider_suffix = f" ({need.provider})" if need.provider else ""
     return f"Verificando velas {need.symbol} {need.timeframe}{provider_suffix}"
 
@@ -153,7 +153,7 @@ def compile_strategy(
     `on_progress`, si se pasa, se llama en cada paso -- ver
     `workflows/consumer.py`/`backtesting/consumer.py` para cómo esto llega
     al frontend en tiempo real."""
-    needs = _enumerate_candle_needs(graph, mode, get_candles_broker_account)
+    needs = enumerate_candle_needs(graph, mode, get_candles_broker_account)
 
     steps = [
         CompileStep("validate_structure", "Validando estructura del workflow"),

@@ -72,3 +72,42 @@ class DivergenceQuerySerializer(OHLCVQuerySerializer):
     source = serializers.ChoiceField(choices=["slow_k", "fast_d"], default="slow_k")
     stochastic_length = serializers.IntegerField(default=14)
     stochastic_d_length = serializers.IntegerField(default=3)
+
+
+class EmaQuerySerializer(OHLCVQuerySerializer):
+    """Mismos defaults que el nodo `ema` del workflow (`period=20`,
+    `source="close"`) -- ver `EmaComputeView`."""
+
+    length = serializers.IntegerField(default=20)
+    source = serializers.ChoiceField(choices=["open", "high", "low", "close"], default="close")
+
+
+class RsiQuerySerializer(OHLCVQuerySerializer):
+    """Mismo default que el nodo `rsi` (`period=14`) -- `overbought`/
+    `oversold` son solo triggers de visualización en el workflow, no se le
+    pasan al accessor, así que no se exponen acá tampoco."""
+
+    length = serializers.IntegerField(default=14)
+
+
+class AtrQuerySerializer(OHLCVQuerySerializer):
+    """Mismo default que el nodo `atr` (`period=14`)."""
+
+    length = serializers.IntegerField(default=14)
+
+
+class EqualLevelQuerySerializer(OHLCVQuerySerializer):
+    """Sin params propios -- `EqualHighExecutor`/`EqualLowExecutor` llaman a
+    `df.smc.equal_high()`/`equal_low()` sin pasar ningún argumento, solo
+    defaults del accessor (ver `EqualHighComputeView`/`EqualLowComputeView`)."""
+
+
+class DemandZoneQuerySerializer(OHLCVQuerySerializer):
+    """Mismos defaults que `df.smc.demand_zone()` -- el nodo del workflow los
+    resuelve desde un sub-nodo "Origin" conectado en el grafo; acá, sin
+    grafo, se exponen directo (ver `DemandZoneComputeView`)."""
+
+    origin = serializers.ChoiceField(choices=["fractal"], default="fractal")
+    length = serializers.IntegerField(default=5)
+    side = serializers.ChoiceField(choices=["support", "resistance"], default="support")
+    offset_pct = serializers.FloatField(default=0.5)

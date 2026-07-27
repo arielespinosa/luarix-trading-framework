@@ -8,13 +8,18 @@ from brokers.models import BrokerAccount
 from indicators.compute import elements as viz
 from indicators.compute.catalog import get_by_group
 from indicators.compute.serializers import (
+    AtrQuerySerializer,
     Bb50QuerySerializer,
     BosChochQuerySerializer,
+    DemandZoneQuerySerializer,
     DivergenceQuerySerializer,
+    EmaQuerySerializer,
+    EqualLevelQuerySerializer,
     FairValueGapsQuerySerializer,
     FractalQuerySerializer,
     LiquiditySweepQuerySerializer,
     OrderBlocksQuerySerializer,
+    RsiQuerySerializer,
     StochasticQuerySerializer,
     SwingsQuerySerializer,
 )
@@ -65,11 +70,18 @@ class BaseIndicatorComputeView(APIView):
 
 
 class SwingsComputeView(BaseIndicatorComputeView):
+    """Llama a las MISMAS 2 funciones atómicas que usan `SwingHighExecutor`/
+    `SwingLowExecutor` (`workflows/execution/nodes/smc.py`) -- antes llamaba
+    a la función COMBINADA `df.smc.swings()`, que podía dar un resultado
+    distinto al de una estrategia real (ver el plan)."""
+
     query_serializer_class = SwingsQuerySerializer
     indicator_id = "swings"
 
     def compute(self, df, params):
-        return viz.convert_swings(df.smc.swings(**params))
+        high = df.smc.swing_high(length=params["length"])
+        low = df.smc.swing_low(length=params["length"])
+        return viz.convert_swings(high, low)
 
 
 class BosChochComputeView(BaseIndicatorComputeView):
@@ -81,11 +93,19 @@ class BosChochComputeView(BaseIndicatorComputeView):
 
 
 class OrderBlocksComputeView(BaseIndicatorComputeView):
+    """Llama a las MISMAS 2 funciones atómicas que usan
+    `BullishOrderBlockExecutor`/`BearishOrderBlockExecutor`
+    (`workflows/execution/nodes/smc.py`) -- antes llamaba a la función
+    COMBINADA `df.smc.order_blocks()`, mismo problema que `SwingsComputeView`
+    arriba (ver el plan)."""
+
     query_serializer_class = OrderBlocksQuerySerializer
     indicator_id = "order_blocks"
 
     def compute(self, df, params):
-        return viz.convert_order_blocks(df.smc.order_blocks(**params))
+        bullish = df.smc.bullish_order_block(**params)
+        bearish = df.smc.bearish_order_block(**params)
+        return viz.convert_order_blocks(bullish, bearish)
 
 
 class LiquiditySweepComputeView(BaseIndicatorComputeView):
@@ -138,6 +158,81 @@ class DivergenceComputeView(BaseIndicatorComputeView):
         )
         result = df.analysis.divergence(indicator=stochastic[params["source"]], length=params["length"])
         return viz.convert_divergence(result)
+
+
+class EmaComputeView(BaseIndicatorComputeView):
+    """Misma función que `EmaExecutor` (`workflows/execution/nodes/classic.py`)
+    -- `df.indicators.ema()`. El param `length`/`source` acá tiene los MISMOS
+    defaults que el nodo del workflow (que internamente los llama `period`/
+    `source`, pero pasa `length=period` al accessor)."""
+
+    query_serializer_class = EmaQuerySerializer
+    indicator_id = None
+
+    def compute(self, df, params):
+        return viz.convert_ema(df.indicators.ema(**params))
+
+
+class RsiComputeView(BaseIndicatorComputeView):
+    """Misma función que `RsiExecutor` -- `df.indicators.rsi()`."""
+
+    query_serializer_class = RsiQuerySerializer
+    indicator_id = None
+
+    def compute(self, df, params):
+        return viz.convert_rsi(df.indicators.rsi(**params))
+
+
+class AtrComputeView(BaseIndicatorComputeView):
+    """Misma función que `AtrExecutor` -- `df.indicators.atr()`."""
+
+    query_serializer_class = AtrQuerySerializer
+    indicator_id = None
+
+    def compute(self, df, params):
+        return viz.convert_atr(df.indicators.atr(**params))
+
+
+class EqualHighComputeView(BaseIndicatorComputeView):
+    """Misma función que `EqualHighExecutor` -- `df.smc.equal_high()`, SIN
+    ningún param (el executor tampoco pasa ninguno, solo usa los defaults
+    del accessor) y SIN el filtro de cercanía al precio (`max_distance_pct`
+    del nodo) -- ese es un filtro de puntuación de la estrategia, no de la
+    función de cálculo, mismo criterio que ya usa el chart del builder para
+    dibujar EqualLevel (ver el plan)."""
+
+    query_serializer_class = EqualLevelQuerySerializer
+    indicator_id = "equal_high"
+
+    def compute(self, df, params):
+        records = df.smc.equal_high(as_records=True)
+        return viz.convert_equal_levels(records, "equal-high")
+
+
+class EqualLowComputeView(BaseIndicatorComputeView):
+    """Misma función que `EqualLowExecutor` -- `df.smc.equal_low()`, mismo
+    criterio que `EqualHighComputeView` arriba."""
+
+    query_serializer_class = EqualLevelQuerySerializer
+    indicator_id = "equal_low"
+
+    def compute(self, df, params):
+        records = df.smc.equal_low(as_records=True)
+        return viz.convert_equal_levels(records, "equal-low")
+
+
+class DemandZoneComputeView(BaseIndicatorComputeView):
+    """Misma función que `DemandZoneExecutor` -- `df.smc.demand_zone()`. El
+    nodo del workflow resuelve `origin`/`length`/`side`/`offset_pct` desde un
+    sub-nodo "Origin" conectado en el grafo (hoy solo "Fractal") -- acá, sin
+    grafo, se exponen como params directos con los mismos defaults del
+    accessor."""
+
+    query_serializer_class = DemandZoneQuerySerializer
+    indicator_id = "demand_zone"
+
+    def compute(self, df, params):
+        return viz.convert_demand_zone(df.smc.demand_zone(**params))
 
 
 class IndicatorCatalogView(APIView):

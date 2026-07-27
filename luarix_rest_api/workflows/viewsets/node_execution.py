@@ -6,22 +6,38 @@ from rest_framework.views import APIView
 
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle
+from brokers.models import BrokerAccount
 from core.choices import TIMEFRAME_PANDAS_FREQ
-from marketdata.services import ensure_coverage, get_recent_history
+from marketdata.coverage import ensure_full_coverage, has_complete_coverage
+from marketdata.serializers import CandleSerializer
+from marketdata.services import ensure_coverage, get_history, get_recent_history
 from workflows.execution.broadcast import broadcast_workflow_run_event
-from workflows.execution.compile import compile_strategy
+from workflows.execution.compile import compile_strategy, enumerate_candle_needs
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
 from workflows.execution.live_manager import connected_broker_subnode, resolve_broker_account_for_on_candle
 from workflows.execution.paperbroker_sim import execution_broker_for as paperbroker_execution_broker_for
 from workflows.execution.paperbroker_sim import sim_time as paperbroker_sim_time
+from workflows.execution.registry import get_executor
+from workflows.execution.types import ExecutionState
 from workflows.models import (
     NodeExecutionLog,
     NodeExecutionLogStatus,
     WorkflowGraphStatus,
+    WorkflowRun,
     WorkflowRunMode,
+    WorkflowRunStatus,
 )
 from workflows.viewsets.mixins import StrategyScopedMixin
+
+# Ventana de historia a devolver por timeframe al inicializar el chart --
+# misma "ventana amplia por defecto" que el resto del sistema usa
+# (`_COMPILE_LOOKBACK_CANDLES` de abajo, `get_recent_history`'s default
+# `limit`), medida en velas del PROPIO timeframe de cada necesidad (no una
+# ventana de tiempo fija para todas, a diferencia de `compile_strategy`, que
+# sí puede permitirse esa simplificación porque para él las velas son solo
+# un prerequisito, no lo que se muestra).
+_CHART_INIT_LOOKBACK_CANDLES = 500
 
 # Ventana de lookback para compile_strategy en modo draft (opt-in, ver
 # "compile" abajo) -- mismas 500 velas "recientes" que el resto del sistema
@@ -316,3 +332,134 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
                 executed[cid] = {"status": "skipped", "error": log.error_message, "time": ts}
 
         return Response({"executed": executed})
+
+
+class WorkflowChartCandlesView(StrategyScopedMixin, APIView):
+    """"Inicializar el chart": trae las velas de TODOS los timeframes que el
+    grafo necesita (On Candle + Get Candles, cada uno con su propio broker),
+    sin ejecutar ni validar nada -- a diferencia de `compile_strategy`, que
+    usa la misma enumeración (`enumerate_candle_needs`) pero para GARANTIZAR
+    cobertura antes de correr, esta vista es puramente informativa: el
+    frontend decide qué mostrar primero (la de menor timeframe), esta vista
+    solo junta los datos. Ver el plan ("Initialize chart").
+
+    Un `need` sin broker real conectado (o con un `PaperBroker`, que no
+    tiene datos propios que ofrecer) se omite en silencio -- no hay de dónde
+    traer esas velas, y no es un error del usuario pedir inicializar un
+    grafo que todavía no tiene todos sus brokers conectados."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, strategy_id):
+        strategy = self._get_strategy(strategy_id)
+        graph = getattr(strategy, "workflow_graph", None)
+        if graph is None:
+            return Response({"error": "This strategy has no saved graph yet."}, status=422)
+
+        needs = enumerate_candle_needs(graph, WorkflowRunMode.MANUAL, None)
+        now = timezone.now()
+
+        series = []
+        for need in needs:
+            if need.broker_account is None or need.broker_account.broker_id == "PAPER":
+                continue
+            lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[need.timeframe]) * _CHART_INIT_LOOKBACK_CANDLES
+            start = now - lookback
+            if not has_complete_coverage(need.provider, need.symbol, need.timeframe, start, now):
+                ensure_full_coverage(need.broker_account, need.symbol, need.timeframe, start, now)
+            df = get_history(need.symbol, need.timeframe, start, now, provider=need.provider)
+            if df.empty:
+                continue
+            # Mismos nombres de campo que el resto de la API (`time`, no
+            # `date`) -- mismo patrón que `CandleViewSet.list()`'s rama
+            # sintética (`marketdata/viewsets/candle.py`).
+            rows = df.rename(columns={"date": "time"}).to_dict("records")
+            candles = CandleSerializer(rows, many=True).data
+            series.append({
+                "provider": need.provider,
+                "symbol": need.symbol,
+                "timeframe": need.timeframe,
+                "candles": candles,
+            })
+
+        return Response({"series": series})
+
+
+class WorkflowNodePreviewView(StrategyScopedMixin, APIView):
+    """Corre UN nodo indicador/SMC con su configuración real, usando el
+    MISMO `NodeExecutor` que un run real usaría (mismo cálculo garantizado),
+    pero llamándolo directo -- sin pasar por `WorkflowEngine.execute()`, que
+    es donde vive TODA la escritura de `NodeExecutionLog`/`context_data`.
+    Cero huella en el historial de ejecución del grafo: equivalente a
+    arrastrar un indicador en `/market/chart` (`indicators/compute/views.py`),
+    no a "Execute". Ver el plan ("Play" button).
+
+    Solo nodos indicador/SMC (categorías `indicators`/`market-structure`/
+    `smart-money`) -- son los únicos cuyos executors leen solo `node.config`
+    y `state.df` (nunca `node.incoming_edges`, eso es exclusivo de nodos de
+    ejecución/riesgo), así que no hace falta resolver ninguna cadena de
+    nodos padre para previsualizarlos: solo sus propios parámetros + velas
+    reales, tal como pidió el usuario.
+
+    Se crea un `WorkflowRun` real pero desechable (nunca `graph.active_run`,
+    borrado al final) -- necesario porque `resolve_df()` (nodos SMC
+    multi-timeframe) puede necesitar `state.run.graph`/`state.run.
+    backtest_runs` para resolver un timeframe distinto al de la vela
+    recibida; un `run=None` alcanzaría para el caso común pero rompería ese
+    caso borde."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, strategy_id, node_client_id):
+        strategy = self._get_strategy(strategy_id)
+        graph = getattr(strategy, "workflow_graph", None)
+        node = graph.nodes.select_related("type").filter(client_id=node_client_id).first() if graph else None
+        if node is None:
+            return Response({"error": "Node not found in the saved graph."}, status=404)
+        if node.type.category_id not in ("indicators", "market-structure", "smart-money"):
+            return Response({"error": "Only indicator/SMC nodes can be previewed."}, status=422)
+
+        executor = get_executor(node.type_id)
+        if executor is None:
+            return Response({"error": f"No executor registered for '{node.type_id}'."}, status=422)
+
+        timeframe = node.config.get("timeframe") or request.data.get("timeframe") or "4h"
+        symbol = graph.strategy.symbol_id
+        broker_account_id = request.data.get("broker_account_id")
+        broker_account = None
+        if broker_account_id:
+            broker_account = BrokerAccount.objects.filter(pk=broker_account_id, owner=request.user).first()
+        provider = None
+        if broker_account is not None and broker_account.broker_id != "PAPER":
+            provider = broker_account.broker_id.lower()
+            lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[timeframe]) * _EXECUTE_COVERAGE_LOOKBACK_CANDLES
+            ensure_coverage(broker_account, symbol, timeframe, timezone.now() - lookback, timezone.now())
+
+        df = get_recent_history(symbol, timeframe, timezone.now(), provider=provider)
+        if df.empty:
+            return Response({"error": f"No recent {timeframe} history available for {symbol} to preview against."}, status=422)
+
+        last_row = df.iloc[-1]
+        tick = Candle(
+            symbol=symbol,
+            timeframe=timeframe,
+            open_time=last_row["date"] if "date" in df.columns else df.index[-1],
+            open=float(last_row["open"]),
+            high=float(last_row["high"]),
+            low=float(last_row["low"]),
+            close=float(last_row["close"]),
+            volume=float(last_row.get("volume", 0) or 0),
+        )
+
+        run = WorkflowRun.objects.create(
+            graph=graph, run_mode=WorkflowRunMode.MANUAL, status=WorkflowRunStatus.RUNNING, started_at=timezone.now()
+        )
+        try:
+            state = ExecutionState(tick=tick, df=df, run=run)
+            result = executor.execute(node, state)
+        except Exception as exc:
+            return Response({"error": str(exc)}, status=422)
+        finally:
+            run.delete()
+
+        return Response({"output": result.output})

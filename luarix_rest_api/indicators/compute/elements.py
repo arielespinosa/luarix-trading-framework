@@ -79,13 +79,19 @@ def _multiline_element(df: pd.DataFrame, lines: list[tuple[str, str, str]], extr
     return element
 
 
-def convert_swings(df: pd.DataFrame) -> list[dict]:
+def convert_swings(swing_high: pd.DataFrame, swing_low: pd.DataFrame) -> list[dict]:
+    """Antes recibía el DataFrame COMBINADO de `df.smc.swings()` -- distinto
+    de las funciones ATÓMICAS que usan los executors del workflow
+    (`SwingHighExecutor`/`SwingLowExecutor`: `swing_high()`/`swing_low()`),
+    lo que podía producir resultados distintos a los de una estrategia real
+    (ver el plan). Ahora recibe el output de esas MISMAS 2 funciones ya
+    separado -- el sub_kind se decide por CUÁL función lo produjo, no por
+    una columna `swing_type` (que `swing_high()`/`swing_low()` no tienen)."""
     elements = []
-    for time, row in df.iterrows():
-        if row["swing_type"] == "high":
-            elements.append(_marker(time, row["high"], "swing-high"))
-        else:
-            elements.append(_marker(time, row["low"], "swing-low"))
+    for time, row in swing_high.iterrows():
+        elements.append(_marker(time, row["high"], "swing-high"))
+    for time, row in swing_low.iterrows():
+        elements.append(_marker(time, row["low"], "swing-low"))
     return elements
 
 
@@ -104,11 +110,18 @@ def convert_liquidity_sweep(df: pd.DataFrame) -> list[dict]:
     return elements
 
 
-def convert_order_blocks(df: pd.DataFrame) -> list[dict]:
+def convert_order_blocks(bullish: pd.DataFrame, bearish: pd.DataFrame) -> list[dict]:
+    """Antes recibía el DataFrame COMBINADO de `df.smc.order_blocks()` --
+    distinto de las funciones ATÓMICAS que usan los executors del workflow
+    (`BullishOrderBlockExecutor`/`BearishOrderBlockExecutor`:
+    `bullish_order_block()`/`bearish_order_block()`), mismo problema que
+    `convert_swings` arriba. Ninguna de las 2 funciones atómicas tiene
+    columna `direction` (es implícita por cuál se llamó)."""
     elements = []
-    for time, row in df.iterrows():
-        sub_kind = "bullish-ob" if row["direction"] == 1 else "bearish-ob"
-        elements.append(_box(time, row["top"], row["close_time"], row["bottom"], sub_kind, direction=row["direction"]))
+    for time, row in bullish.iterrows():
+        elements.append(_box(time, row["top"], row["close_time"], row["bottom"], "bullish-ob", direction=1))
+    for time, row in bearish.iterrows():
+        elements.append(_box(time, row["top"], row["close_time"], row["bottom"], "bearish-ob", direction=-1))
     return elements
 
 
@@ -138,6 +151,37 @@ def convert_divergence(df: pd.DataFrame) -> list[dict]:
                 row["prior_time"], row["prior_price"], time, row["price"],
                 row["divergence_type"].replace("_", "-"), direction=row["direction"],
             )
+        )
+    return elements
+
+
+def convert_ema(df: pd.DataFrame) -> list[dict]:
+    return [_multiline_element(df, [("ema", "EMA", "ema")])]
+
+
+def convert_rsi(df: pd.DataFrame) -> list[dict]:
+    return [_multiline_element(df, [("rsi", "RSI", "rsi")])]
+
+
+def convert_atr(df: pd.DataFrame) -> list[dict]:
+    return [_multiline_element(df, [("atr", "ATR", "atr")])]
+
+
+def convert_equal_levels(records: list[dict], sub_kind: str) -> list[dict]:
+    """`records` viene de `df.smc.equal_high(as_records=True)`/`equal_low(...)`
+    -- SIN filtro de cercanía al precio (`max_distance_pct`, un filtro de
+    PUNTUACIÓN de la estrategia, no de la función de cálculo en sí -- mismo
+    criterio que ya usa `indicator_persistence.py` para las EqualLevel que
+    dibuja el chart del builder: "en el chart se siguen viendo todos los
+    niveles, cerca y lejos")."""
+    return [_line(r["first_time"], r["price"], r["second_time"], r["price"], sub_kind) for r in records]
+
+
+def convert_demand_zone(df: pd.DataFrame) -> list[dict]:
+    elements = []
+    for time, row in df.iterrows():
+        elements.append(
+            _box(time, row["top"], row["close_time"], row["bottom"], "demand-zone", direction=row["direction"])
         )
     return elements
 

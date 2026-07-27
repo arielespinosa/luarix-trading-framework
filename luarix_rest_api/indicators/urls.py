@@ -2,14 +2,20 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from indicators.compute.views import (
+    AtrComputeView,
     Bb50ComputeView,
     BosChochComputeView,
+    DemandZoneComputeView,
     DivergenceComputeView,
+    EmaComputeView,
+    EqualHighComputeView,
+    EqualLowComputeView,
     FairValueGapsComputeView,
     FractalComputeView,
     IndicatorCatalogView,
     LiquiditySweepComputeView,
     OrderBlocksComputeView,
+    RsiComputeView,
     StochasticComputeView,
     SwingsComputeView,
 )
@@ -47,6 +53,12 @@ compute_urlpatterns = [
     path("indicators/compute/bb50/", Bb50ComputeView.as_view(), name="compute-bb50"),
     path("indicators/compute/stochastic/", StochasticComputeView.as_view(), name="compute-stochastic"),
     path("indicators/compute/divergence/", DivergenceComputeView.as_view(), name="compute-divergence"),
+    path("indicators/compute/ema/", EmaComputeView.as_view(), name="compute-ema"),
+    path("indicators/compute/rsi/", RsiComputeView.as_view(), name="compute-rsi"),
+    path("indicators/compute/atr/", AtrComputeView.as_view(), name="compute-atr"),
+    path("indicators/compute/equal-high/", EqualHighComputeView.as_view(), name="compute-equal-high"),
+    path("indicators/compute/equal-low/", EqualLowComputeView.as_view(), name="compute-equal-low"),
+    path("indicators/compute/demand-zone/", DemandZoneComputeView.as_view(), name="compute-demand-zone"),
 ]
 
 urlpatterns = router.urls + compute_urlpatterns

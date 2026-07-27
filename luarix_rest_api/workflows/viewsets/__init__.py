@@ -8,7 +8,11 @@ from workflows.viewsets.lifecycle import (
 from workflows.viewsets.node_docs import NodeDocsView
 from workflows.viewsets.snapshot import WorkflowGraphSnapshotViewSet
 from workflows.viewsets.deployment import WorkflowDeploymentViewSet
-from workflows.viewsets.node_execution import WorkflowNodeExecuteView
+from workflows.viewsets.node_execution import (
+    WorkflowChartCandlesView,
+    WorkflowNodeExecuteView,
+    WorkflowNodePreviewView,
+)
 
 __all__ = [
     "WorkflowGraphView",
@@ -20,4 +24,6 @@ __all__ = [
     "WorkflowGraphSnapshotViewSet",
     "WorkflowDeploymentViewSet",
     "WorkflowNodeExecuteView",
+    "WorkflowChartCandlesView",
+    "WorkflowNodePreviewView",
 ]
