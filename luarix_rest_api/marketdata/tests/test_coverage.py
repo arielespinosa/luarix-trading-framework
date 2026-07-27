@@ -6,6 +6,7 @@ from marketdata.coverage import (
     ensure_full_coverage,
     expected_candle_count,
     has_complete_coverage,
+    last_closed_period_end,
 )
 
 UTC = dt.timezone.utc
@@ -54,6 +55,40 @@ class ExpectedCandleCountTests(TestCase):
         start = dt.datetime(2024, 1, 2, tzinfo=UTC)
         end = dt.datetime(2024, 1, 1, tzinfo=UTC)
         self.assertEqual(expected_candle_count("1h", start, end), 0)
+
+
+class LastClosedPeriodEndTests(TestCase):
+    """`now` cae siempre DENTRO de un período todavía en curso -- el fin del
+    último período YA CERRADO es, por definición, el mismo instante en que
+    empezó el período actual (períodos contiguos, sin huecos). Ancla a
+    EPOCH para timeframes de duración fija (coincide con los límites reales
+    de vela de cualquier broker: 4h cierra en 00/04/08/12/16/20 UTC)."""
+
+    def test_mid_period_floors_to_period_start_1h(self):
+        now = dt.datetime(2026, 7, 27, 14, 37, tzinfo=UTC)
+        self.assertEqual(last_closed_period_end("1h", now), dt.datetime(2026, 7, 27, 14, 0, tzinfo=UTC))
+
+    def test_mid_period_floors_to_period_start_4h(self):
+        now = dt.datetime(2026, 7, 27, 14, 37, tzinfo=UTC)
+        self.assertEqual(last_closed_period_end("4h", now), dt.datetime(2026, 7, 27, 12, 0, tzinfo=UTC))
+
+    def test_mid_period_floors_to_period_start_1d(self):
+        now = dt.datetime(2026, 7, 27, 14, 37, tzinfo=UTC)
+        self.assertEqual(last_closed_period_end("1d", now), dt.datetime(2026, 7, 27, 0, 0, tzinfo=UTC))
+
+    def test_now_exactly_on_a_boundary_returns_that_same_instant(self):
+        # The period starting exactly at `now` hasn't closed either -- its
+        # start IS the end of the previous, already-closed period.
+        now = dt.datetime(2024, 1, 1, 4, 0, tzinfo=UTC)
+        self.assertEqual(last_closed_period_end("4h", now), now)
+
+    def test_month_floors_to_first_of_current_calendar_month(self):
+        now = dt.datetime(2026, 7, 27, 14, 37, 5, tzinfo=UTC)
+        self.assertEqual(last_closed_period_end("1M", now), dt.datetime(2026, 7, 1, tzinfo=UTC))
+
+    def test_month_on_the_first_still_floors_to_midnight(self):
+        now = dt.datetime(2026, 7, 1, 9, 30, tzinfo=UTC)
+        self.assertEqual(last_closed_period_end("1M", now), dt.datetime(2026, 7, 1, tzinfo=UTC))
 
 
 class HasCompleteCoverageTests(TestCase):

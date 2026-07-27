@@ -197,6 +197,36 @@ def gate_triggered(node, state: ExecutionState) -> bool:
     return False
 
 
+def resolve_trade_side(state: ExecutionState) -> str:
+    """Qué lado ("BUY"/"SELL") usar para colocar/calcular una orden.
+
+    Antes SIEMPRE `strategy.side` (estático para toda la corrida, ver
+    `MarketOrderExecutor`/etc.) -- una estrategia real con rutas separadas
+    `long_entry`/`short_entry` (cada una con su propio scoring/threshold
+    corriente arriba) colocaba la MISMA orden sin importar cuál disparó,
+    porque el `side` (Long/Short) del catálogo de `entry-condition` era
+    puramente decorativo (ver `EntryConditionExecutor`).
+
+    Ahora: si EXACTAMENTE un nodo `entry-condition` ya ejecutado en esta
+    pasada disparó (`truthy_output` de su resultado), usa el `side` de ESE
+    nodo -- así el grafo decide la dirección, no un campo estático de la
+    estrategia. Si ninguno disparó (ej. una orden conectada directo a un
+    trigger, sin `entry-condition` en el medio) o si dispararon varios a la
+    vez (ambiguo -- no debería pasar en el patrón long/short mutuamente
+    excluyente, pero no se asume), cae a `strategy.side` -- comportamiento
+    sin cambios para cualquier grafo que nunca tuvo un `entry-condition`."""
+    fired_sides = []
+    for pk, result in state.node_outputs.items():
+        node = state.executed_nodes.get(pk)
+        if node is not None and node.type_id == "entry-condition" and truthy_output(result.output):
+            fired_sides.append(str(node.config.get("side", "long")).lower())
+
+    if len(fired_sides) == 1:
+        return "SELL" if fired_sides[0] == "short" else "BUY"
+
+    return state.run.graph.strategy.side
+
+
 def json_safe(value):
     if pd.isna(value):
         return None

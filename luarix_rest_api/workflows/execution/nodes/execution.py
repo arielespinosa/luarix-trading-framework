@@ -11,6 +11,7 @@ from workflows.execution.nodes._shared import (
     find_entry_order_ids,
     gate_triggered,
     latest_record,
+    resolve_trade_side,
     upstream_output_by_type,
 )
 from workflows.execution.expr_template import resolve_node_template
@@ -64,8 +65,7 @@ def _compute_exit_level(node, state: ExecutionState, direction: int, cfg: dict |
     está garantizado)."""
     cfg = cfg if cfg is not None else node.config
     kind = cfg.get("type", "percent")
-    strategy = state.run.graph.strategy
-    is_buy = strategy.side == Side.BUY.value
+    is_buy = resolve_trade_side(state) == Side.BUY.value
     price = float(state.tick.close)
 
     if kind == "price":
@@ -98,7 +98,8 @@ def _compute_exit_level(node, state: ExecutionState, direction: int, cfg: dict |
 @register_executor
 class MarketOrderExecutor(NodeExecutor):
     """Sin params funcionales en el catálogo — el lado sale de
-    Strategy.side (estático para toda la corrida, ver plan)."""
+    `resolve_trade_side` (el `entry-condition` que disparó esta pasada, si
+    hay exactamente uno; si no, cae a `Strategy.side`, ver `_shared.py`)."""
 
     type_key = "market-order"
 
@@ -107,18 +108,19 @@ class MarketOrderExecutor(NodeExecutor):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
+        side = resolve_trade_side(state)
         price = float(state.tick.close)
         quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
         # PaperBroker.place_order() siempre crea una orden LIMIT internamente
         # (ver app/brokers/paper.py) — hay que pasar price explícito o
         # _filled() rompe con order.price=None.
         order = OrderRequest(
-            symbol=strategy.symbol_id, side=Side(strategy.side), quantity=quantity,
+            symbol=strategy.symbol_id, side=Side(side), quantity=quantity,
             order_type=OrderType.MARKET, price=price,
         )
         ack, _ = state.broker.place_order(order)
         return NodeExecutionResult(output={
-            "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": strategy.side,
+            "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price,
         })
 
@@ -176,15 +178,16 @@ class LimitOrderExecutor(NodeExecutor):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
+        side = resolve_trade_side(state)
         price = _resolve_price(node, state)
         quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
         order = OrderRequest(
-            symbol=strategy.symbol_id, side=Side(strategy.side), quantity=quantity,
+            symbol=strategy.symbol_id, side=Side(side), quantity=quantity,
             order_type=OrderType.LIMIT, price=price,
         )
         ack, _ = state.broker.place_order(order)
         return NodeExecutionResult(output={
-            "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": strategy.side,
+            "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price,
         })
 
@@ -206,7 +209,7 @@ def _ensure_pending_trade(node, state: ExecutionState) -> None:
     quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
     entry_order_id = entry_order_ids[0]
     position_manager.create_pending_trade(
-        state.run, symbol=strategy.symbol_id, side=strategy.side, quantity=quantity,
+        state.run, symbol=strategy.symbol_id, side=resolve_trade_side(state), quantity=quantity,
         entry_price=price, entry_client_order_id=entry_order_id, entry_exchange_order_id=entry_order_id,
         node=node,
     )
@@ -293,7 +296,8 @@ class TrancheEntryExecutor(NodeExecutor):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
-        is_buy = strategy.side == Side.BUY.value
+        side = resolve_trade_side(state)
+        is_buy = side == Side.BUY.value
         top, bottom = float(ob["top"]), float(ob["bottom"])
         mid = top - 0.5 * (top - bottom)
         prices = [top, mid, bottom] if is_buy else [bottom, mid, top]
@@ -305,7 +309,7 @@ class TrancheEntryExecutor(NodeExecutor):
         for price, percent in zip(prices, percents):
             quantity = calc_quantity(price, strategy.capital, (percent / 100) * FULL_POSITION_PERCENT)
             order = OrderRequest(
-                symbol=strategy.symbol_id, side=Side(strategy.side), quantity=quantity,
+                symbol=strategy.symbol_id, side=Side(side), quantity=quantity,
                 order_type=OrderType.LIMIT, price=price,
             )
             ack, _ = state.broker.place_order(order)
@@ -336,13 +340,13 @@ class TrancheEntryExecutor(NodeExecutor):
             # entre sí para la limpieza de pendientes-hermanas al cerrar.
             for order_id, price, quantity in zip(order_ids, prices, quantities):
                 position_manager.create_pending_trade(
-                    state.run, symbol=strategy.symbol_id, side=strategy.side, quantity=quantity,
+                    state.run, symbol=strategy.symbol_id, side=side, quantity=quantity,
                     entry_price=price, entry_client_order_id=order_id, entry_exchange_order_id=order_id,
                     node=node, tranche_group_key=group_key,
                 )
 
         return NodeExecutionResult(output={
-            "order_ids": order_ids, "quantities": quantities, "side": strategy.side, "prices": prices,
+            "order_ids": order_ids, "quantities": quantities, "side": side, "prices": prices,
         })
 
 

@@ -10,7 +10,7 @@ explícito del usuario en vez de intentar diffear qué falta exactamente.
 from __future__ import annotations
 
 import calendar
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 
 from app.brokers.market_data.provider import DataFormat
 
@@ -87,6 +87,37 @@ def expected_candle_count(timeframe: str, start: datetime, end: datetime) -> int
         return _month_step_count(start, end)
     duration = _TIMEFRAME_DURATIONS[timeframe]
     return int((end - start) // duration) + 1
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+
+
+def last_closed_period_end(timeframe: str, now: datetime) -> datetime:
+    """El fin del último período de `timeframe` que YA CERRÓ antes de `now`
+    -- nunca `now` literal. `now` casi siempre cae DENTRO de un período
+    todavía en curso (la vela más reciente aún no cerró en ningún broker
+    real), así que pedir cobertura hasta `now` exige una vela que no puede
+    existir todavía -- exactamente el bug real que esto arregla (ver
+    `PaperBacktestRunner.run()`, que antes pasaba `end=timezone.now()` tal
+    cual a `compile_strategy`, fallando la validación de cobertura SIEMPRE,
+    no por un dato faltante real).
+
+    "El inicio del período en curso" (todavía sin cerrar) es, por
+    definición, el mismo instante que "el fin del último período cerrado"
+    -- los períodos son contiguos, sin huecos. Para timeframes de duración
+    fija, se ancla a EPOCH (no a ningún `start` de referencia, a diferencia
+    de `expected_candle_count`): coincide con los límites reales de vela de
+    cualquier broker estándar (4h cierra en 00/04/08/12/16/20 UTC, 1d en
+    00:00 UTC, ambos ya alineados a época). "1M" (única duración variable)
+    ancla a calendario real vía el primer día del mes, mismo criterio que
+    `_add_one_month`."""
+    now = aware(now)
+    if timeframe == TimeframeChoices.MONTH1:
+        current_period_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        return current_period_start
+    duration = _TIMEFRAME_DURATIONS[timeframe]
+    periods_elapsed = (now - _EPOCH) // duration
+    return _EPOCH + periods_elapsed * duration
 
 
 def has_complete_coverage(provider: str | None, symbol: str, timeframe: str, start: datetime, end: datetime) -> bool:

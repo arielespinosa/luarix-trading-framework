@@ -23,6 +23,7 @@ from backtesting.models import (
 )
 from backtesting.execution.run_log import append_run_log
 from backtesting.execution.speed_control import get_speed
+from marketdata.coverage import last_closed_period_end
 from marketdata.models import Candle
 from marketdata.partition_utils import partition_key
 from marketdata.services import get_history
@@ -104,13 +105,18 @@ class PaperBacktestRunner:
         # timeframe del run y dejaba cualquier otro `get-candles` de otro
         # timeframe resolviéndose perezosamente durante la corrida (con
         # riesgo real de fallar a mitad de camino por datos faltantes). Sin
-        # fecha de fin real de backtest hoy (confirmado con el usuario) --
-        # mismo rango [start_time, ahora] que esta corrida ya usaba.
+        # fecha de fin real de backtest hoy -- [start_time, fin del último
+        # período YA CERRADO], no `timezone.now()` literal: "ahora" casi
+        # siempre cae dentro de una vela todavía en curso, así que pedirle
+        # cobertura hasta ESE instante exacto exigía una vela que ningún
+        # broker puede haber cerrado todavía -- la validación fallaba
+        # siempre, no por datos faltantes reales (bug real reportado).
+        run_end = last_closed_period_end(run.timeframe, timezone.now())
         compile_result = compile_strategy(
             self.graph,
             WorkflowRunMode.BACKTEST,
             start=run.start_time,
-            end=timezone.now(),
+            end=run_end,
             get_candles_broker_account=run.data_source_account,
             on_progress=lambda step, status, message=None: (
                 async_to_sync(self.channel_layer.group_send)(
@@ -171,7 +177,7 @@ class PaperBacktestRunner:
         fetch_start = earliest_cached if earliest_cached and earliest_cached < run.start_time else run.start_time
 
         history_df = get_history(
-            run.symbol_id, run.timeframe, fetch_start, timezone.now(),
+            run.symbol_id, run.timeframe, fetch_start, run_end,
             provider=provider,
         )
 

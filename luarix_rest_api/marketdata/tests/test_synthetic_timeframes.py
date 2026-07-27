@@ -204,7 +204,10 @@ class GetOrBuildHistoryTests(TestCase):
         with patch("marketdata.synthetic_timeframes.Candle") as mock_candle, \
              patch("marketdata.synthetic_timeframes.bulk_upsert_candles") as mock_upsert, \
              patch("marketdata.synthetic_timeframes.dj_timezone") as mock_tz:
-            mock_candle.objects.filter.return_value.order_by.return_value.values.return_value = monthly
+            # provider=None goes through dedupe_candles_by_time's extra
+            # .distinct() hop (order_by -> distinct -> values), unlike the
+            # real-provider path (order_by -> values) the other tests here mock.
+            mock_candle.objects.filter.return_value.order_by.return_value.distinct.return_value.values.return_value = monthly
             mock_tz.now.return_value = dt.datetime(2026, 1, 1, tzinfo=UTC)
             df, constructed = get_or_build_history(
                 None, "BTCUSDT", "3M", dt.datetime(2020, 1, 1, tzinfo=UTC), dt.datetime(2020, 3, 31, tzinfo=UTC)

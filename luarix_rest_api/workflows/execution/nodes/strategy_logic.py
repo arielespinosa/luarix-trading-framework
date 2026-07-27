@@ -94,8 +94,11 @@ class EntryConditionExecutor(NodeExecutor):
     """Combina hasta 3 señales de entrada (a/b/c) con AND/OR
     (`node.config["logic"]`, ver NodeDefinition "entry-condition") -- permite
     "todas estas condiciones a la vez" o "cualquiera de estas" sin código
-    nuevo por estrategia. `side` (long/short) es informativo del catálogo;
-    el lado real de la orden sigue viniendo de Strategy.side (estático)."""
+    nuevo por estrategia. `side` (long/short) del catálogo YA NO es
+    decorativo: si este nodo es el único `entry-condition` que disparó en la
+    pasada, `resolve_trade_side` (`_shared.py`) usa ESTE `side` para colocar
+    la orden -- solo cae a `Strategy.side` (estático) cuando ninguno o más de
+    uno dispararon a la vez. Ver el plan de backtesting genérico."""
 
     type_key = "entry-condition"
 

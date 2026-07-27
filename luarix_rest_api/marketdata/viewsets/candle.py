@@ -11,7 +11,7 @@ from brokers.models import BrokerAccount
 from marketdata.models import Candle
 from marketdata.partition_utils import partition_key
 from marketdata.serializers import CandleSerializer
-from marketdata.services import ensure_coverage
+from marketdata.services import dedupe_candles_by_time, ensure_coverage
 from marketdata.synthetic_timeframes import get_or_build_history, is_synthetic_timeframe
 
 
@@ -70,9 +70,9 @@ class CandleViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         # siempre da 0 filas. Mismo caso especial que ya usa
         # `PaperBacktestRunner.run()`/`get_history(provider=None)`.
         if broker_account.broker_id == "PAPER":
-            queryset = Candle.objects.filter(
+            queryset = dedupe_candles_by_time(Candle.objects.filter(
                 symbol=symbol, interval_code=interval, time__range=(start, end)
-            ).order_by("time")
+            ))
         else:
             key = partition_key(broker_account.broker_id.lower(), symbol)
             queryset = Candle.objects.filter(

@@ -25,7 +25,7 @@ from django.utils import timezone as dj_timezone
 from core.choices import TimeframeChoices
 from marketdata.models import Candle
 from marketdata.partition_utils import partition_key
-from marketdata.services import aware, bulk_upsert_candles
+from marketdata.services import aware, bulk_upsert_candles, dedupe_candles_by_time
 
 SYNTHETIC_TIMEFRAMES: frozenset[str] = frozenset(
     {TimeframeChoices.MONTH3, TimeframeChoices.MONTH6, TimeframeChoices.MONTH12}
@@ -144,13 +144,19 @@ def get_or_build_history(
     }
     if provider:
         filters["provider_symbol"] = partition_key(provider, symbol)
+        qs = Candle.objects.filter(**filters).order_by("time")
     else:
         filters["symbol"] = symbol
+        # Group by (interval_code, time), not just time -- this reads BOTH
+        # the synthetic timeframe's own cache and the underlying "1M" rows
+        # together, and a period-start can coincidentally share a timestamp
+        # with an unrelated "1M" row; deduping by time alone would wrongly
+        # collapse those. See `dedupe_candles_by_time`'s own docstring for
+        # why the symbol-only (PAPER) case needs this at all.
+        qs = dedupe_candles_by_time(Candle.objects.filter(**filters), "interval_code")
 
     rows = list(
-        Candle.objects.filter(**filters)
-        .order_by("time")
-        .values("interval_code", "time", "open", "high", "low", "close", "volume", "close_time")
+        qs.values("interval_code", "time", "open", "high", "low", "close", "volume", "close_time")
     )
 
     existing_periods: dict[datetime, dict] = {}

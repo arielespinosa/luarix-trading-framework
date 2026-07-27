@@ -18,6 +18,24 @@ from marketdata.models import Candle
 from marketdata.partition_utils import ensure_partition_exists, partition_key
 
 
+def dedupe_candles_by_time(qs, *group_fields: str):
+    """Reading `Candle` by symbol alone, with no `provider` filter (the
+    PAPER-account / `get_history(provider=None)` case, see its docstring and
+    `CandleViewSet.list()`) scans across every provider's partition for that
+    symbol -- if 2+ real providers happen to have a cached candle at the
+    EXACT same `time` (calendar-aligned 4h/1d/1M boundaries naturally
+    collide, and a cross-provider backfill that copies one provider's
+    candles into another's partition guarantees it), this returns more than
+    one row per timestamp. Anything requiring strictly ascending, unique
+    times (lightweight-charts' assertion, most consumers) breaks on that.
+    `provider_symbol`-scoped reads can never hit this (a single partition's
+    `(provider_symbol, interval_code, time)` is unique) -- only the
+    symbol-only case needs this. Picks exactly one row per
+    `(*group_fields, time)`, deterministically (`DISTINCT ON`, first by
+    `provider` name) instead of an arbitrary/unstable one."""
+    return qs.order_by(*group_fields, "time", "provider").distinct(*group_fields, "time")
+
+
 def instantiate_broker(broker_account: BrokerAccount) -> Broker:
     """Único punto que sabe construir un `Broker` real a partir de una
     `BrokerAccount` — antes vivía inline dentro de `ensure_coverage`;
@@ -175,9 +193,10 @@ def get_history(symbol: str, timeframe: str, start: datetime, end: datetime, pro
     filters = {"interval_code": timeframe, "time__range": (start, end)}
     if provider:
         filters["provider_symbol"] = partition_key(provider, symbol)
+        qs = Candle.objects.filter(**filters).order_by("time")
     else:
         filters["symbol"] = symbol
-    qs = Candle.objects.filter(**filters).order_by("time")
+        qs = dedupe_candles_by_time(Candle.objects.filter(**filters))
     df = pd.DataFrame(list(qs.values("time", "open", "high", "low", "close", "volume", "close_time")))
     return df.rename(columns={"time": "date"})
 
