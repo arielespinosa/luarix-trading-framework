@@ -17,7 +17,9 @@ class NodeDocsView(APIView):
             return Response({"detail": "No documentation found for this node type."}, status=404)
         return Response({
             "node_type": doc.node_type_id,
-            "description_md": doc.description_md,
+            "sections": doc.sections,
+            "tags": doc.tags,
+            "version": doc.version,
             "media": doc.media.url if doc.media else None,
             "order": doc.order,
         })

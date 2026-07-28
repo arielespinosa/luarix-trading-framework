@@ -115,19 +115,30 @@ class NodeDefinition(models.Model):
         return f"{self.type} ({self.category_id})"
 
 
+# Claves fijas de `NodeDocumentation.sections` -- una por tab del Dialog de
+# documentación (`node-docs-modal.tsx`, Tabs verticales de shadcn). "ai" es
+# un tab puramente de maqueta hoy -- nunca llama a un LLM real, ver el plan.
+NODE_DOC_SECTION_KEYS = ("description", "inputs", "parameters", "outputs", "examples", "notes", "ai")
+
+
 class NodeDocumentation(TimestampedModel):
-    """Documentación en Markdown para un tipo de nodo (NodeDefinition).
-    Permite explicar qué hace, cómo configurarlo y cómo usarlo en una
-    estrategia. Soporta video/gif incrustado para minitutoriales."""
+    """Documentación en Markdown para un tipo de nodo (NodeDefinition),
+    organizada en secciones/tabs (`sections`, ver `NODE_DOC_SECTION_KEYS`)
+    en vez de un solo bloque -- permite revisar/redactar cada tipo de nodo
+    de a un tab por vez durante la auditoría nodo-por-nodo del catálogo.
+    Soporta video/gif incrustado para minitutoriales."""
 
     node_type = models.ForeignKey(
         NodeDefinition, on_delete=models.CASCADE, related_name="documentation"
     )
-    description_md = models.TextField(
-        blank=True,
-        help_text="Documentación en Markdown. Explica qué hace el nodo, "
-        "cómo se configura, qué entra y qué sale.",
+    sections = models.JSONField(
+        default=dict, blank=True,
+        help_text="Markdown por tab -- una clave por cada una de NODE_DOC_SECTION_KEYS.",
     )
+    # Badges libres (ej. "Indicator", "SMC", "Price Action") -- dependen del
+    # nodo real, nunca prellenados en bloque para todo el catálogo.
+    tags = models.JSONField(default=list, blank=True)
+    version = models.CharField(max_length=16, default="1.0")
     media = models.FileField(
         null=True, blank=True, upload_to="node_docs/",
         help_text="Video MP4 o GIF animado para minitutorial (opcional)."
