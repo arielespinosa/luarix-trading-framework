@@ -1590,15 +1590,7 @@
         ]
       }
     ],
-    "params": [
-      {
-        "key": "symbol",
-        "label": "Symbol",
-        "type": "text",
-        "default": "",
-        "hint": "Vacio = todos los pares. El spot de Bitunix NO lo permite (su endpoint exige simbolo) y avisa; Binance y los futuros de Bitunix si aceptan todos."
-      }
-    ],
+    "params": [],
     "dynamic_inputs": null,
     "is_executable": true,
     "node_kind": "standard"
@@ -5873,6 +5865,25 @@
     ],
     "params": [
       {
+        "key": "side",
+        "label": "Side",
+        "type": "select",
+        "default": "auto",
+        "options": [
+          {"label": "Auto (inherit)", "value": "auto"},
+          {"label": "Buy / Long", "value": "buy"},
+          {"label": "Sell / Short", "value": "sell"}
+        ],
+        "hint": "Auto = lo deduce del Entry Condition que disparo, y si no hay ninguno usa el lado fijo de la estrategia. Buy/Sell lo fija aqui y no depende de nada mas."
+      },
+      {
+        "key": "size_pct",
+        "label": "Size (% of capital)",
+        "type": "number",
+        "default": 99,
+        "hint": "Porcentaje del capital de la estrategia que compromete esta orden. 99 era el valor fijo anterior; bajalo para probar con poco."
+      },
+      {
         "key": "price",
         "hint": "Vacio = cierre de la vela. Acepta una expresion apuntando a un nodo conectado, p.ej. {{ $node[\"bull_ob\"].json.mid }} para entrar a la mitad del Order Block.",
         "type": "expression",
@@ -6813,6 +6824,25 @@
       }
     ],
     "params": [
+      {
+        "key": "side",
+        "label": "Side",
+        "type": "select",
+        "default": "auto",
+        "options": [
+          {"label": "Auto (inherit)", "value": "auto"},
+          {"label": "Buy / Long", "value": "buy"},
+          {"label": "Sell / Short", "value": "sell"}
+        ],
+        "hint": "Auto = lo deduce del Entry Condition que disparo, y si no hay ninguno usa el lado fijo de la estrategia. Buy/Sell lo fija aqui y no depende de nada mas."
+      },
+      {
+        "key": "size_pct",
+        "label": "Size (% of capital)",
+        "type": "number",
+        "default": 99,
+        "hint": "Porcentaje del capital de la estrategia que compromete esta orden. 99 era el valor fijo anterior; bajalo para probar con poco."
+      },
       {
         "key": "color",
         "type": "color",
@@ -8524,15 +8554,7 @@
         ]
       }
     ],
-    "params": [
-      {
-        "key": "symbol",
-        "label": "Symbol",
-        "type": "text",
-        "default": "",
-        "hint": "Vacio = todos los pares. El spot de Bitunix NO lo permite (su endpoint exige simbolo) y avisa; Binance y los futuros de Bitunix si aceptan todos."
-      }
-    ],
+    "params": [],
     "dynamic_inputs": null,
     "is_executable": true,
     "node_kind": "standard"

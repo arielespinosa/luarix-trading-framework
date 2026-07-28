@@ -77,16 +77,34 @@ class FakeNodeQuerySet:
         return self._nodes[0] if self._nodes else None
 
 
+class FakeStrategy:
+    """Los tres campos de `Strategy` que leen los executors: el símbolo que
+    opera el grafo, el capital sobre el que se dimensiona una orden, y el
+    lado estático al que cae `resolve_trade_side` cuando no hay
+    `entry-condition`."""
+
+    def __init__(self, symbol_id="BTCUSDT", capital=10000.0, side="BUY"):
+        self.symbol_id = symbol_id
+        self.capital = capital
+        self.side = side
+
+
 class FakeGraph:
     def __init__(self, nodes=(), data_broker_account=None, strategy=None):
         self.nodes = FakeNodeQuerySet(nodes)
         self.data_broker_account = data_broker_account
-        self.strategy = strategy
+        # Una estrategia por defecto, no `None`: los nodos de órdenes leen
+        # `strategy.symbol_id` (desde que el par sale de la estrategia y no
+        # de un parámetro por nodo) y `strategy.capital`.
+        self.strategy = strategy if strategy is not None else FakeStrategy()
 
 
 class FakeRun:
-    def __init__(self, context_data=None, graph=None):
+    def __init__(self, context_data=None, graph=None, run_mode="manual"):
         self.context_data = context_data if context_data is not None else {}
+        # `_execution_broker` lo mira para no colocar NUNCA en el exchange
+        # real desde un backtest.
+        self.run_mode = run_mode
         # Un grafo vacío por defecto: `_account_context` (nodes/execution.py)
         # busca los `on-candle` del grafo cuando el nodo no tiene sub-nodo
         # Broker propio, y sin esto cualquier test de esos executors reventaba

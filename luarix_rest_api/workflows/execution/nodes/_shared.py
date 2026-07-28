@@ -226,13 +226,55 @@ def truthy_output(output) -> bool:
     return bool(output)
 
 
+def gate_edge_is_open(edge, state: ExecutionState) -> bool | None:
+    """¿Esta arista viene de un gate booleano por el puerto que SÍ disparó?
+
+    `None` = la pregunta no aplica (el upstream no es un gate de dos puertos,
+    o todavía no corrió), y quien llama sigue con su criterio normal.
+
+    Existe porque `truthy_output` por sí solo no basta: mira el resultado del
+    gate pero IGNORA por qué puerto salió el cable. Un nodo colgado del
+    puerto `false` de un IF que da `False` está en la rama ABIERTA -- el
+    motor no lo poda, correctamente -- pero `gate_triggered` leía ese `False`
+    y no disparaba. Resultado: la rama `false` de un IF no ejecutaba nada,
+    nunca. Con `false` colgando un limit-order, la orden jamás se colocaba
+    aunque el log dijera que el nodo corrió bien.
+
+    El criterio es el mismo que `engine.py::_should_skip_node` usa para
+    podar: `True -> puerto "true"`, `False -> puerto "false"`. Acá solo se
+    aplica del otro lado del motor, para que poda y disparo digan lo mismo.
+    """
+    source_node = state.executed_nodes.get(edge.source_node_id)
+    if source_node is None:
+        return None
+    source_ports = {p["id"] for p in source_node.type.outputs}
+    if not ("true" in source_ports and "false" in source_ports):
+        return None
+    result = state.node_outputs.get(edge.source_node_id)
+    if result is None:
+        return None
+    gate_result = result.output.get("result") if isinstance(result.output, dict) else None
+    if gate_result is None:
+        return None
+    return bool(gate_result) is (edge.source_port == "true")
+
+
 def _upstream_triggered(node, state: ExecutionState) -> bool:
     """El motor no poda el sub-grafo según resultados condicionales (sin
     if/switch reales) — los nodos de ejecución/gate se auto-gatillan mirando
     si el nodo conectado a su entrada produjo algo accionable (ver plan,
     sección "Alcance explícito"). OR, no AND: dispara si CUALQUIER upstream
-    fue truthy — por eso un gate de riesgo debe ir EN SERIE, no en paralelo."""
+    fue truthy — por eso un gate de riesgo debe ir EN SERIE, no en paralelo.
+
+    Las aristas que vienen de un gate booleano (IF, Max Filled Operations) se
+    juzgan por su PUERTO, no por la truthiness del resultado -- ver
+    `gate_edge_is_open`."""
     for edge in node.incoming_edges.all():
+        por_puerto = gate_edge_is_open(edge, state)
+        if por_puerto is not None:
+            if por_puerto:
+                return True
+            continue
         upstream = state.node_outputs.get(edge.source_node_id)
         if upstream is not None and truthy_output(upstream.output):
             return True
@@ -253,10 +295,20 @@ def gate_triggered(node, state: ExecutionState) -> bool:
     `bullish-ob`/`swing-low`/`atr` corriente arriba para la fórmula real de
     SL) -- esos outputs son casi siempre truthy (lista/dict no vacío) sin
     relación con si la señal de entrada disparó, y `_upstream_triggered`
-    (OR ciego) los confundiría con el gate real."""
+    (OR ciego) los confundiría con el gate real.
+
+    Igual que `_upstream_triggered`, una arista que viene de un gate booleano
+    se juzga por su PUERTO (`gate_edge_is_open`): colgar del puerto `false`
+    de un IF significa "dispara cuando dé False", no "dispara si su
+    resultado es truthy"."""
     for edge in node.incoming_edges.all():
         source_node = state.executed_nodes.get(edge.source_node_id)
         if source_node is not None and source_node.type_id in _STRUCTURE_DATA_TYPES:
+            continue
+        por_puerto = gate_edge_is_open(edge, state)
+        if por_puerto is not None:
+            if por_puerto:
+                return True
             continue
         upstream = state.node_outputs.get(edge.source_node_id)
         if upstream is not None and truthy_output(upstream.output):
@@ -292,6 +344,52 @@ def resolve_trade_side(state: ExecutionState) -> str:
         return "SELL" if fired_sides[0] == "short" else "BUY"
 
     return state.run.graph.strategy.side
+
+
+def resolve_order_side(node, state: ExecutionState) -> str:
+    """El lado de ESTA orden: lo que diga el nodo, y si no, lo inferido.
+
+    `resolve_trade_side` (arriba) adivina la dirección a partir de qué
+    `entry-condition` disparó, y cae a `Strategy.side` -- un campo estático
+    que se fijó al crear la estrategia -- cuando no hay ninguno. Eso deja el
+    lado de la orden implícito y dependiente de nodos que pueden ni existir
+    en el grafo: exactamente la ambigüedad que reportó el usuario ("¿cómo
+    sabe si va a ser long o short?").
+
+    Con `side` = "buy"/"sell" en el propio nodo, la orden dice lo que es y se
+    acabó la adivinanza. `side` = "auto" (por defecto) conserva el
+    comportamiento anterior intacto, así que ningún grafo existente cambia."""
+    configured = str(node.config.get("side") or "auto").strip().lower()
+    if configured in ("buy", "long"):
+        return "BUY"
+    if configured in ("sell", "short"):
+        return "SELL"
+    return resolve_trade_side(state)
+
+
+# `calc_quantity` exige 0 < percent < 1 ESTRICTO, así que "todo el capital"
+# no es representable: 0.99 es la aproximación que se usaba hardcodeada.
+MAX_SIZE_PERCENT = 0.99
+
+
+def resolve_order_percent(node, default_pct: float = 99.0) -> float:
+    """Qué fracción del capital arriesga esta orden, de su `size_pct`.
+
+    Antes era `FULL_POSITION_PERCENT` (0.99) hardcodeado en los dos nodos de
+    orden: CUALQUIER orden comprometía el 99% del capital de la estrategia,
+    sin forma de decir otra cosa desde el grafo. Para probar en una cuenta
+    real eso es justo lo que no se quiere.
+
+    Se recorta a `MAX_SIZE_PERCENT` en vez de reventar: un 100 escrito a mano
+    es una intención clarísima ("todo"), y hacer fallar la orden por el
+    límite abierto del intervalo sería un tecnicismo."""
+    try:
+        pct = float(node.config.get("size_pct", default_pct))
+    except (TypeError, ValueError):
+        pct = default_pct
+    if pct <= 0:
+        pct = default_pct
+    return min(pct / 100, MAX_SIZE_PERCENT)
 
 
 def json_safe(value):

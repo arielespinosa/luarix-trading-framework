@@ -127,6 +127,12 @@ class OrderRequest:
     side: Side
     quantity: float
     order_type: OrderType = OrderType.LIMIT
+    # "spot" | "futures". Qué mercado del broker recibe la orden. Antes no
+    # existía y TODO se colocaba en spot -- incluso con el grafo configurado
+    # en futuros, porque el selector solo llegaba a las consultas de cuenta
+    # (balance, órdenes) y no a la colocación. Default "spot" = comportamiento
+    # anterior intacto para cualquier llamador que no lo pase.
+    market: str = "spot"
     price: float | None = None
     stop_price: float | None = None
     time_in_force: TimeInForce | None = None

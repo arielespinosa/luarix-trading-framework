@@ -47,6 +47,9 @@ class BitunixBroker(Broker):
     _TYPE_MAP = {OrderType.MARKET: 1, OrderType.LIMIT: 2}
 
     def place_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        if order.market == "futures":
+            return self._place_futures_order(order)
+
         side = self._SIDE_MAP.get(order.side, 2)
         order_type = self._TYPE_MAP.get(order.order_type, 1)
         volume = str(order.quantity)
@@ -63,15 +66,55 @@ class BitunixBroker(Broker):
         order_id = str(data.get("orderId", ""))
         if not order_id:
             raise BitunixApiError(f"Bitunix aceptó la orden pero no devolvió `orderId`: {data!r}")
-        ack = OrderAck(
-            order_id=order_id,
+        return self._ack(order_id, order, data), []
+
+    @staticmethod
+    def _ack(order_id: str, order: OrderRequest, raw: dict) -> OrderAck:
+        """`OrderAck` con los campos que la clase REALMENTE tiene.
+
+        Todos los constructores de este broker pasaban `order_id=` y
+        `quantity=`, que no existen en `OrderAck` (sus campos son
+        `exchange_order_id`, `client_order_id`, `symbol`, `side`, `status`,
+        `oco_list_id`, `raw`). O sea que `place_order` reventaba con
+        `TypeError: unexpected keyword argument 'order_id'` en cuanto se
+        llamaba de verdad -- y como nadie lo llamaba (el motor colocaba
+        siempre contra el PaperBroker), el bug llevaba ahí desde que se
+        escribió. Está anotado en el comentario de cabecera de la clase para
+        `cancel_order`/`update_order`, que siguen igual."""
+        return OrderAck(
+            exchange_order_id=order_id,
+            client_order_id=order.client_order_id,
             symbol=order.symbol,
-            status=OrderStatus.NEW,
             side=order.side,
-            quantity=order.quantity,
+            status=OrderStatus.NEW,
+            raw=raw if isinstance(raw, dict) else {},
         )
-        fills = []
-        return ack, fills
+
+    def _place_futures_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        """Orden en el mercado de derivados.
+
+        El paquete `bitunix` no lo cubre (es solo spot), así que va por
+        `BitunixFuturesClient`. Los nombres de campo (`qty`, `side`,
+        `orderType`, `effect`, `tradeSide`) están verificados contra la API
+        real con un símbolo inválido, que la rechaza DESPUÉS de validar el
+        cuerpo -- así se confirmaron sin colocar nada.
+
+        ⚠ Modo COBERTURA: si la cuenta está en HEDGE (`positionMode`), una
+        venta NO reduce un largo abierto -- abre una posición corta
+        independiente que convive con él. El neteo automático solo ocurre en
+        ONE_WAY. `BitunixFuturesClient.place_order` consulta el modo real de
+        la cuenta y manda `tradeSide` solo cuando hace falta."""
+        data = self.account_data_provider.futures.place_order(
+            symbol=order.symbol,
+            side=order.side.value,
+            quantity=order.quantity,
+            price=order.price,
+            order_type=order.order_type.value,
+        )
+        order_id = str(data.get("orderId", "")) if isinstance(data, dict) else ""
+        if not order_id:
+            raise BitunixApiError(f"Bitunix aceptó la orden de futuros pero no devolvió `orderId`: {data!r}")
+        return self._ack(order_id, order, data), []
 
     def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
         raw = self.client.cancel_orders([{"orderId": order_id, "symbol": symbol}])

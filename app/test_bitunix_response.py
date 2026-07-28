@@ -138,13 +138,34 @@ class SpotOpenOrdersTests(unittest.TestCase):
         self.assertIsNone(p.client.cancelled)
 
 
+class _FakeFuturesTransport:
+    """Sustituye el transporte HTTP de `BitunixFuturesClient`, conservando su
+    logica de desempaquetado (`pending_orders`, `position_mode`...)."""
+
+    def __init__(self, payload):
+        self.payload = payload
+        self.enviado = None
+
+    def __call__(self, path, params=None, **kwargs):
+        self.enviado = (path, params)
+        return self.payload
+
+
 class FuturesOpenOrdersTests(unittest.TestCase):
     """Los futuros devuelven `{"total": "0", "orderList": [...]}` envuelto en
     el mismo sobre `code/msg/data` -- forma verificada contra la cuenta real."""
 
     def _con_respuesta(self, payload):
+        from app.brokers.bitunix_response import unwrap
+
         p = _provider()
-        p._signed_get = lambda path, params: payload
+        transporte = _FakeFuturesTransport(payload)
+        # Se parchea el GET crudo, no `pending_orders`: asi el test sigue
+        # ejercitando el desempaquetado real del `orderList`.
+        p.futures.get = lambda path, params=None, *, action, on_null=None: (
+            unwrap(transporte(path, params), action, on_null=on_null)
+            if on_null is not None else unwrap(transporte(path, params), action)
+        )
         return p
 
     def test_desenvuelve_orderlist(self):

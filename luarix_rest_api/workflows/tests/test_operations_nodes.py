@@ -198,7 +198,7 @@ class AccountContextTests(TestCase):
         self.assertEqual(broker.market_pedido, "futures")
 
 
-class OpenOrdersSymbolFilterTests(TestCase):
+class OpenOrdersScopedToStrategySymbolTests(TestCase):
     def _state_con_pendientes(self, *orders):
         return _state(broker=_FakeBroker(EngineState(pending_orders=list(orders))))
 
@@ -208,17 +208,22 @@ class OpenOrdersSymbolFilterTests(TestCase):
             price=Decimal("100"), status=OrderStatus.NEW, order_id=order_id,
         )
 
-    def test_sin_symbol_devuelve_todos_los_pares(self):
+    def test_solo_devuelve_el_par_de_la_estrategia(self):
+        # El par NO es parametro del nodo: sale de la estrategia. Una
+        # estrategia opera un simbolo, y ver las ordenes de otro par no
+        # responde a ninguna pregunta que su grafo se haga.
         node = FakeNode(incoming_edges=[_paper_subnode_edge()])
         result = OpenOrdersExecutor().execute(
             node, self._state_con_pendientes(self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)))
-        self.assertEqual({o["symbol"] for o in result.output}, {"BTCUSDT", "BNBUSDT"})
+        self.assertEqual([o["symbol"] for o in result.output], ["BTCUSDT"])
 
-    def test_con_symbol_acota(self):
+    def test_un_symbol_en_la_config_ya_no_se_mira(self):
+        # Residuo de la version anterior: si quedo escrito en algun grafo, se
+        # ignora en vez de acotar a un par ajeno a la estrategia.
         node = FakeNode({"symbol": "bnbusdt"}, incoming_edges=[_paper_subnode_edge()])
         result = OpenOrdersExecutor().execute(
             node, self._state_con_pendientes(self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)))
-        self.assertEqual([o["symbol"] for o in result.output], ["BNBUSDT"])
+        self.assertEqual([o["symbol"] for o in result.output], ["BTCUSDT"])
 
 
 class CancelOrdersExecutorTests(TestCase):
@@ -227,3 +232,237 @@ class CancelOrdersExecutorTests(TestCase):
         # entrada el nodo no debe tocar el broker.
         node = FakeNode(incoming_edges=[_paper_subnode_edge()])
         self.assertIsNone(CancelOrdersExecutor().execute(node, _state()).output)
+
+
+class OrderSideAndSizeTests(TestCase):
+    """`side` y `size_pct` en los nodos de orden -- antes ambos implicitos."""
+
+    def test_side_explicito_gana(self):
+        from workflows.execution.nodes._shared import resolve_order_side
+        self.assertEqual(resolve_order_side(FakeNode({"side": "sell"}), _state()), "SELL")
+        self.assertEqual(resolve_order_side(FakeNode({"side": "buy"}), _state()), "BUY")
+        # Sinonimos del vocabulario de la estrategia.
+        self.assertEqual(resolve_order_side(FakeNode({"side": "short"}), _state()), "SELL")
+        self.assertEqual(resolve_order_side(FakeNode({"side": "long"}), _state()), "BUY")
+
+    def test_auto_delega_en_la_deduccion_de_siempre(self):
+        from workflows.execution.nodes._shared import resolve_order_side
+        from workflows.tests._fakes import FakeGraph
+
+        class FakeStrategy:
+            side = "SELL"
+
+        state = ExecutionState(tick=None, df=None, node_outputs={},
+                               run=FakeRun(graph=FakeGraph(strategy=FakeStrategy())))
+        # Sin `entry-condition` que haya disparado, cae al lado estatico de
+        # la estrategia -- comportamiento previo, intacto.
+        self.assertEqual(resolve_order_side(FakeNode(), state), "SELL")
+        self.assertEqual(resolve_order_side(FakeNode({"side": "auto"}), state), "SELL")
+
+    def test_size_pct_se_convierte_a_fraccion(self):
+        from workflows.execution.nodes._shared import resolve_order_percent
+        self.assertAlmostEqual(resolve_order_percent(FakeNode({"size_pct": 10})), 0.10)
+        self.assertAlmostEqual(resolve_order_percent(FakeNode({"size_pct": "2.5"})), 0.025)
+
+    def test_size_pct_por_defecto_conserva_el_99_de_antes(self):
+        from workflows.execution.nodes._shared import resolve_order_percent
+        self.assertAlmostEqual(resolve_order_percent(FakeNode()), 0.99)
+
+    def test_size_pct_se_recorta_en_vez_de_reventar(self):
+        # `calc_quantity` exige 0 < percent < 1 ESTRICTO: un 100 escrito a
+        # mano haria fallar la orden por un tecnicismo del intervalo abierto.
+        from workflows.execution.nodes._shared import resolve_order_percent
+        self.assertAlmostEqual(resolve_order_percent(FakeNode({"size_pct": 100})), 0.99)
+        self.assertAlmostEqual(resolve_order_percent(FakeNode({"size_pct": 0})), 0.99)
+        self.assertAlmostEqual(resolve_order_percent(FakeNode({"size_pct": "basura"})), 0.99)
+
+
+class _FakeType:
+    """Un NodeDefinition minimo: solo `outputs`, que es lo que mira
+    `gate_edge_is_open` para saber si el upstream es un gate de dos puertos."""
+
+    def __init__(self, outputs):
+        self.outputs = outputs
+
+
+class _FakeGateNode:
+    def __init__(self, type_id="if", outputs=None):
+        self.type_id = type_id
+        self.type = _FakeType(outputs or [{"id": "true"}, {"id": "false"}])
+
+
+class GateBranchTests(TestCase):
+    """Una arista que sale de un IF se juzga por su PUERTO, no por la
+    truthiness del resultado.
+
+    Sin esto, un nodo colgado del puerto `false` de un IF que da False
+    quedaba en la rama abierta (el motor no lo poda, correctamente) pero
+    `gate_triggered` leia ese False y no disparaba: la rama `false` no
+    ejecutaba NADA, nunca. Con un limit-order ahi colgado, la orden no se
+    colocaba jamas aunque el log dijera que el nodo corrio bien."""
+
+    def _state_con_if(self, resultado):
+        from workflows.execution.types import NodeExecutionResult
+        state = _state()
+        state.executed_nodes[1] = _FakeGateNode()
+        state.node_outputs[1] = NodeExecutionResult(output={"result": resultado, "conditions": []})
+        return state
+
+    def _nodo_en_puerto(self, source_port):
+        return FakeNode(incoming_edges=[
+            FakeEdge(source_node_id=1, client_id="node_9", target_port="in",
+                     source_port=source_port, type_id="if"),
+        ])
+
+    def test_puerto_false_dispara_cuando_el_if_da_false(self):
+        from workflows.execution.nodes._shared import gate_triggered
+        self.assertTrue(gate_triggered(self._nodo_en_puerto("false"), self._state_con_if(False)))
+
+    def test_puerto_false_no_dispara_cuando_el_if_da_true(self):
+        from workflows.execution.nodes._shared import gate_triggered
+        self.assertFalse(gate_triggered(self._nodo_en_puerto("false"), self._state_con_if(True)))
+
+    def test_puerto_true_dispara_cuando_el_if_da_true(self):
+        from workflows.execution.nodes._shared import gate_triggered
+        self.assertTrue(gate_triggered(self._nodo_en_puerto("true"), self._state_con_if(True)))
+
+    def test_puerto_true_no_dispara_cuando_el_if_da_false(self):
+        from workflows.execution.nodes._shared import gate_triggered
+        self.assertFalse(gate_triggered(self._nodo_en_puerto("true"), self._state_con_if(False)))
+
+    def test_upstream_triggered_sigue_el_mismo_criterio(self):
+        from workflows.execution.nodes._shared import _upstream_triggered
+        self.assertTrue(_upstream_triggered(self._nodo_en_puerto("false"), self._state_con_if(False)))
+        self.assertFalse(_upstream_triggered(self._nodo_en_puerto("true"), self._state_con_if(False)))
+
+    def test_un_upstream_normal_sigue_juzgandose_por_truthiness(self):
+        # Solo las aristas que salen de un gate de dos puertos cambian de
+        # criterio; el resto del grafo no se entera.
+        from workflows.execution.nodes._shared import gate_triggered
+        from workflows.execution.types import NodeExecutionResult
+        state = _state()
+        state.executed_nodes[1] = _FakeGateNode(type_id="rsi", outputs=[{"id": "out"}])
+        state.node_outputs[1] = NodeExecutionResult(output={"rsi": 71.0})
+        node = FakeNode(incoming_edges=[
+            FakeEdge(source_node_id=1, client_id="rsi", target_port="in", source_port="out", type_id="rsi"),
+        ])
+        self.assertTrue(gate_triggered(node, state))
+
+
+class OrderMarketRoutingTests(TestCase):
+    """La orden viaja con el mercado del sub-nodo Broker.
+
+    Antes `OrderRequest` no tenia el campo y TODO se colocaba en spot,
+    incluso con el grafo configurado en futuros: el selector solo llegaba a
+    las consultas de cuenta, no a la colocacion."""
+
+    class _RecordingBroker:
+        def __init__(self):
+            self.recibida = None
+
+        def get_balance(self, market="spot"):
+            return {}
+
+        def place_order(self, order):
+            self.recibida = order
+            class _Ack:
+                exchange_order_id = "42"
+            return _Ack(), []
+
+    def _state_con_estrategia(self, broker):
+        from workflows.tests._fakes import FakeGraph
+
+        class FakeStrategy:
+            side = "BUY"
+            capital = 10000.0
+            symbol_id = "BTCUSDT"
+
+        class FakeTick:
+            close = 63000.0
+
+        return ExecutionState(tick=FakeTick(), df=None, node_outputs={}, broker=broker,
+                              run=FakeRun(graph=FakeGraph(strategy=FakeStrategy())))
+
+    def _nodo(self, market, config=None):
+        edge = FakeEdge(source_node_id=1, client_id="broker", target_port="broker",
+                        type_id="paperbroker", node_kind="subnode", config={"market": market})
+        return FakeNode(config=config, incoming_edges=[edge])
+
+    def test_limit_order_hereda_futuros(self):
+        from workflows.execution.nodes.execution import LimitOrderExecutor
+        from workflows.execution.types import NodeExecutionResult
+        broker = self._RecordingBroker()
+        state = self._state_con_estrategia(broker)
+        node = self._nodo("futures", {"side": "buy", "price": "50000", "size_pct": 1})
+        # Una compuerta abierta cualquiera para que dispare.
+        state.executed_nodes[9] = type("N", (), {"type_id": "rsi", "type": type("T", (), {"outputs": [{"id": "out"}]})()})()
+        state.node_outputs[9] = NodeExecutionResult(output={"rsi": 70})
+        node.incoming_edges._edges.append(
+            FakeEdge(source_node_id=9, client_id="rsi", target_port="in", source_port="out", type_id="rsi"))
+
+        result = LimitOrderExecutor().execute(node, state)
+        self.assertEqual(broker.recibida.market, "futures")
+        self.assertEqual(broker.recibida.side.value, "BUY")
+        self.assertEqual(broker.recibida.price, 50000.0)
+        # 1% de los 10.000 de capital de la estrategia, a 50.000 -> 0.002
+        self.assertAlmostEqual(broker.recibida.quantity, 0.002)
+        self.assertEqual(result.output["market"], "futures")
+
+    def test_spot_por_defecto(self):
+        from app.core.models.orders import OrderRequest
+        from app.core.models.signals import Side
+        # Cualquier llamador que no pase `market` sigue yendo a spot.
+        o = OrderRequest(symbol="BTCUSDT", side=Side.BUY, quantity=1.0)
+        self.assertEqual(o.market, "spot")
+
+
+class ExecutionBrokerRoutingTests(TestCase):
+    """A DONDE va la orden. Antes iba SIEMPRE a `state.broker` (el
+    simulador), dijera lo que dijera el sub-nodo Broker: el sintoma era un
+    `exchange_order_id: "1"` -- el contador del PaperBroker -- en un log que
+    por lo demas parecia correcto."""
+
+    class _Simulador:
+        def get_balance(self, market="spot"):
+            return {}
+
+    class _Real:
+        def get_balance(self, market="spot"):
+            return {}
+
+    def _state(self, run_mode="manual", broker=None):
+        from workflows.tests._fakes import FakeGraph
+        run = FakeRun(graph=FakeGraph())
+        run.run_mode = run_mode
+        return ExecutionState(tick=None, df=None, node_outputs={}, broker=broker, run=run)
+
+    def test_backtest_nunca_sale_al_exchange(self):
+        # Innegociable: un grafo de backtest tiene una cuenta real cableada
+        # (es de donde saca las velas). Sin esta guarda, correr el backtest
+        # dispararia ordenes reales por cada vela del historico.
+        from workflows.execution.nodes.execution import _execution_broker
+        simulador = self._Simulador()
+        node = FakeNode(incoming_edges=[
+            FakeEdge(source_node_id=1, client_id="broker", target_port="broker",
+                     type_id="bitunix", node_kind="subnode", config={"market": "futures"}),
+        ])
+        broker, market = _execution_broker(node, self._state("backtest", simulador))
+        self.assertIs(broker, simulador)
+        self.assertEqual(market, "spot")
+
+    def test_con_paperbroker_va_al_simulador(self):
+        from workflows.execution.nodes.execution import _execution_broker
+        simulador = self._Simulador()
+        node = FakeNode(incoming_edges=[
+            FakeEdge(source_node_id=1, client_id="broker", target_port="broker",
+                     type_id="paperbroker", node_kind="subnode", config={"market": "futures"}),
+        ])
+        broker, market = _execution_broker(node, self._state("manual", simulador))
+        self.assertIs(broker, simulador)
+        self.assertEqual(market, "futures")
+
+    def test_sin_subnodo_va_al_simulador(self):
+        from workflows.execution.nodes.execution import _execution_broker
+        simulador = self._Simulador()
+        broker, _ = _execution_broker(FakeNode(), self._state("manual", simulador))
+        self.assertIs(broker, simulador)

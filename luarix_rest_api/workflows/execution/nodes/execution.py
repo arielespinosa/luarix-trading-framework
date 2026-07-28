@@ -11,6 +11,8 @@ from workflows.execution.nodes._shared import (
     find_entry_order_ids,
     gate_triggered,
     latest_record,
+    resolve_order_percent,
+    resolve_order_side,
     resolve_trade_side,
     upstream_output_by_type,
 )
@@ -97,9 +99,14 @@ def _compute_exit_level(node, state: ExecutionState, direction: int, cfg: dict |
 
 @register_executor
 class MarketOrderExecutor(NodeExecutor):
-    """Sin params funcionales en el catálogo — el lado sale de
-    `resolve_trade_side` (el `entry-condition` que disparó esta pasada, si
-    hay exactamente uno; si no, cae a `Strategy.side`, ver `_shared.py`)."""
+    """Orden a mercado.
+
+    `side`: "buy"/"sell" lo fija en el nodo; "auto" (por defecto) lo deduce
+    del `entry-condition` que haya disparado y, si no hay ninguno, del
+    `Strategy.side` estático -- ver `resolve_order_side`.
+
+    `size_pct`: qué porcentaje del capital compromete (99 por defecto, que
+    era el valor hardcodeado de antes)."""
 
     type_key = "market-order"
 
@@ -108,20 +115,21 @@ class MarketOrderExecutor(NodeExecutor):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
-        side = resolve_trade_side(state)
+        side = resolve_order_side(node, state)
         price = float(state.tick.close)
-        quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
+        quantity = calc_quantity(price, strategy.capital, resolve_order_percent(node))
         # PaperBroker.place_order() siempre crea una orden LIMIT internamente
         # (ver app/brokers/paper.py) — hay que pasar price explícito o
         # _filled() rompe con order.price=None.
+        broker, market = _execution_broker(node, state)
         order = OrderRequest(
             symbol=strategy.symbol_id, side=Side(side), quantity=quantity,
-            order_type=OrderType.MARKET, price=price,
+            order_type=OrderType.MARKET, price=price, market=market,
         )
-        ack, _ = state.broker.place_order(order)
+        ack, _ = broker.place_order(order)
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
-            "price": price,
+            "price": price, "market": market,
         })
 
 
@@ -169,7 +177,14 @@ class LimitOrderExecutor(NodeExecutor):
     tomado la lista de OBs (no vacía casi siempre) como señal de disparo.
     `gate_triggered` ignora los tipos de referencia de estructura, así que
     solo dispara la señal de verdad. Mismo criterio que stop-loss/take-profit
-    /tranche-entry, que ya recibían estructura además de su gate."""
+    /tranche-entry, que ya recibían estructura además de su gate.
+
+    `side`: "buy"/"sell" lo fija en el nodo; "auto" (por defecto) lo deduce
+    del `entry-condition` que haya disparado y, si no, del `Strategy.side`
+    estático -- ver `resolve_order_side`.
+
+    `size_pct`: qué porcentaje del capital compromete (99 por defecto, que
+    era el valor hardcodeado de antes)."""
 
     type_key = "limit-order"
 
@@ -178,17 +193,21 @@ class LimitOrderExecutor(NodeExecutor):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
-        side = resolve_trade_side(state)
+        side = resolve_order_side(node, state)
         price = _resolve_price(node, state)
-        quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
+        quantity = calc_quantity(price, strategy.capital, resolve_order_percent(node))
+        # El broker Y el mercado salen del sub-nodo de conexión, igual que
+        # en Balance / Open Orders: si el grafo dice Bitunix futuros, la orden
+        # va a Bitunix futuros -- no al simulador.
+        broker, market = _execution_broker(node, state)
         order = OrderRequest(
             symbol=strategy.symbol_id, side=Side(side), quantity=quantity,
-            order_type=OrderType.LIMIT, price=price,
+            order_type=OrderType.LIMIT, price=price, market=market,
         )
-        ack, _ = state.broker.place_order(order)
+        ack, _ = broker.place_order(order)
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
-            "price": price,
+            "price": price, "market": market,
         })
 
 
@@ -305,6 +324,12 @@ class TrancheEntryExecutor(NodeExecutor):
         if isinstance(percents, str):  # catálogo lo expone como texto "30,40,30" (sin tipo param de lista)
             percents = [float(p) for p in percents.split(",")]
 
+        # A DIFERENCIA de market-order/limit-order, este nodo sigue colocando
+        # contra `state.broker` (el simulador) a propósito: todo su ciclo de
+        # vida depende del OCO del PaperBroker (`_tranche_groups`, la
+        # cancelación de tramos hermanos en `execution_report_bridge`), y
+        # Bitunix ni siquiera implementa `place_oco_order`. Llevarlo al
+        # exchange real es una pieza aparte.
         order_ids, quantities = [], []
         for price, percent in zip(prices, percents):
             quantity = calc_quantity(price, strategy.capital, (percent / 100) * FULL_POSITION_PERCENT)
@@ -444,15 +469,45 @@ def _account_context(node, state: ExecutionState):
     return f"{account.broker_id}:{account.name} ({market})", market, instantiate_broker(account)
 
 
-def _symbol_filter(node, state: ExecutionState) -> str | None:
-    """El par al que se acotan las órdenes, o `None` para "todos".
+def _execution_broker(node, state: ExecutionState):
+    """`(broker, market)` que RECIBE la orden.
 
-    Se acepta tanto `BTCUSDT` como `btcusdt`. Vacío = todos los pares, que
-    es lo que hacen Binance (spot y futuros) y los futuros de Bitunix. El
-    spot de Bitunix NO lo soporta y levanta un error que lo explica -- ver
-    `BitunixAccountDataProvider._spot_open_orders`."""
-    raw = str(node.config.get("symbol") or "").strip().upper()
-    return raw or None
+    Hasta ahora los nodos de orden colocaban siempre contra `state.broker`,
+    que es el PaperBroker que crean `node_execution.py` / `dispatch.py` /
+    el runner de backtest. Daba igual lo que dijera el sub-nodo Broker: la
+    orden nunca salía de la máquina. El síntoma era un
+    `exchange_order_id: "1"` -- el contador del simulador -- en un log que
+    por lo demás parecía correcto.
+
+    Ahora la orden va al mismo sitio del que Balance y Open Orders leen: si
+    hay un sub-nodo Bitunix/Binance real, al exchange; si hay un
+    `paperbroker` o no hay ninguno, al simulador.
+
+    ⚠ EXCEPCIÓN INNEGOCIABLE: un backtest jamás coloca en el exchange, por
+    mucho que su grafo tenga una cuenta real cableada (la tiene: es de donde
+    saca las velas). Sin esta guarda, correr un backtest sobre el grafo de
+    producción dispararía órdenes reales por cada vela del histórico.
+    """
+    from workflows.models import WorkflowRunMode
+
+    if state.run.run_mode == WorkflowRunMode.BACKTEST:
+        return state.broker, "spot"
+
+    _source, market, broker = _account_context(node, state)
+    return (broker if broker is not None else state.broker), market
+
+
+def _strategy_symbol(state: ExecutionState) -> str:
+    """El par de la estrategia. NO es un parámetro de los nodos.
+
+    Fue parámetro durante media hora y estaba de más: una estrategia opera
+    UN símbolo, así que ver o cancelar las órdenes de otro par no significa
+    nada dentro de su grafo. Peor: obligaba a repetir "BTCUSDT" en cada
+    nodo y a mantenerlo sincronizado a mano con la estrategia.
+
+    Como efecto lateral desaparece la asimetría del spot de Bitunix, cuyo
+    endpoint de pendientes exige un símbolo: ahora siempre lo hay."""
+    return state.run.graph.strategy.symbol_id
 
 
 @register_executor
@@ -542,7 +597,7 @@ class OpenOrdersExecutor(NodeExecutor):
         if broker is None:
             return NodeExecutionResult(output=[])
 
-        symbol = _symbol_filter(node, state)
+        symbol = _strategy_symbol(state)
         if source == "paper":
             return NodeExecutionResult(output=_paper_pending_orders(broker, symbol))
 
@@ -583,7 +638,7 @@ class CancelOrdersExecutor(NodeExecutor):
         if broker is None:
             return NodeExecutionResult(output={"cancelled": [], "count": 0, "source": None})
 
-        symbol = _symbol_filter(node, state)
+        symbol = _strategy_symbol(state)
         if source == "paper":
             pendientes = _paper_pending_orders(broker, symbol)
             for order in pendientes:
