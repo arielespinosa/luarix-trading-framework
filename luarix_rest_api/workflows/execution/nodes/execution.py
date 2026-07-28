@@ -375,6 +375,106 @@ class OpenPositionsExecutor(NodeExecutor):
         return NodeExecutionResult(output=positions)
 
 
+def _balance_source(node, state: ExecutionState):
+    """`(etiqueta, dict asset->cantidad)` de la cuenta que le toca a ESTE nodo.
+
+    Escalera de resolución, de lo más específico a lo más general:
+
+    1. El sub-nodo Broker enchufado al slot `broker` de este mismo nodo. Si
+       es `paperbroker` no hay cuenta real que resolver -- se lee el
+       PaperBroker de la corrida, igual que hace `node_execution.py` al
+       interceptarlo antes de buscar una `BrokerAccount`.
+    2. `graph.data_broker_account`, que es lo único que existía antes de que
+       hubiera sub-nodos... pero OJO: ese campo solo se llena al hacer
+       deploy, así que en un grafo en draft siempre es `None`.
+    3. El sub-nodo Broker del On Candle del grafo. Este es el caso normal en
+       draft y el que evita tener que tirar un segundo cable desde el mismo
+       nodo Bitunix hasta el Balance: si el trigger ya sabe de qué cuenta
+       lee, el Balance hereda esa misma. Mismo fallback que
+       `compile.py::_get_candles_account` usa para los `get-candles`.
+    4. El PaperBroker de la corrida (`{"USDT": capital}`) -- respuesta
+       honesta cuando no hay ninguna cuenta real en juego, y lo que hace que
+       el nodo siga sirviendo en backtest.
+
+    Los dos imports van adentro y no arriba porque `live_manager` importa
+    `dispatch` -> `engine` -> este mismo paquete `nodes`: a nivel de módulo
+    el ciclo revienta en cuanto algo importa `live_manager` primero (el
+    gestor de feeds en vivo lo hace al arrancar). Mismo patrón que
+    `_shared.py::resolve_df` con `get_history`.
+    """
+    from marketdata.services import instantiate_broker
+    from workflows.execution.live_manager import (
+        connected_broker_subnode,
+        resolve_broker_account_for_on_candle,
+    )
+
+    subnode = connected_broker_subnode(node)
+    if subnode is not None and subnode.type_id == "paperbroker":
+        return "paper", (state.broker.get_balance() if state.broker is not None else {})
+
+    graph = state.run.graph
+    account = resolve_broker_account_for_on_candle(node, graph)
+    if account is None:
+        for trigger in graph.nodes.filter(type_id="on-candle"):
+            account = resolve_broker_account_for_on_candle(trigger, graph)
+            if account is not None:
+                break
+
+    if account is None:
+        return "paper", (state.broker.get_balance() if state.broker is not None else {})
+
+    # Sin try/except a propósito: si las credenciales están mal, la IP no
+    # está en la whitelist o el broker no responde, se propaga y el motor
+    # marca el nodo FAILED con el motivo real visible en el tab Logs. Con un
+    # `[]` en silencio la causa más común de fallo (credenciales) sería
+    # indistinguible de "la cuenta está vacía". Si en un grafo concreto
+    # interesa que un Balance roto no corte la pasada, para eso está el
+    # `On Error = Continue` del propio nodo (`NodeErrorPolicy`).
+    return f"{account.broker_id}:{account.name}", instantiate_broker(account).get_balance()
+
+
+@register_executor
+class BalanceExecutor(NodeExecutor):
+    """Saldos de la cuenta, como lista de `{asset, amount, source}`.
+
+    `AccountDataProvider.get_balance()` devuelve `dict[str, float]` en todos
+    los brokers, pero con matices por proveedor que conviene tener presentes:
+    Bitunix informa el saldo DISPONIBLE (`available`), Binance la suma de
+    libre + bloqueado. Por eso la clave se llama `amount` y no `free`: es lo
+    único que las dos implementaciones garantizan.
+
+    Params:
+      `asset` -- filtra a un solo activo (ej. "USDT"). Vacío = todos. Además
+        de acortar la lista, es lo que hace utilizable el nodo dentro de una
+        expresión: sobre una lista, `{{ $node["bal"].json.amount }}` resuelve
+        el ÚLTIMO registro, así que solo es predecible cuando queda uno.
+      `include_zero` -- por defecto se ocultan los saldos en cero; Binance
+        devuelve cientos de activos vacíos y ahogan la salida.
+
+    Orden descendente por cantidad: lo que más pesa, primero.
+    """
+
+    type_key = "balance"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        source, raw = _balance_source(node, state)
+
+        asset_filter = str(node.config.get("asset") or "").strip().upper()
+        include_zero = bool(node.config.get("include_zero", False))
+
+        balances = []
+        for asset, amount in (raw or {}).items():
+            if asset_filter and str(asset).upper() != asset_filter:
+                continue
+            amount = float(amount)
+            if amount == 0 and not include_zero:
+                continue
+            balances.append({"asset": asset, "amount": amount, "source": source})
+
+        balances.sort(key=lambda row: row["amount"], reverse=True)
+        return NodeExecutionResult(output=balances)
+
+
 @register_executor
 class OpenOrdersExecutor(NodeExecutor):
     """Órdenes PENDIENTES (no llenadas, excluyendo piernas OCO) -- mismo
