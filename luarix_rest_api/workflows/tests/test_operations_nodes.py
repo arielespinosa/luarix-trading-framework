@@ -8,9 +8,9 @@ from decimal import Decimal
 from unittest import TestCase
 
 from app.brokers.paper import EngineState, OrderSide, OrderStatus, OrderType, PaperOCO, PaperOrder
-from workflows.execution.nodes.execution import OpenOrdersExecutor, OpenPositionsExecutor
+from workflows.execution.nodes.execution import BalanceExecutor, OpenOrdersExecutor, OpenPositionsExecutor
 from workflows.execution.types import ExecutionState
-from workflows.tests._fakes import FakeNode, FakeRun
+from workflows.tests._fakes import FakeEdge, FakeNode, FakeRun
 
 
 class _FakeBroker:
@@ -94,3 +94,59 @@ class OpenOrdersExecutorTests(TestCase):
         engine_state = EngineState(pending_orders=[leg])
         result = OpenOrdersExecutor().execute(FakeNode(), _state(broker=_FakeBroker(engine_state)))
         self.assertEqual(result.output, [])
+
+
+class _FakeBalanceBroker:
+    """Solo lo que `BalanceExecutor` le pide a un broker: `get_balance()`.
+    Suficiente para el camino `paperbroker` (que lee `state.broker`) sin
+    tocar ninguna API real."""
+
+    def __init__(self, balances):
+        self._balances = balances
+
+    def get_balance(self):
+        return self._balances
+
+
+def _node_with_paper_broker(config=None):
+    """Un nodo Balance con un sub-nodo `paperbroker` colgado de su slot
+    `broker` -- el camino que NO necesita `BrokerAccount` ni ORM."""
+    edge = FakeEdge(source_node_id=1, client_id="broker", target_port="broker",
+                    type_id="paperbroker", node_kind="subnode")
+    return FakeNode(config=config, incoming_edges=[edge])
+
+
+class BalanceExecutorTests(TestCase):
+    def test_paperbroker_subnode_reads_the_run_broker(self):
+        node = _node_with_paper_broker()
+        result = BalanceExecutor().execute(node, _state(broker=_FakeBalanceBroker({"USDT": 10000.0})))
+        self.assertEqual(result.output, [{"asset": "USDT", "amount": 10000.0, "source": "paper"}])
+
+    def test_zero_balances_hidden_by_default(self):
+        node = _node_with_paper_broker()
+        broker = _FakeBalanceBroker({"USDT": 500.0, "DOGE": 0.0, "BTC": 0.0})
+        self.assertEqual([r["asset"] for r in BalanceExecutor().execute(node, _state(broker=broker)).output], ["USDT"])
+
+    def test_include_zero_keeps_them(self):
+        node = _node_with_paper_broker({"include_zero": True})
+        broker = _FakeBalanceBroker({"USDT": 500.0, "DOGE": 0.0})
+        self.assertEqual(len(BalanceExecutor().execute(node, _state(broker=broker)).output), 2)
+
+    def test_sorted_by_amount_descending(self):
+        node = _node_with_paper_broker()
+        broker = _FakeBalanceBroker({"BNB": 5.0, "USDT": 900.0, "BTC": 120.0})
+        result = BalanceExecutor().execute(node, _state(broker=broker))
+        self.assertEqual([r["asset"] for r in result.output], ["USDT", "BTC", "BNB"])
+
+    def test_asset_filter_is_case_insensitive_and_leaves_one_record(self):
+        # Un solo registro es lo que hace predecible
+        # `{{ $node["balance"].json.amount }}`: sobre una lista, el resolutor
+        # de expresiones devuelve el ULTIMO elemento.
+        node = _node_with_paper_broker({"asset": " usdt "})
+        broker = _FakeBalanceBroker({"USDT": 900.0, "BTC": 120.0})
+        result = BalanceExecutor().execute(node, _state(broker=broker))
+        self.assertEqual(result.output, [{"asset": "USDT", "amount": 900.0, "source": "paper"}])
+
+    def test_no_broker_at_all_returns_empty_list(self):
+        node = _node_with_paper_broker()
+        self.assertEqual(BalanceExecutor().execute(node, _state(broker=None)).output, [])

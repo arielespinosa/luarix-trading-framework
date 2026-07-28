@@ -7346,7 +7346,20 @@
       "icon": "Wallet01Icon",
       "description": "Balance total de la cuenta.",
       "summary_key": "",
-      "inputs": [],
+      "inputs": [
+        {
+          "id": "in",
+          "label": "Input",
+          "data_type": "any"
+        },
+        {
+          "id": "broker",
+          "label": "Broker",
+          "data_type": "broker",
+          "is_subnode_slot": true,
+          "required": false
+        }
+      ],
       "outputs": [
         {
           "id": "out",
@@ -7354,9 +7367,23 @@
           "data_type": "series"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "asset",
+          "label": "Asset",
+          "type": "text",
+          "default": "",
+          "hint": "Vacio = todos los activos. Con un activo concreto (ej. USDT) queda un solo registro, que es lo que hace predecible una expresion como {{ $node[\"balance\"].json.amount }}."
+        },
+        {
+          "key": "include_zero",
+          "label": "Include zero balances",
+          "type": "switch",
+          "default": false
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "label_template": ""
     }
   },
