@@ -37,8 +37,8 @@ class BitunixBroker(Broker):
     def get_order_book(self, symbol: str, limit: int = 20) -> dict:
         return self.market_data_provider.get_order_book(symbol, limit)
 
-    def get_balance(self) -> dict[str, float]:
-        return self.account_data_provider.get_balance()
+    def get_balance(self, market: str = "spot") -> dict[str, float]:
+        return self.account_data_provider.get_balance(market)
 
     def get_ticker(self, symbol: str) -> float:
         return self.market_data_provider.get_last_price(symbol)

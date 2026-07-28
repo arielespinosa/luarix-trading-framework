@@ -339,7 +339,9 @@ class PaperBroker(Broker):
     def get_order_book(self, symbol: str, limit: int = 20) -> dict:
         return {}
 
-    def get_balance(self) -> dict[str, float]:
+    def get_balance(self, market: str = "spot") -> dict[str, float]:
+        # `market` se ignora: el broker simulado tiene una sola bolsa de
+        # capital, no cuentas separadas de spot y futuros.
         return {"USDT": self._balance}
 
     def get_positions(self) -> dict:

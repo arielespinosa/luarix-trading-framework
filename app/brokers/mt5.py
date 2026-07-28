@@ -65,7 +65,8 @@ class MT5Broker(Broker):
 
     # ── Account ────────────────────────────────────────────────────────────
 
-    def get_balance(self) -> dict[str, float]:
+    def get_balance(self, market: str = "spot") -> dict[str, float]:
+        # `market` se ignora: MT5 expone una única cuenta.
         info = mt5.account_info()
         if info is None:
             return {"USDT": 0.0}

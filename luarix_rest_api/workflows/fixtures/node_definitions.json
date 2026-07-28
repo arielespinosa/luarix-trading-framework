@@ -432,7 +432,12 @@
       {
         "id": "out",
         "label": "Output",
-        "data_type": "series"
+        "data_type": "series",
+        "fields": [
+          {"key": "asset", "type": "string", "description": "Activo (ej. USDT, BTC)"},
+          {"key": "amount", "type": "number", "description": "Saldo disponible"},
+          {"key": "source", "type": "string", "description": "Origen del saldo (paper, exchange:account)"}
+        ]
       }
     ],
     "params": [
@@ -769,6 +774,16 @@
         "label": "Account",
         "default": "",
         "dynamic_options": "brokerAccountsForProvider"
+      },
+      {
+        "key": "market",
+        "type": "select",
+        "label": "Market",
+        "default": "spot",
+        "options": [
+          {"label": "Spot", "value": "spot"},
+          {"label": "Futures", "value": "futures"}
+        ]
       }
     ],
     "dynamic_inputs": null,
@@ -803,6 +818,16 @@
         "label": "Account",
         "default": "",
         "dynamic_options": "brokerAccountsForProvider"
+      },
+      {
+        "key": "market",
+        "type": "select",
+        "label": "Market",
+        "default": "spot",
+        "options": [
+          {"label": "Spot", "value": "spot"},
+          {"label": "Futures", "value": "futures"}
+        ]
       }
     ],
     "dynamic_inputs": null,
@@ -8455,7 +8480,18 @@
       {
         "id": "out",
         "label": "Output",
-        "data_type": "series"
+        "data_type": "series",
+        "fields": [
+          {"key": "order_id", "type": "string", "description": "ID de la orden"},
+          {"key": "client_order_id", "type": "string", "description": "ID de orden asignado por el cliente"},
+          {"key": "symbol", "type": "string", "description": "Símbolo del par (ej. BTCUSDT)"},
+          {"key": "side", "type": "string", "description": "buy o sell"},
+          {"key": "type", "type": "string", "description": "Tipo de orden (limit, market, stop_loss, take_profit)"},
+          {"key": "quantity", "type": "number", "description": "Cantidad"},
+          {"key": "price", "type": "number", "description": "Precio límite"},
+          {"key": "stop_price", "type": "number", "description": "Precio de activación (stop)"},
+          {"key": "status", "type": "string", "description": "Estado (pending, filled, cancelled, expired)"}
+        ]
       }
     ],
     "params": [],
@@ -8487,7 +8523,16 @@
       {
         "id": "out",
         "label": "Output",
-        "data_type": "series"
+        "data_type": "series",
+        "fields": [
+          {"key": "entry_id", "type": "string", "description": "ID de la entrada"},
+          {"key": "symbol", "type": "string", "description": "Símbolo del par"},
+          {"key": "direction", "type": "string", "description": "LONG o SHORT"},
+          {"key": "quantity", "type": "number", "description": "Cantidad"},
+          {"key": "fill_price", "type": "number", "description": "Precio de entrada"},
+          {"key": "tp_price", "type": "number", "description": "Precio de take profit"},
+          {"key": "sl_price", "type": "number", "description": "Precio de stop loss"}
+        ]
       }
     ],
     "params": [],
@@ -8555,6 +8600,16 @@
         "type": "date",
         "label": "Start date",
         "default": ""
+      },
+      {
+        "key": "market",
+        "type": "select",
+        "label": "Market",
+        "default": "spot",
+        "options": [
+          {"label": "Spot", "value": "spot"},
+          {"label": "Futures", "value": "futures"}
+        ]
       }
     ],
     "dynamic_inputs": null,

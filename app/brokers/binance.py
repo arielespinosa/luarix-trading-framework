@@ -112,11 +112,11 @@ class BinanceBroker(Broker):
     # Account data
     # ─────────────────────────────────────────────
 
-    def get_balance(self) -> dict[str, float]:
-        """Devuelve el balance de todos los activos en la cuenta."""
+    def get_balance(self, market: str = "spot") -> dict[str, float]:
+        """Saldo disponible por activo en el mercado pedido ("spot"/"futures")."""
         if self.account_data_provider is None:
             self.connect()
-        return self.account_data_provider.get_balance()
+        return self.account_data_provider.get_balance(market)
 
     def get_positions(self) -> dict:
         """Devuelve solo los activos con balance mayor a cero (posiciones abiertas)."""

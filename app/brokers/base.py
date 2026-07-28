@@ -55,12 +55,17 @@ class Broker(ABC):
         pass
 
     @abstractmethod
-    def get_balance(self) -> dict[str, float]:
+    def get_balance(self, market: str = "spot") -> dict[str, float]:
         """
-        Retrieve the account balance for all assets.
+        Retrieve the AVAILABLE balance per asset.
+
+        Args:
+            market: "spot" (por defecto) o "futures". Ver
+                `AccountDataProvider.get_balance` para el detalle de qué
+                cuenta como "disponible" en cada broker.
 
         Returns:
-            dict[str, float]: A dictionary mapping asset symbols to their respective balances.
+            dict[str, float]: activo -> saldo disponible.
         """
         pass
 

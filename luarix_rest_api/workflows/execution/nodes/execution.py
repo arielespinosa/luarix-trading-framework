@@ -401,6 +401,18 @@ def _balance_source(node, state: ExecutionState):
     el ciclo revienta en cuanto algo importa `live_manager` primero (el
     gestor de feeds en vivo lo hace al arrancar). Mismo patrón que
     `_shared.py::resolve_df` con `get_history`.
+    Spot o futuros NO es un parámetro de este nodo: sale del `market` del
+    sub-nodo de conexión (Bitunix/Binance), que es donde vive el resto de la
+    identidad de la cuenta. Así, cambiar el selector en el nodo Bitunix
+    cambia lo que devuelve el Balance sin tocarlo, y cualquier otro nodo que
+    en el futuro consulte la cuenta hereda la misma elección en vez de tener
+    que repetirla.
+
+    Los dos imports van adentro y no arriba porque `live_manager` importa
+    `dispatch` -> `engine` -> este mismo paquete `nodes`: a nivel de módulo
+    el ciclo revienta en cuanto algo importa `live_manager` primero (el
+    gestor de feeds en vivo lo hace al arrancar). Mismo patrón que
+    `_shared.py::resolve_df` con `get_history`.
     """
     from marketdata.services import instantiate_broker
     from workflows.execution.live_manager import (
@@ -408,20 +420,28 @@ def _balance_source(node, state: ExecutionState):
         resolve_broker_account_for_on_candle,
     )
 
-    subnode = connected_broker_subnode(node)
-    if subnode is not None and subnode.type_id == "paperbroker":
-        return "paper", (state.broker.get_balance() if state.broker is not None else {})
-
     graph = state.run.graph
-    account = resolve_broker_account_for_on_candle(node, graph)
-    if account is None:
+
+    # El sub-nodo propio manda; si no hay, se hereda el del On Candle. Se
+    # resuelve el SUB-NODO (no solo la cuenta) porque de él sale también el
+    # `market`.
+    subnode = connected_broker_subnode(node)
+    owner = node
+    if subnode is None:
         for trigger in graph.nodes.filter(type_id="on-candle"):
-            account = resolve_broker_account_for_on_candle(trigger, graph)
-            if account is not None:
+            subnode = connected_broker_subnode(trigger)
+            if subnode is not None:
+                owner = trigger
                 break
 
+    market = (subnode.config.get("market") if subnode is not None else None) or "spot"
+
+    if subnode is not None and subnode.type_id == "paperbroker":
+        return "paper", (state.broker.get_balance(market) if state.broker is not None else {})
+
+    account = resolve_broker_account_for_on_candle(owner, graph)
     if account is None:
-        return "paper", (state.broker.get_balance() if state.broker is not None else {})
+        return "paper", (state.broker.get_balance(market) if state.broker is not None else {})
 
     # Sin try/except a propósito: si las credenciales están mal, la IP no
     # está en la whitelist o el broker no responde, se propaga y el motor
@@ -430,7 +450,8 @@ def _balance_source(node, state: ExecutionState):
     # indistinguible de "la cuenta está vacía". Si en un grafo concreto
     # interesa que un Balance roto no corte la pasada, para eso está el
     # `On Error = Continue` del propio nodo (`NodeErrorPolicy`).
-    return f"{account.broker_id}:{account.name}", instantiate_broker(account).get_balance()
+    source = f"{account.broker_id}:{account.name} ({market})"
+    return source, instantiate_broker(account).get_balance(market)
 
 
 @register_executor
