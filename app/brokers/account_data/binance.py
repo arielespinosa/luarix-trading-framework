@@ -23,3 +23,27 @@ class BinanceAccountDataProvider(AccountDataProvider):
         # en órdenes abiertas no es saldo con el que se pueda entrar.
         account = self.client.get_account()
         return {item["asset"]: float(item["free"]) for item in account.get("balances", [])}
+
+    def get_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[dict]:
+        # Binance sí acepta "todas las de la cuenta" en los DOS mercados
+        # (`symbol` opcional), a diferencia del spot de Bitunix. `symbol=None`
+        # no se pasa como kwarg porque python-binance lo mandaría literal.
+        kwargs = {"symbol": symbol} if symbol else {}
+        if market == "futures":
+            return list(self.client.futures_get_open_orders(**kwargs))
+        return list(self.client.get_open_orders(**kwargs))
+
+    def cancel_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[str]:
+        # `cancel_all_open_orders`/`futures_cancel_all_open_orders` exigen
+        # símbolo, así que se agrupa por par a partir del listado. Además el
+        # listado previo es lo que permite devolver los ids exactos.
+        orders = self.get_open_orders(market, symbol)
+        by_symbol: dict[str, list[str]] = {}
+        for order in orders:
+            by_symbol.setdefault(order["symbol"], []).append(str(order["orderId"]))
+        for sym in by_symbol:
+            if market == "futures":
+                self.client.futures_cancel_all_open_orders(symbol=sym)
+            else:
+                self.client.cancel_all_open_orders(symbol=sym)
+        return [order_id for ids in by_symbol.values() for order_id in ids]

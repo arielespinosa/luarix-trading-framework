@@ -8,7 +8,13 @@ from decimal import Decimal
 from unittest import TestCase
 
 from app.brokers.paper import EngineState, OrderSide, OrderStatus, OrderType, PaperOCO, PaperOrder
-from workflows.execution.nodes.execution import BalanceExecutor, OpenOrdersExecutor, OpenPositionsExecutor
+from workflows.execution.nodes.execution import (
+    BalanceExecutor,
+    CancelOrdersExecutor,
+    OpenOrdersExecutor,
+    OpenPositionsExecutor,
+    _account_context,
+)
 from workflows.execution.types import ExecutionState
 from workflows.tests._fakes import FakeEdge, FakeNode, FakeRun
 
@@ -103,8 +109,10 @@ class _FakeBalanceBroker:
 
     def __init__(self, balances):
         self._balances = balances
+        self.market_pedido = None
 
-    def get_balance(self):
+    def get_balance(self, market="spot"):
+        self.market_pedido = market
         return self._balances
 
 
@@ -159,3 +167,63 @@ class BalanceExecutorTests(TestCase):
         broker = _FakeBalanceBroker({"BTC": 3.0})
         result = BalanceExecutor().execute(node, _state(broker=broker))
         self.assertEqual(result.output, [{"asset": "USDT", "amount": 0.0, "source": "paper"}])
+
+
+def _paper_subnode_edge(config=None):
+    return FakeEdge(source_node_id=1, client_id="broker", target_port="broker",
+                    type_id="paperbroker", node_kind="subnode", config=config)
+
+
+class AccountContextTests(TestCase):
+    """`_account_context` -- el resolutor que comparten Balance, Open Orders
+    y Cancel Orders."""
+
+    def test_el_market_sale_del_subnodo_de_conexion(self):
+        # Es el punto de todo el diseño: spot/futuros NO es un parametro de
+        # estos nodos, se hereda del sub-nodo Broker. Se usa un `paperbroker`
+        # porque un `bitunix` obligaria a resolver una BrokerAccount real
+        # contra la base; lo que se comprueba aqui es el cableado del valor.
+        node = FakeNode(incoming_edges=[_paper_subnode_edge({"market": "futures"})])
+        _source, market, _broker = _account_context(node, _state())
+        self.assertEqual(market, "futures")
+
+    def test_sin_market_configurado_cae_a_spot(self):
+        node = FakeNode(incoming_edges=[_paper_subnode_edge()])
+        self.assertEqual(_account_context(node, _state())[1], "spot")
+
+    def test_el_market_llega_hasta_el_broker(self):
+        node = FakeNode(incoming_edges=[_paper_subnode_edge({"market": "futures"})])
+        broker = _FakeBalanceBroker({"USDT": 5.0})
+        BalanceExecutor().execute(node, _state(broker=broker))
+        self.assertEqual(broker.market_pedido, "futures")
+
+
+class OpenOrdersSymbolFilterTests(TestCase):
+    def _state_con_pendientes(self, *orders):
+        return _state(broker=_FakeBroker(EngineState(pending_orders=list(orders))))
+
+    def _pending(self, symbol, order_id):
+        return PaperOrder(
+            symbol=symbol, side=OrderSide.BUY, type=OrderType.LIMIT, quantity=Decimal("1"),
+            price=Decimal("100"), status=OrderStatus.NEW, order_id=order_id,
+        )
+
+    def test_sin_symbol_devuelve_todos_los_pares(self):
+        node = FakeNode(incoming_edges=[_paper_subnode_edge()])
+        result = OpenOrdersExecutor().execute(
+            node, self._state_con_pendientes(self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)))
+        self.assertEqual({o["symbol"] for o in result.output}, {"BTCUSDT", "BNBUSDT"})
+
+    def test_con_symbol_acota(self):
+        node = FakeNode({"symbol": "bnbusdt"}, incoming_edges=[_paper_subnode_edge()])
+        result = OpenOrdersExecutor().execute(
+            node, self._state_con_pendientes(self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)))
+        self.assertEqual([o["symbol"] for o in result.output], ["BNBUSDT"])
+
+
+class CancelOrdersExecutorTests(TestCase):
+    def test_sin_compuerta_no_cancela_nada(self):
+        # Cancelar es una accion, no una consulta: sin nada truthy en la
+        # entrada el nodo no debe tocar el broker.
+        node = FakeNode(incoming_edges=[_paper_subnode_edge()])
+        self.assertIsNone(CancelOrdersExecutor().execute(node, _state()).output)

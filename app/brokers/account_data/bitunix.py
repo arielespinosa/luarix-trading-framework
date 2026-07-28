@@ -1,4 +1,5 @@
 import hashlib
+import json
 import time
 import uuid
 
@@ -14,6 +15,8 @@ from app.brokers.bitunix_response import BitunixApiError, unwrap
 # así que se implementa acá con `requests` en vez de añadir una dependencia.
 _FUTURES_BASE_URL = "https://fapi.bitunix.com"
 _FUTURES_ACCOUNT = "/api/v1/futures/account"
+_FUTURES_PENDING_ORDERS = "/api/v1/futures/trade/get_pending_orders"
+_FUTURES_CANCEL_ORDERS = "/api/v1/futures/trade/cancel_orders"
 
 # La cuenta de futuros se consulta por moneda de margen, de una en una (a
 # diferencia de spot, que devuelve todas). USDT es la única realista hoy.
@@ -56,32 +59,117 @@ class BitunixAccountDataProvider(AccountDataProvider):
             raise BitunixApiError(f"Bitunix devolvió un balance de futuros con forma inesperada: {data!r}")
         return {data.get("marginCoin", margin_coin): float(data.get("available") or 0)}
 
-    def _signed_get(self, path: str, params: dict) -> dict:
-        """GET firmado contra el host de futuros.
+    # ── Órdenes pendientes ──────────────────────────────────────────────
+
+    def get_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[dict]:
+        if market == "futures":
+            return self._futures_open_orders(symbol)
+        return self._spot_open_orders(symbol)
+
+    def _futures_open_orders(self, symbol: str | None) -> list[dict]:
+        # Verificado contra la cuenta real: sin `symbol` devuelve TODOS los
+        # pares (`{"code":0,"data":{"total":"0","orderList":[]}}`), con
+        # `symbol` filtra el exchange por nosotros.
+        params = {"symbol": symbol} if symbol else {}
+        data = unwrap(self._signed_get(_FUTURES_PENDING_ORDERS, params),
+                      "la consulta de órdenes pendientes de futuros", on_null={})
+        return list(data.get("orderList") or []) if isinstance(data, dict) else list(data or [])
+
+    def _spot_open_orders(self, symbol: str | None) -> list[dict]:
+        """OJO: `/api/spot/v1/order/pending/list` EXIGE un símbolo -- no
+        existe un "dame todas las pendientes de la cuenta" en el spot de
+        Bitunix, a diferencia de futuros. Sin `symbol` no se puede responder
+        y se dice en voz alta en vez de devolver una lista vacía que
+        parecería "no tienes órdenes"."""
+        if not symbol:
+            raise BitunixApiError(
+                "El spot de Bitunix no permite listar las órdenes pendientes de toda la cuenta: "
+                "su endpoint exige un símbolo. Configura el símbolo en el nodo, o usa el mercado "
+                "de futuros, que sí lista todos los pares de una vez."
+            )
+        data = unwrap(self.client.query_current_orders(symbol),
+                      "la consulta de órdenes pendientes spot", on_null=[])
+        return list(data or [])
+
+    # ── Cancelación ─────────────────────────────────────────────────────
+
+    def cancel_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[str]:
+        """Cancela las órdenes pendientes y devuelve los ids cancelados.
+
+        Se listan primero y se cancelan por id -- ninguno de los dos mercados
+        de Bitunix ofrece un "cancel all" de cuenta completa, así que el
+        listado previo es obligatorio de todos modos y además deja el
+        registro exacto de qué se tocó."""
+        orders = self.get_open_orders(market, symbol)
+        if not orders:
+            return []
+
+        if market == "futures":
+            ids = [str(o.get("orderId")) for o in orders if o.get("orderId")]
+            by_symbol: dict[str, list[str]] = {}
+            for order in orders:
+                if order.get("orderId"):
+                    by_symbol.setdefault(order.get("symbol") or symbol or "", []).append(str(order["orderId"]))
+            for sym, order_ids in by_symbol.items():
+                self._signed_post(_FUTURES_CANCEL_ORDERS, {
+                    "symbol": sym,
+                    "orderList": [{"orderId": order_id} for order_id in order_ids],
+                })
+            return ids
+
+        ids = [str(o.get("orderId")) for o in orders if o.get("orderId")]
+        if ids:
+            unwrap(
+                self.client.cancel_orders([{"orderId": order_id, "symbol": symbol} for order_id in ids]),
+                "la cancelación de órdenes spot", on_null={},
+            )
+        return ids
+
+    # ── Transporte firmado (host de futuros) ────────────────────────────
+
+    def _signature(self, timestamp: str, nonce: str, payload: str) -> str:
+        """Dos SHA-256 encadenados: primero sobre
+        `nonce + timestamp + api_key + payload`, y el resultado otra vez con
+        el secreto concatenado.
 
         No se reutiliza `BitunixClient.sign_request` a propósito: esa función
-        arma la cadena a firmar con `urlencode` (`marginCoin=USDT`), y la API
-        de futuros espera las claves y valores CONCATENADOS sin separadores
-        (`marginCoinUSDT`). Con el formato de `urlencode` la firma no valida.
-        El resto del esquema sí es idéntico: dos SHA-256 encadenados sobre
-        `nonce + timestamp + api_key + query` y luego con el secreto."""
+        arma la cadena con `urlencode` (`marginCoin=USDT`), y la API de
+        futuros espera las claves y valores CONCATENADOS sin separadores
+        (`marginCoinUSDT`). Con el formato de `urlencode` la firma no valida."""
+        digest = hashlib.sha256(f"{nonce}{timestamp}{self.client.api_key}{payload}".encode()).hexdigest()
+        return hashlib.sha256((digest + self.client.api_secret).encode()).hexdigest()
+
+    def _headers(self, timestamp: str, nonce: str, sign: str) -> dict:
+        return {
+            "api-key": self.client.api_key,
+            "timestamp": timestamp,
+            "nonce": nonce,
+            "sign": sign,
+            "language": "en-US",
+        }
+
+    def _signed_get(self, path: str, params: dict) -> dict:
         timestamp = str(int(time.time() * 1000))
         nonce = uuid.uuid4().hex
         query = "".join(f"{k}{v}" for k, v in sorted(params.items()))
-        digest = hashlib.sha256(f"{nonce}{timestamp}{self.client.api_key}{query}".encode()).hexdigest()
-        sign = hashlib.sha256((digest + self.client.api_secret).encode()).hexdigest()
-
         response = requests.get(
             f"{_FUTURES_BASE_URL}{path}",
             params=params,
-            headers={
-                "api-key": self.client.api_key,
-                "timestamp": timestamp,
-                "nonce": nonce,
-                "sign": sign,
-                "language": "en-US",
-            },
+            headers=self._headers(timestamp, nonce, self._signature(timestamp, nonce, query)),
             timeout=20,
         )
         response.raise_for_status()
         return response.json()
+
+    def _signed_post(self, path: str, body: dict) -> dict:
+        # En POST se firma el cuerpo JSON tal cual viaja, no las claves
+        # ordenadas -- por eso se serializa UNA vez y se manda ese mismo
+        # texto como `data`, sin dejar que `requests` lo vuelva a generar.
+        timestamp = str(int(time.time() * 1000))
+        nonce = uuid.uuid4().hex
+        payload = json.dumps(body, separators=(",", ":"))
+        headers = self._headers(timestamp, nonce, self._signature(timestamp, nonce, payload))
+        headers["Content-Type"] = "application/json"
+        response = requests.post(f"{_FUTURES_BASE_URL}{path}", data=payload, headers=headers, timeout=20)
+        response.raise_for_status()
+        return unwrap(response.json(), f"la petición a {path}", on_null={})

@@ -28,4 +28,26 @@ class AccountDataProvider(ABC):
         """
         pass
 
+    def get_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[dict]:
+        """Órdenes pendientes (colocadas y sin llenar) en el exchange.
+
+        `symbol` vacío = todos los pares, cuando el broker lo permita. No
+        todos: el spot de Bitunix exige un símbolo, y en ese caso la
+        implementación debe decirlo levantando, nunca devolver `[]` -- una
+        lista vacía se lee como "no tienes órdenes", que es justo la
+        conclusión equivocada.
+
+        Sin implementar por defecto: un broker que no sepa listarlas debe
+        fallar de forma explícita en vez de aparentar una cuenta limpia.
+        """
+        raise NotImplementedError(f"{type(self).__name__} no sabe listar órdenes pendientes.")
+
+    def cancel_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[str]:
+        """Cancela las órdenes pendientes y devuelve los ids cancelados.
+
+        Mismo criterio que `get_open_orders` con `symbol`. Devolver la lista
+        de ids (y no un booleano) permite que el grafo registre exactamente
+        qué se canceló."""
+        raise NotImplementedError(f"{type(self).__name__} no sabe cancelar órdenes.")
+
    

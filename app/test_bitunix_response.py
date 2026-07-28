@@ -62,30 +62,105 @@ class UnwrapTests(unittest.TestCase):
             unwrap(None, "algo")
 
 
-class AccountDataMappingTests(unittest.TestCase):
+class FakeClient:
+    """Solo lo que el proveedor le pide al cliente `bitunix` (spot)."""
+
+    api_key = "k"
+    api_secret = "s"
+
+    def __init__(self, balance=None, pending=None):
+        self._balance = balance
+        self._pending = pending
+        self.cancelled = None
+
+    def get_account_balance(self):
+        return self._balance
+
+    def query_current_orders(self, symbol):
+        self.pedido_para = symbol
+        return self._pending
+
+    def cancel_orders(self, order_id_list):
+        self.cancelled = order_id_list
+        return {"code": 0, "data": {}}
+
+
+def _provider(**kwargs):
+    from app.brokers.account_data.bitunix import BitunixAccountDataProvider
+
+    return BitunixAccountDataProvider(FakeClient(**kwargs))
+
+
+class SpotBalanceTests(unittest.TestCase):
     """El mapeo de claves de /api/spot/v1/user/account. Antes leia
     `asset`/`available`, claves que esa respuesta NO tiene, asi que el
     filtro descartaba todo y el balance salia siempre vacio."""
 
-    def _provider(self, raw):
-        from app.brokers.account_data.bitunix import BitunixAccountDataProvider
-
-        class FakeClient:
-            def get_account_balance(self):
-                return raw
-
-        return BitunixAccountDataProvider(FakeClient())
-
-    def test_mapea_coin_y_suma_bloqueado(self):
+    def test_mapea_coin_y_devuelve_el_disponible(self):
+        # `balance` (disponible), NO `balance + balanceLocked`: el contrato de
+        # AccountDataProvider.get_balance es el saldo con el que se puede
+        # operar, igual en todos los brokers y mercados.
         raw = {"code": 0, "data": [
             {"coin": "USDT", "balance": "10", "balanceLocked": "2.5"},
             {"coin": "BTC", "balance": "0", "balanceLocked": "0"},
         ]}
-        self.assertEqual(self._provider(raw).get_balance(), {"USDT": 12.5, "BTC": 0.0})
+        self.assertEqual(_provider(balance=raw).get_balance(), {"USDT": 10.0, "BTC": 0.0})
 
     def test_rechazo_del_broker_se_propaga(self):
         with self.assertRaises(BitunixApiError):
-            self._provider(IP_BLOQUEADA).get_balance()
+            _provider(balance=IP_BLOQUEADA).get_balance()
+
+
+class SpotOpenOrdersTests(unittest.TestCase):
+    def test_lista_las_pendientes_del_simbolo(self):
+        raw = {"code": "0", "data": [{"orderId": "7", "symbol": "BTCUSDT"}], "success": True}
+        p = _provider(pending=raw)
+        self.assertEqual(p.get_open_orders("spot", "BTCUSDT"), [{"orderId": "7", "symbol": "BTCUSDT"}])
+        self.assertEqual(p.client.pedido_para, "BTCUSDT")
+
+    def test_sin_simbolo_avisa_en_vez_de_devolver_vacio(self):
+        # El endpoint spot de Bitunix EXIGE simbolo. Devolver [] aqui seria
+        # leerse como "no tienes ordenes", que es la conclusion contraria.
+        with self.assertRaises(BitunixApiError) as ctx:
+            _provider(pending={"code": "0", "data": []}).get_open_orders("spot", None)
+        self.assertIn("exige un símbolo", str(ctx.exception))
+
+    def test_cancelar_pide_los_ids_listados(self):
+        raw = {"code": "0", "data": [{"orderId": "7"}, {"orderId": "9"}], "success": True}
+        p = _provider(pending=raw)
+        self.assertEqual(p.cancel_open_orders("spot", "BTCUSDT"), ["7", "9"])
+        self.assertEqual(p.client.cancelled,
+                         [{"orderId": "7", "symbol": "BTCUSDT"}, {"orderId": "9", "symbol": "BTCUSDT"}])
+
+    def test_cancelar_sin_pendientes_no_llama_al_broker(self):
+        p = _provider(pending={"code": "0", "data": []})
+        self.assertEqual(p.cancel_open_orders("spot", "BTCUSDT"), [])
+        self.assertIsNone(p.client.cancelled)
+
+
+class FuturesOpenOrdersTests(unittest.TestCase):
+    """Los futuros devuelven `{"total": "0", "orderList": [...]}` envuelto en
+    el mismo sobre `code/msg/data` -- forma verificada contra la cuenta real."""
+
+    def _con_respuesta(self, payload):
+        p = _provider()
+        p._signed_get = lambda path, params: payload
+        return p
+
+    def test_desenvuelve_orderlist(self):
+        payload = {"code": 0, "msg": "Success",
+                   "data": {"total": "1", "orderList": [{"orderId": "42", "symbol": "BNBUSDT"}]}}
+        self.assertEqual(self._con_respuesta(payload).get_open_orders("futures"),
+                         [{"orderId": "42", "symbol": "BNBUSDT"}])
+
+    def test_sin_ordenes_devuelve_lista_vacia(self):
+        payload = {"code": 0, "msg": "Success", "data": {"total": "0", "orderList": []}}
+        self.assertEqual(self._con_respuesta(payload).get_open_orders("futures"), [])
+
+    def test_sin_simbolo_es_valido_en_futuros(self):
+        # A diferencia del spot: aqui "todos los pares" si existe.
+        payload = {"code": 0, "data": {"orderList": []}}
+        self.assertEqual(self._con_respuesta(payload).get_open_orders("futures", None), [])
 
 
 if __name__ == "__main__":

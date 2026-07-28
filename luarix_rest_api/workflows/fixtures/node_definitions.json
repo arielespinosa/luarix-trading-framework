@@ -1559,26 +1559,48 @@
     "group": null,
     "tier": "basic",
     "icon": "CancelCircleHalfDotIcon",
-    "description": "Cancela todas las órdenes pendientes.",
+    "description": "Cancela las ordenes pendientes: todas, o solo las de un simbolo.",
     "summary_key": "",
     "label_template": "",
     "inputs": [
       {
         "id": "in",
-        "label": "Input",
-        "data_type": "signal"
+        "label": "Gate",
+        "data_type": "any"
+      },
+      {
+        "id": "broker",
+        "label": "Broker",
+        "data_type": "broker",
+        "is_subnode_slot": true,
+        "required": false
       }
     ],
     "outputs": [
       {
         "id": "out",
         "label": "Output",
-        "data_type": "order"
+        "data_type": "order",
+        "fields": [
+          {"key": "cancelled", "type": "list", "description": "IDs de las ordenes canceladas"},
+          {"key": "count", "type": "number", "description": "Cuantas se cancelaron"},
+          {"key": "symbol", "type": "string", "description": "Par al que se acoto, vacio si fueron todos"},
+          {"key": "market", "type": "string", "description": "spot o futures, heredado del sub-nodo Broker"},
+          {"key": "source", "type": "string", "description": "Cuenta sobre la que se actuo"}
+        ]
       }
     ],
-    "params": [],
+    "params": [
+      {
+        "key": "symbol",
+        "label": "Symbol",
+        "type": "text",
+        "default": "",
+        "hint": "Vacio = todos los pares. El spot de Bitunix NO lo permite (su endpoint exige simbolo) y avisa; Binance y los futuros de Bitunix si aceptan todos."
+      }
+    ],
     "dynamic_inputs": null,
-    "is_executable": false,
+    "is_executable": true,
     "node_kind": "standard"
   }
 },
@@ -8466,7 +8488,7 @@
     "group": null,
     "tier": "basic",
     "icon": "Invoice04Icon",
-    "description": "Lista de órdenes pendientes.",
+    "description": "Ordenes pendientes en el exchange (spot o futuros segun el broker).",
     "summary_key": "",
     "label_template": "",
     "inputs": [
@@ -8474,6 +8496,13 @@
         "id": "in",
         "label": "Input",
         "data_type": "any"
+      },
+      {
+        "id": "broker",
+        "label": "Broker",
+        "data_type": "broker",
+        "is_subnode_slot": true,
+        "required": false
       }
     ],
     "outputs": [
@@ -8490,11 +8519,20 @@
           {"key": "quantity", "type": "number", "description": "Cantidad"},
           {"key": "price", "type": "number", "description": "Precio límite"},
           {"key": "stop_price", "type": "number", "description": "Precio de activación (stop)"},
-          {"key": "status", "type": "string", "description": "Estado (pending, filled, cancelled, expired)"}
+          {"key": "status", "type": "string", "description": "Estado (pending, filled, cancelled, expired)"},
+          {"key": "source", "type": "string", "description": "Cuenta y mercado de los que salio el dato"}
         ]
       }
     ],
-    "params": [],
+    "params": [
+      {
+        "key": "symbol",
+        "label": "Symbol",
+        "type": "text",
+        "default": "",
+        "hint": "Vacio = todos los pares. El spot de Bitunix NO lo permite (su endpoint exige simbolo) y avisa; Binance y los futuros de Bitunix si aceptan todos."
+      }
+    ],
     "dynamic_inputs": null,
     "is_executable": true,
     "node_kind": "standard"

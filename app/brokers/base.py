@@ -69,6 +69,27 @@ class Broker(ABC):
         """
         pass
 
+    # ── Órdenes vivas en el exchange ────────────────────────────────────
+    # Concretos (no abstractos) y delegando en `account_data_provider`: así
+    # cualquier broker que ya tenga proveedor de datos de cuenta los hereda
+    # sin tocar su clase, y los que no (PaperBroker, MT5) fallan con un
+    # mensaje claro en vez de romper por método ausente.
+
+    def get_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[dict]:
+        """Órdenes pendientes en el exchange. Ver
+        `AccountDataProvider.get_open_orders` para la semántica de `symbol`."""
+        provider = getattr(self, "account_data_provider", None)
+        if provider is None:
+            raise NotImplementedError(f"{type(self).__name__} no expone órdenes del exchange.")
+        return provider.get_open_orders(market, symbol)
+
+    def cancel_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[str]:
+        """Cancela las pendientes y devuelve los ids cancelados."""
+        provider = getattr(self, "account_data_provider", None)
+        if provider is None:
+            raise NotImplementedError(f"{type(self).__name__} no sabe cancelar órdenes del exchange.")
+        return provider.cancel_open_orders(market, symbol)
+
     @abstractmethod
     def get_ticker(self, symbol: str) -> float:
         """

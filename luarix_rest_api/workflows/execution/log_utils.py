@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 
 from django.utils import timezone
@@ -10,6 +11,19 @@ from workflows.models import NodeExecutionLog, NodeExecutionLogStatus, WorkflowR
 # Cuántas entradas recientes de `Strategy.logs` se revisan para deduplicar un
 # aviso de validación repetido (ver `append_validation_logs`).
 VALIDATION_DEDUP_WINDOW = 50
+
+
+# Un renglón de log tiene que caber en un renglón, pero recortar más corto
+# convierte cualquier registro real en inútil.
+MAX_LOG_PREVIEW = 240
+
+
+def _compact(value) -> str:
+    try:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        text = str(value)
+    return text if len(text) <= MAX_LOG_PREVIEW else text[: MAX_LOG_PREVIEW - 1] + "…"
 
 
 def summarize_log_entry(node_type_id: str, output) -> str:
@@ -37,8 +51,22 @@ def summarize_log_entry(node_type_id: str, output) -> str:
         level = output.get("level", "info")
         message = output.get("message", str(output))
         return f"[{level.upper()}] {message}"
+    if node_type_id == "balance" and isinstance(output, list):
+        if not output:
+            return "balance: sin saldos"
+        return "balance: " + ", ".join(f"{r.get('asset')}: {r.get('amount')}" for r in output)
     if isinstance(output, list):
-        return f"Detectado {len(output)} evento(s) de {node_type_id}"
+        # "Lista vacía" y no "0 evento(s)": que un detector no encuentre nada
+        # y que un nodo de cuenta no tenga órdenes se leen igual con la frase
+        # de antes, y son cosas distintas de mirar en un log.
+        if not output:
+            return f"{node_type_id}: lista vacía"
+        return f"{node_type_id}: {len(output)} — {_compact(output[0] if len(output) == 1 else output)}"
+    if isinstance(output, dict):
+        # Antes caía al `f"{tipo}: {output}"` de abajo, que imprime el `repr`
+        # de Python con comillas simples; el JSON compacto es lo mismo pero
+        # legible y copiable.
+        return f"{node_type_id}: {_compact(output)}"
     return f"{node_type_id}: {output}"
 
 

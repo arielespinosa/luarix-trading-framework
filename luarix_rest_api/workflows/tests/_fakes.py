@@ -58,9 +58,40 @@ class FakeNode:
         self.incoming_edges = FakeEdgeQuerySet(incoming_edges or [])
 
 
+class FakeNodeQuerySet:
+    """Lo mínimo de `graph.nodes` que usan los executors de cuenta: buscar
+    los triggers del grafo para heredar su sub-nodo Broker."""
+
+    def __init__(self, nodes=()):
+        self._nodes = list(nodes)
+
+    def filter(self, **kwargs):
+        return FakeNodeQuerySet([
+            n for n in self._nodes if all(getattr(n, k, None) == v for k, v in kwargs.items())
+        ])
+
+    def __iter__(self):
+        return iter(self._nodes)
+
+    def first(self):
+        return self._nodes[0] if self._nodes else None
+
+
+class FakeGraph:
+    def __init__(self, nodes=(), data_broker_account=None, strategy=None):
+        self.nodes = FakeNodeQuerySet(nodes)
+        self.data_broker_account = data_broker_account
+        self.strategy = strategy
+
+
 class FakeRun:
-    def __init__(self, context_data=None):
+    def __init__(self, context_data=None, graph=None):
         self.context_data = context_data if context_data is not None else {}
+        # Un grafo vacío por defecto: `_account_context` (nodes/execution.py)
+        # busca los `on-candle` del grafo cuando el nodo no tiene sub-nodo
+        # Broker propio, y sin esto cualquier test de esos executors reventaba
+        # con AttributeError en vez de ejercitar la lógica.
+        self.graph = graph if graph is not None else FakeGraph()
 
 
 def make_state(node_outputs=None, context_data=None) -> ExecutionState:

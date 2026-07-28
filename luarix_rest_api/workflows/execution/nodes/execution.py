@@ -375,40 +375,33 @@ class OpenPositionsExecutor(NodeExecutor):
         return NodeExecutionResult(output=positions)
 
 
-def _balance_source(node, state: ExecutionState):
-    """`(etiqueta, dict asset->cantidad)` de la cuenta que le toca a ESTE nodo.
+def _account_context(node, state: ExecutionState):
+    """`(etiqueta, market, broker)` de la cuenta que le toca a ESTE nodo.
+
+    Lo comparten Balance, Open Orders y Cancel Orders: los tres necesitan
+    exactamente lo mismo -- de qué cuenta hablamos, si es spot o futuros, y
+    un `Broker` con el que preguntar.
 
     Escalera de resolución, de lo más específico a lo más general:
 
-    1. El sub-nodo Broker enchufado al slot `broker` de este mismo nodo. Si
-       es `paperbroker` no hay cuenta real que resolver -- se lee el
-       PaperBroker de la corrida, igual que hace `node_execution.py` al
-       interceptarlo antes de buscar una `BrokerAccount`.
-    2. `graph.data_broker_account`, que es lo único que existía antes de que
-       hubiera sub-nodos... pero OJO: ese campo solo se llena al hacer
-       deploy, así que en un grafo en draft siempre es `None`.
-    3. El sub-nodo Broker del On Candle del grafo. Este es el caso normal en
-       draft y el que evita tener que tirar un segundo cable desde el mismo
-       nodo Bitunix hasta el Balance: si el trigger ya sabe de qué cuenta
-       lee, el Balance hereda esa misma. Mismo fallback que
+    1. El sub-nodo Broker enchufado al slot `broker` de este mismo nodo.
+    2. Si no hay, el sub-nodo Broker del On Candle del grafo. Este es el caso
+       normal en draft: evita tener que tirar un segundo cable desde el mismo
+       nodo Bitunix hasta cada nodo de cuenta. Mismo fallback que
        `compile.py::_get_candles_account` usa para los `get-candles`.
-    4. El PaperBroker de la corrida (`{"USDT": capital}`) -- respuesta
-       honesta cuando no hay ninguna cuenta real en juego, y lo que hace que
-       el nodo siga sirviendo en backtest.
+    3. Sin sub-nodo real (o con un `paperbroker`), el PaperBroker de la
+       corrida. Es lo que mantiene estos nodos utilizables en backtest.
 
-    Los dos imports van adentro y no arriba porque `live_manager` importa
-    `dispatch` -> `engine` -> este mismo paquete `nodes`: a nivel de módulo
-    el ciclo revienta en cuanto algo importa `live_manager` primero (el
-    gestor de feeds en vivo lo hace al arrancar). Mismo patrón que
-    `_shared.py::resolve_df` con `get_history`.
-    Spot o futuros NO es un parámetro de este nodo: sale del `market` del
-    sub-nodo de conexión (Bitunix/Binance), que es donde vive el resto de la
-    identidad de la cuenta. Así, cambiar el selector en el nodo Bitunix
-    cambia lo que devuelve el Balance sin tocarlo, y cualquier otro nodo que
-    en el futuro consulte la cuenta hereda la misma elección en vez de tener
-    que repetirla.
+    Spot o futuros NO es un parámetro de estos nodos: sale del `market` del
+    sub-nodo de conexión, que es donde vive el resto de la identidad de la
+    cuenta. Cambiar el selector en el nodo Bitunix cambia lo que devuelven
+    todos ellos a la vez, sin tocarlos.
 
-    Los dos imports van adentro y no arriba porque `live_manager` importa
+    El tercer elemento devuelto es `None` cuando no hay broker alguno (una
+    pasada sin contexto de ejecución); quien llama decide si eso es vacío o
+    error.
+
+    Los imports van adentro y no arriba porque `live_manager` importa
     `dispatch` -> `engine` -> este mismo paquete `nodes`: a nivel de módulo
     el ciclo revienta en cuanto algo importa `live_manager` primero (el
     gestor de feeds en vivo lo hace al arrancar). Mismo patrón que
@@ -420,15 +413,13 @@ def _balance_source(node, state: ExecutionState):
         resolve_broker_account_for_on_candle,
     )
 
-    graph = state.run.graph
-
-    # El sub-nodo propio manda; si no hay, se hereda el del On Candle. Se
-    # resuelve el SUB-NODO (no solo la cuenta) porque de él sale también el
-    # `market`.
+    # Se resuelve el SUB-NODO (no solo la cuenta) porque de él sale el
+    # `market`. El grafo se toca lo más tarde posible: con un sub-nodo propio
+    # ya cableado no hace falta ir a buscar el trigger.
     subnode = connected_broker_subnode(node)
     owner = node
     if subnode is None:
-        for trigger in graph.nodes.filter(type_id="on-candle"):
+        for trigger in state.run.graph.nodes.filter(type_id="on-candle"):
             subnode = connected_broker_subnode(trigger)
             if subnode is not None:
                 owner = trigger
@@ -436,22 +427,32 @@ def _balance_source(node, state: ExecutionState):
 
     market = (subnode.config.get("market") if subnode is not None else None) or "spot"
 
-    if subnode is not None and subnode.type_id == "paperbroker":
-        return "paper", (state.broker.get_balance(market) if state.broker is not None else {})
+    if subnode is None or subnode.type_id == "paperbroker":
+        return "paper", market, state.broker
 
-    account = resolve_broker_account_for_on_candle(owner, graph)
+    account = resolve_broker_account_for_on_candle(owner, state.run.graph)
     if account is None:
-        return "paper", (state.broker.get_balance(market) if state.broker is not None else {})
+        return "paper", market, state.broker
 
     # Sin try/except a propósito: si las credenciales están mal, la IP no
     # está en la whitelist o el broker no responde, se propaga y el motor
-    # marca el nodo FAILED con el motivo real visible en el tab Logs. Con un
-    # `[]` en silencio la causa más común de fallo (credenciales) sería
-    # indistinguible de "la cuenta está vacía". Si en un grafo concreto
-    # interesa que un Balance roto no corte la pasada, para eso está el
-    # `On Error = Continue` del propio nodo (`NodeErrorPolicy`).
-    source = f"{account.broker_id}:{account.name} ({market})"
-    return source, instantiate_broker(account).get_balance(market)
+    # marca el nodo FAILED con el motivo real visible en el tab Logs. Con una
+    # lista vacía en silencio, la causa más común de fallo (credenciales)
+    # sería indistinguible de "la cuenta está limpia" -- justo la conclusión
+    # equivocada. Si en un grafo concreto interesa que esto no corte la
+    # pasada, para eso está el `On Error = Continue` del nodo.
+    return f"{account.broker_id}:{account.name} ({market})", market, instantiate_broker(account)
+
+
+def _symbol_filter(node, state: ExecutionState) -> str | None:
+    """El par al que se acotan las órdenes, o `None` para "todos".
+
+    Se acepta tanto `BTCUSDT` como `btcusdt`. Vacío = todos los pares, que
+    es lo que hacen Binance (spot y futuros) y los futuros de Bitunix. El
+    spot de Bitunix NO lo soporta y levanta un error que lo explica -- ver
+    `BitunixAccountDataProvider._spot_open_orders`."""
+    raw = str(node.config.get("symbol") or "").strip().upper()
+    return raw or None
 
 
 @register_executor
@@ -485,7 +486,8 @@ class BalanceExecutor(NodeExecutor):
     type_key = "balance"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        source, raw = _balance_source(node, state)
+        source, market, broker = _account_context(node, state)
+        raw = broker.get_balance(market) if broker is not None else {}
         raw = {str(asset): float(amount) for asset, amount in (raw or {}).items()}
 
         asset_filter = str(node.config.get("asset") or "").strip().upper()
@@ -503,21 +505,97 @@ class BalanceExecutor(NodeExecutor):
         return NodeExecutionResult(output=balances)
 
 
+def _paper_pending_orders(broker, symbol: str | None) -> list[dict]:
+    """Pendientes del PaperBroker -- mismo filtro que
+    `sync_operations_snapshot.pending_orders`, leído directo de
+    `broker.state` por la misma razón de frescura que OpenPositionsExecutor
+    (`sync_operations_snapshot` en vivo solo corre al final del pase, y en
+    backtest no corre nunca). Las piernas de un OCO se excluyen: el TP y el
+    SL de una posición ya abierta no son órdenes de entrada esperando."""
+    return [
+        _serialize_pending_order(o)
+        for o in broker.state.pending_orders
+        if not o.is_oco_leg and (symbol is None or o.symbol.upper() == symbol)
+    ]
+
+
 @register_executor
 class OpenOrdersExecutor(NodeExecutor):
-    """Órdenes PENDIENTES (no llenadas, excluyendo piernas OCO) -- mismo
-    filtro que `sync_operations_snapshot.pending_orders`, leído directo de
-    `state.broker.state` por la misma razón de frescura que
-    OpenPositionsExecutor."""
+    """Órdenes pendientes: colocadas y todavía sin llenar.
+
+    De DÓNDE se leen depende de con qué esté cableado el grafo, no de un
+    parámetro: con un sub-nodo Bitunix/Binance real se preguntan al exchange
+    (spot o futuros según el `market` de ESE sub-nodo); con un `paperbroker`
+    o sin sub-nodo, se leen del broker simulado de la corrida. Así el mismo
+    grafo sirve para backtest y para vivo sin tocarlo.
+
+    **Parámetros**: `symbol` -- vacío = todos los pares. Ojo: el spot de
+    Bitunix no permite listar toda la cuenta (su endpoint exige símbolo) y
+    en ese caso el nodo falla explicándolo, en vez de devolver una lista
+    vacía que se leería como "no tengo órdenes".
+    """
 
     type_key = "open-orders"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        if state.broker is None:
+        source, market, broker = _account_context(node, state)
+        if broker is None:
             return NodeExecutionResult(output=[])
-        orders = [
-            _serialize_pending_order(o)
-            for o in state.broker.state.pending_orders
-            if not o.is_oco_leg
-        ]
+
+        symbol = _symbol_filter(node, state)
+        if source == "paper":
+            return NodeExecutionResult(output=_paper_pending_orders(broker, symbol))
+
+        orders = broker.get_open_orders(market, symbol)
+        for order in orders:
+            order["source"] = source
         return NodeExecutionResult(output=orders)
+
+
+@register_executor
+class CancelOrdersExecutor(NodeExecutor):
+    """Cancela las órdenes pendientes y emite los ids cancelados.
+
+    Es el complemento que le faltaba a Open Orders: una entrada límite dejada
+    en un Order Block al que el precio no vuelve se queda pendiente para
+    siempre, y con ella bloqueada cualquier guarda del tipo
+    "no abrir otra si ya hay una".
+
+    Igual que Open Orders, opera sobre el exchange real o sobre el broker
+    simulado según el sub-nodo de conexión del grafo, y hereda de él si es
+    spot o futuros.
+
+    **Parámetros**: `symbol` -- vacío = todos los pares.
+
+    Se DISPARA por compuerta (`gate_triggered`), no en cada vela: cancelar es
+    una acción, no una consulta. Sin nada truthy en la entrada no hace nada y
+    lo dice en su salida, para que se distinga de "no había nada que
+    cancelar".
+    """
+
+    type_key = "cancel-all-orders"
+
+    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        if not gate_triggered(node, state):
+            return NodeExecutionResult(output=None)
+
+        source, market, broker = _account_context(node, state)
+        if broker is None:
+            return NodeExecutionResult(output={"cancelled": [], "count": 0, "source": None})
+
+        symbol = _symbol_filter(node, state)
+        if source == "paper":
+            pendientes = _paper_pending_orders(broker, symbol)
+            for order in pendientes:
+                broker.cancel_order(order["symbol"], order["order_id"])
+            cancelled = [str(o["order_id"]) for o in pendientes]
+        else:
+            cancelled = broker.cancel_open_orders(market, symbol)
+
+        return NodeExecutionResult(output={
+            "cancelled": cancelled,
+            "count": len(cancelled),
+            "symbol": symbol,
+            "market": market,
+            "source": source,
+        })
