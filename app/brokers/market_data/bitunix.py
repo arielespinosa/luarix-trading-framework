@@ -5,6 +5,7 @@ import pandas as pd
 import requests
 from bitunix import BitunixClient
 
+from app.brokers.bitunix_response import unwrap
 from app.brokers.market_data.provider import DataFormat, MarketDataProvider
 from app.core.models.market import Candle
 
@@ -37,9 +38,14 @@ class BitunixMarketDataProvider(MarketDataProvider):
             "1d": "D", "1w": "W", "1M": "M",
         }
         raw = self.client.get_kline_data(symbol, interval_map.get(interval, "60"))
-        klines = raw.get("data", raw) if isinstance(raw, dict) else raw
-        if klines is None:
-            klines = []
+        # `on_null=[]` conserva el comportamiento previo para "no hay velas en
+        # ese rango" (respuesta correcta con `data: null`), pero un RECHAZO
+        # ahora levanta en vez de devolver una lista vacía. Antes las dos
+        # cosas eran indistinguibles: un símbolo mal escrito, un intervalo no
+        # soportado o unas credenciales caducadas daban exactamente el mismo
+        # "0 velas" que un rango sin datos, y `ensure_coverage` se quedaba
+        # reintentando un hueco que nunca se iba a llenar.
+        klines = unwrap(raw, "la consulta de velas", on_null=[])
         candles = []
         for item in klines[:limit]:
             if isinstance(item, dict):
@@ -82,12 +88,13 @@ class BitunixMarketDataProvider(MarketDataProvider):
         pass
 
     def get_last_price(self, symbol: str) -> float:
-        raw = self.client.get_latest_price(symbol)
-        data = raw.get("data", {}) if isinstance(raw, dict) else {}
+        # Sin `on_null`: un precio no tiene valor neutro razonable. El `0.0`
+        # que devolvía antes ante un rechazo era el peor resultado posible --
+        # se propagaba a cálculos de cantidad y niveles como si fuera real.
+        data = unwrap(self.client.get_latest_price(symbol), "la consulta del último precio")
         if isinstance(data, str):
             return float(data)
         return float(data.get("price", 0.0))
 
     def get_order_book(self, symbol: str, limit: int = 20) -> dict:
-        raw = self.client.get_depth_data(symbol, 2)
-        return raw.get("data", raw) if isinstance(raw, dict) else {}
+        return unwrap(self.client.get_depth_data(symbol, 2), "la consulta del libro de órdenes", on_null={})

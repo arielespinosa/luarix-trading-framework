@@ -150,3 +150,12 @@ class BalanceExecutorTests(TestCase):
     def test_no_broker_at_all_returns_empty_list(self):
         node = _node_with_paper_broker()
         self.assertEqual(BalanceExecutor().execute(node, _state(broker=None)).output, [])
+
+    def test_asset_filter_emits_the_record_even_with_no_balance(self):
+        # Clave para poder escribir `{{ ... .json.amount }} > X` en un IF: si
+        # el registro pudiera desaparecer, el token no resolveria y la
+        # comparacion fallaria en silencio en vez de dar False.
+        node = _node_with_paper_broker({"asset": "USDT"})
+        broker = _FakeBalanceBroker({"BTC": 3.0})
+        result = BalanceExecutor().execute(node, _state(broker=broker))
+        self.assertEqual(result.output, [{"asset": "USDT", "amount": 0.0, "source": "paper"}])

@@ -444,12 +444,19 @@ class BalanceExecutor(NodeExecutor):
     único que las dos implementaciones garantizan.
 
     Params:
-      `asset` -- filtra a un solo activo (ej. "USDT"). Vacío = todos. Además
-        de acortar la lista, es lo que hace utilizable el nodo dentro de una
-        expresión: sobre una lista, `{{ $node["bal"].json.amount }}` resuelve
-        el ÚLTIMO registro, así que solo es predecible cuando queda uno.
-      `include_zero` -- por defecto se ocultan los saldos en cero; Binance
-        devuelve cientos de activos vacíos y ahogan la salida.
+      `asset` -- filtra a un solo activo (ej. "USDT"). Vacío = todos.
+      `include_zero` -- por defecto se ocultan los saldos en cero; una cuenta
+        de Bitunix lista sus 24 monedas y una de Binance cientos, casi todas
+        vacías, y ahogan la salida.
+
+    Con `asset` puesto SIEMPRE se emite su registro, aunque el saldo sea 0 y
+    aunque el broker ni siquiera lo mencione. Es lo que hace que el nodo se
+    pueda usar dentro de una condición: `{{ $node["bal"].json.amount }}`
+    resuelve el ÚLTIMO registro de la lista, así que con el filtro puesto hay
+    exactamente uno y el token siempre da un número. Si el registro pudiera
+    desaparecer, un IF con `amount > 100` no daría False -- daría un error de
+    comparación entre el texto del token sin resolver y un número, que el
+    motor traga como False sin decir por qué.
 
     Orden descendente por cantidad: lo que más pesa, primero.
     """
@@ -458,19 +465,19 @@ class BalanceExecutor(NodeExecutor):
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         source, raw = _balance_source(node, state)
+        raw = {str(asset): float(amount) for asset, amount in (raw or {}).items()}
 
         asset_filter = str(node.config.get("asset") or "").strip().upper()
+        if asset_filter:
+            amount = next((v for k, v in raw.items() if k.upper() == asset_filter), 0.0)
+            return NodeExecutionResult(output=[{"asset": asset_filter, "amount": amount, "source": source}])
+
         include_zero = bool(node.config.get("include_zero", False))
-
-        balances = []
-        for asset, amount in (raw or {}).items():
-            if asset_filter and str(asset).upper() != asset_filter:
-                continue
-            amount = float(amount)
-            if amount == 0 and not include_zero:
-                continue
-            balances.append({"asset": asset, "amount": amount, "source": source})
-
+        balances = [
+            {"asset": asset, "amount": amount, "source": source}
+            for asset, amount in raw.items()
+            if amount != 0 or include_zero
+        ]
         balances.sort(key=lambda row: row["amount"], reverse=True)
         return NodeExecutionResult(output=balances)
 

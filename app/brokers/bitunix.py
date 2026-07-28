@@ -2,6 +2,7 @@ from bitunix import BitunixClient
 
 from app.brokers.account_data.bitunix import BitunixAccountDataProvider
 from app.brokers.base import Broker
+from app.brokers.bitunix_response import BitunixApiError, unwrap
 from app.brokers.market_data.bitunix import BitunixMarketDataProvider
 from app.core.models.orders import Fill, OrderAck, OrderRequest, OrderStatus, OrderType
 from app.core.models.signals import Side
@@ -52,9 +53,16 @@ class BitunixBroker(Broker):
         price = str(order.price) if order.price else "0"
 
         raw = self.client.place_order(side=side, order_type=order_type, volume=volume, price=price, symbol=order.symbol)
-        data = raw.get("data", {}) if isinstance(raw, dict) else {}
-
+        # SIN `on_null`: si Bitunix rechaza la orden, esto tiene que reventar.
+        # Antes era `raw.get("data", {})`, que ante un `"data": null` dejaba
+        # `data` en `None`... y `None.get("orderId")` habría explotado igual,
+        # pero de haber devuelto `{}` el resultado era peor: un `OrderAck` con
+        # `order_id=""` y `status=NEW`, o sea una orden FANTASMA que el motor
+        # daba por colocada y a la que luego colgaría su SL/TP.
+        data = unwrap(raw, "la colocación de la orden")
         order_id = str(data.get("orderId", ""))
+        if not order_id:
+            raise BitunixApiError(f"Bitunix aceptó la orden pero no devolvió `orderId`: {data!r}")
         ack = OrderAck(
             order_id=order_id,
             symbol=order.symbol,
@@ -71,7 +79,9 @@ class BitunixBroker(Broker):
 
     def update_order(self, symbol: str, order_id: str) -> OrderAck:
         raw = self.client.query_matching_orders(order_id=order_id, symbol=symbol)
-        data = raw.get("data", {}) if isinstance(raw, dict) else {}
+        # `on_null={}`: "no encontré esa orden" es una respuesta legítima y
+        # cae al estado NEW de siempre. Un RECHAZO (code de error) sí levanta.
+        data = unwrap(raw, "la consulta del estado de la orden", on_null={})
         status = OrderStatus(data.get("status", "NEW"))
         return OrderAck(order_id=order_id, symbol=symbol, status=status, side=Side.BUY, quantity=float(data.get("volume", 0)))
 

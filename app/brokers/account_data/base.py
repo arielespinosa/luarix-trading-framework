@@ -9,12 +9,22 @@ class AccountDataProvider(ABC):
     """
 
     @abstractmethod
-    def get_balance(self) -> dict[str, float]:
+    def get_balance(self, market: str = "spot") -> dict[str, float]:
         """
-        Retrieve the account balance for all assets.
+        Retrieve the AVAILABLE balance per asset.
+
+        "Available" and not "total": es el saldo con el que se puede operar
+        ahora mismo, que es la pregunta que hace un grafo antes de entrar.
+        Lo bloqueado (`locked` en Binance, `balanceLocked` en el spot de
+        Bitunix, `margin`/`frozen` en sus futuros) queda fuera.
+
+        Args:
+            market: "spot" (por defecto) o "futures". Un broker que no
+                soporte el mercado pedido debe levantar `NotImplementedError`
+                en vez de devolver el otro en silencio.
 
         Returns:
-            dict[str, float]: A dictionary mapping asset symbols to their respective balances.
+            dict[str, float]: activo -> saldo disponible.
         """
         pass
 
