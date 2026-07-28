@@ -27,21 +27,66 @@ def resolve_data_provider(state: ExecutionState) -> str | None:
     return None
 
 
-def resolve_df(node, state: ExecutionState, default_timeframe: str | None = None) -> pd.DataFrame:
-    """Si `node.config["timeframe"]` está seteado (o se pasa
-    `default_timeframe` para nodos que SIEMPRE necesitan un timeframe
-    superior, ej. semester-range/yearly-range) y difiere del timeframe del
-    trigger, trae esa ventana directo de `marketdata.services.get_history()`
-    (mismo patrón que ya usa `PaperBacktestRunner`, sin `ensure_coverage` --
-    asume datos ya cacheados, igual que la ventana del propio trigger) en vez
-    de usar `state.df`. Patrón "multi-timeframe ya posible hoy" documentado
-    en Fase 5 -- este helper es su primera implementación real: permite que
-    CUALQUIER nodo lea una estructura de un timeframe superior (ej. diario,
-    para un trigger a 4h) sin cambios al motor de ejecución."""
-    timeframe = node.config.get("timeframe") or default_timeframe
-    if not timeframe:
-        return state.df
+# Tipos de nodo cuyo output puede alimentar el puerto "in" (data_type
+# "candles") de un nodo SMC/indicador -- ver `_resolve_upstream_candles`.
+_CANDLE_SOURCE_TYPES = ("get-candles", "on-candle")
 
+
+def _dataframe_from_candle_records(candles: list) -> pd.DataFrame:
+    """Inverso de `records()` (más abajo en este archivo) -- reconstruye el
+    DataFrame que un `get-candles` ya calculó ESTE MISMO tick (orden
+    topológico: corre antes que cualquier nodo colgado de su "out"), con el
+    mismo índice/columnas que el camino de BD de `resolve_df` produce, para
+    que `.indicators`/`.smc` no vean ninguna diferencia según de dónde
+    vinieron las velas."""
+    df = pd.DataFrame(candles)
+    if df.empty:
+        return df
+    df["date"] = pd.to_datetime(df["date"])
+    if "close_time" in df.columns:
+        df["close_time"] = pd.to_datetime(df["close_time"])
+    return df.set_index("date", drop=False)
+
+
+def _resolve_upstream_candles(node, state: ExecutionState) -> pd.DataFrame | None:
+    """El DataFrame que provee el `get-candles`/`on-candle` conectado al
+    puerto "in" de `node`, si hay uno -- ver el plan de wiring de velas.
+
+    Nodos SMC/indicadores son agnósticos a temporalidad POR DISEÑO: leen lo
+    que sea que llegue por su arista de entrada, nunca un `config.timeframe`
+    propio (ese campo nunca fue un param oficial de su catálogo -- si
+    aparece en `config` es dato suelto, de un error real de carga de una
+    estrategia, y se ignora a propósito). El tipo de cada puerto "in" de
+    estos 22 nodos ya está declarado `data_type: "candles"` en el catálogo
+    -- este es el primer lugar que de verdad lo honra.
+
+    Si hay MÁS de una arista de candles al mismo puerto "in" (caso real,
+    decisión explícita del usuario: dejarlo así por ahora en vez de
+    rechazarlo), se toma la PRIMERA encontrada -- una validación más
+    estricta queda pendiente para otra sesión."""
+    for edge in node.incoming_edges.all():
+        if edge.target_port != "in":
+            continue
+        source_node = state.executed_nodes.get(edge.source_node_id)
+        if source_node is None or source_node.type_id not in _CANDLE_SOURCE_TYPES:
+            continue
+        if source_node.type_id == "on-candle":
+            return state.df
+        result = state.node_outputs.get(edge.source_node_id)
+        if result is None or not isinstance(result.output, dict):
+            continue
+        candles = result.output.get("candles")
+        if candles is None:
+            continue
+        return _dataframe_from_candle_records(candles)
+    return None
+
+
+def _fetch_higher_timeframe_df(node, state: ExecutionState, timeframe: str) -> pd.DataFrame:
+    """`default_timeframe` explícito de `resolve_df` -- trae esa ventana
+    directo de `marketdata.services.get_history()` (mismo patrón que ya usa
+    `PaperBacktestRunner`, sin `ensure_coverage` -- asume datos ya
+    cacheados, igual que la ventana del propio trigger)."""
     strategy = state.run.graph.strategy
     # Cache en memoria por (symbol, timeframe, fecha del tick) sobre `state.run`
     # -- el mismo objeto WorkflowRun se reusa en TODAS las pasadas de un
@@ -69,6 +114,28 @@ def resolve_df(node, state: ExecutionState, default_timeframe: str | None = None
     df = df.set_index("date", drop=False) if "date" in df.columns and df.index.name != "date" else df
     cache[cache_key] = df
     return df
+
+
+def resolve_df(node, state: ExecutionState, default_timeframe: str | None = None) -> pd.DataFrame:
+    """La ventana de velas que un nodo SMC/indicador debe analizar.
+
+    Orden de prioridad:
+    1. `default_timeframe`, si el CALLER (no el nodo) lo pasa explícito --
+       reservado para nodos que SIEMPRE necesitan un timeframe superior fijo
+       (ej. semester-range/yearly-range), sin usuarios reales hoy.
+    2. El `get-candles`/`on-candle` conectado al puerto "in" de `node`, si
+       hay uno (`_resolve_upstream_candles`) -- el mecanismo real, agnóstico
+       a temporalidad: el nodo lee lo que sea que le llegue por su arista.
+    3. `state.df` (la vela nativa del trigger) -- fallback para un nodo sin
+       ninguna arista de candles conectada, comportamiento sin cambios."""
+    if default_timeframe:
+        return _fetch_higher_timeframe_df(node, state, default_timeframe)
+
+    upstream = _resolve_upstream_candles(node, state)
+    if upstream is not None:
+        return upstream
+
+    return state.df
 
 
 def upstream_output_by_type(node, state: ExecutionState, type_ids: tuple[str, ...]):

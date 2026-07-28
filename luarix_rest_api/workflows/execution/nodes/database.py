@@ -11,10 +11,12 @@ leer POR QUÉ falló. El usuario pidió explícitamente poder chequear
 éxito/error desde un nodo conectado -- eso solo es posible si el fallo es
 un output normal, no una excepción."""
 
+from datetime import datetime, timezone as dt_timezone
+
 import pandas as pd
 
 from marketdata.partition_utils import ensure_partition_exists
-from marketdata.services import bulk_upsert_candles, get_recent_history
+from marketdata.services import bulk_upsert_candles, get_history, get_recent_history
 from workflows.execution.base import NodeExecutor
 from workflows.execution.nodes._shared import records, resolve_data_provider
 from workflows.execution.registry import register_executor
@@ -58,9 +60,27 @@ class GetCandlesExecutor(NodeExecutor):
         tick = state.tick
         timeframe = node.config.get("timeframe") or tick.timeframe
         limit = int(node.config.get("limit", 500))
+        broker_override = node.config.get("broker")
+        start_date_str = node.config.get("start_date")
+        end_date_str = node.config.get("end_date")
         try:
-            provider = resolve_data_provider(state)
-            df = get_recent_history(tick.symbol, timeframe, upto=tick.open_time, limit=limit, provider=provider)
+            provider = broker_override.lower() if broker_override else resolve_data_provider(state)
+
+            # `end_date` NUNCA puede superar la vela actual, sin importar lo
+            # que el usuario configure -- un backtest no puede ver velas del
+            # futuro (look-ahead bias real, no solo teórico).
+            effective_end = tick.open_time
+            if end_date_str:
+                configured_end = datetime.fromisoformat(end_date_str).replace(tzinfo=dt_timezone.utc)
+                effective_end = min(configured_end, tick.open_time)
+
+            if start_date_str:
+                start = datetime.fromisoformat(start_date_str).replace(tzinfo=dt_timezone.utc)
+                df = get_history(tick.symbol, timeframe, start, effective_end, provider=provider)
+                if limit:
+                    df = df.tail(limit)
+            else:
+                df = get_recent_history(tick.symbol, timeframe, upto=effective_end, limit=limit, provider=provider)
         except Exception as exc:
             return NodeExecutionResult(output={"status": "error", "message": str(exc), "candles": []})
         return NodeExecutionResult(output={

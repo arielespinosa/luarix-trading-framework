@@ -405,18 +405,21 @@ class WorkflowNodePreviewView(StrategyScopedMixin, APIView):
     no a "Execute". Ver el plan ("Play" button).
 
     Solo nodos indicador/SMC (categorías `indicators`/`market-structure`/
-    `smart-money`) -- son los únicos cuyos executors leen solo `node.config`
-    y `state.df` (nunca `node.incoming_edges`, eso es exclusivo de nodos de
-    ejecución/riesgo), así que no hace falta resolver ninguna cadena de
-    nodos padre para previsualizarlos: solo sus propios parámetros + velas
-    reales, tal como pidió el usuario.
+    `smart-money`) -- son los únicos cuyos executors, en un run real, leen
+    su `get-candles`/`on-candle` conectado vía `resolve_df`
+    (`_resolve_upstream_candles`, ver `_shared.py`). ESTA vista no resuelve
+    esa cadena de nodos padre a propósito (solo corre el nodo previsualizado,
+    aislado, sin ejecutar ningún upstream) -- sin ninguna arista conectada
+    en `state.executed_nodes`, `resolve_df` siempre cae a `state.df` acá, así
+    que el preview refleja el cálculo del nodo sobre las velas que esta
+    vista misma trajo (`timeframe`/`broker_account_id` del propio request),
+    no necesariamente lo que vería en una corrida real con su grafo completo.
 
     Se crea un `WorkflowRun` real pero desechable (nunca `graph.active_run`,
-    borrado al final) -- necesario porque `resolve_df()` (nodos SMC
-    multi-timeframe) puede necesitar `state.run.graph`/`state.run.
-    backtest_runs` para resolver un timeframe distinto al de la vela
-    recibida; un `run=None` alcanzaría para el caso común pero rompería ese
-    caso borde."""
+    borrado al final) -- necesario porque `resolve_df()` (nodos SMC con un
+    `default_timeframe` explícito) puede necesitar `state.run.graph`/
+    `state.run.backtest_runs`; un `run=None` alcanzaría para el caso común
+    pero rompería ese caso borde."""
 
     permission_classes = [IsAuthenticated]
 

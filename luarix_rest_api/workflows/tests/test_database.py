@@ -9,6 +9,8 @@ from workflows.execution.nodes.database import GetCandlesExecutor, SaveCandleExe
 from workflows.execution.types import ExecutionState
 from workflows.tests._fakes import FakeNode
 
+UTC = timezone.utc
+
 
 class _FakeBrokerAccount:
     def __init__(self, broker_id):
@@ -150,3 +152,50 @@ class GetCandlesExecutorTests(TestCase):
         self.assertEqual(result.output["status"], "error")
         self.assertEqual(result.output["message"], "query failed")
         self.assertEqual(result.output["candles"], [])
+
+    def test_broker_override_wins_over_resolved_provider(self):
+        run = _FakeRun(graph=_FakeGraph(data_broker_account=_FakeBrokerAccount("BINANCE")))
+        with patch("workflows.execution.nodes.database.get_recent_history", return_value=_sample_history_df()) as mock_history:
+            GetCandlesExecutor().execute(FakeNode(config={"broker": "BITUNIX"}), _state(run=run))
+
+        self.assertEqual(mock_history.call_args.kwargs.get("provider"), "bitunix")
+
+    def test_start_date_uses_bounded_range_history(self):
+        run = _FakeRun()
+        with patch("workflows.execution.nodes.database.get_history", return_value=_sample_history_df()) as mock_history, \
+             patch("workflows.execution.nodes.database.get_recent_history") as mock_recent:
+            GetCandlesExecutor().execute(FakeNode(config={"start_date": "2023-06-01"}), _state(run=run))
+
+        mock_recent.assert_not_called()
+        args, kwargs = mock_history.call_args
+        self.assertEqual(args[2], datetime(2023, 6, 1, tzinfo=UTC))
+        self.assertEqual(args[3], _FakeTick().open_time)
+
+    def test_end_date_in_the_future_is_clamped_to_the_current_tick(self):
+        """Look-ahead bias real, no solo teórico: un `end_date` configurado
+        más adelante que la vela actual NUNCA debe filtrarse hacia
+        adelante, sin importar qué escriba el usuario."""
+        run = _FakeRun()
+        with patch("workflows.execution.nodes.database.get_recent_history", return_value=_sample_history_df()) as mock_history:
+            GetCandlesExecutor().execute(
+                FakeNode(config={"end_date": "2030-01-01"}), _state(run=run, tick=_FakeTick())
+            )
+
+        self.assertEqual(mock_history.call_args.kwargs.get("upto"), _FakeTick().open_time)
+
+    def test_end_date_in_the_past_is_respected(self):
+        run = _FakeRun()
+        with patch("workflows.execution.nodes.database.get_recent_history", return_value=_sample_history_df()) as mock_history:
+            GetCandlesExecutor().execute(FakeNode(config={"end_date": "2023-01-01"}), _state(run=run))
+
+        self.assertEqual(mock_history.call_args.kwargs.get("upto"), datetime(2023, 1, 1, tzinfo=UTC))
+
+    def test_start_and_future_end_date_clamps_range_end_to_the_tick(self):
+        run = _FakeRun()
+        with patch("workflows.execution.nodes.database.get_history", return_value=_sample_history_df()) as mock_history:
+            GetCandlesExecutor().execute(
+                FakeNode(config={"start_date": "2023-01-01", "end_date": "2030-01-01"}), _state(run=run)
+            )
+
+        args, kwargs = mock_history.call_args
+        self.assertEqual(args[3], _FakeTick().open_time)

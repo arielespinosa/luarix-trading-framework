@@ -80,25 +80,23 @@ class WorkflowNodePreviewViewTests(TestCase):
         self.graph.refresh_from_db()
         self.assertIsNone(self.graph.active_run_id)
 
-    def test_multi_timeframe_smc_node_does_not_crash(self):
-        """Caso borde real: un nodo con su propio `config.timeframe` (distinto
-        del tick) hace que `resolve_df()` necesite `state.run.graph`/
-        `state.run.backtest_runs` -- confirma que el `WorkflowRun` desechable
-        que crea la vista alcanza para resolverlo sin crashear."""
+    def test_stray_config_timeframe_is_ignored_by_smc_nodes(self):
+        """SMC/indicadores nunca leen su propio `config.timeframe` (nunca fue
+        un param oficial de su catálogo -- ver el plan de wiring de velas):
+        si aparece de todos modos (dato suelto de una carga vieja), se
+        ignora sin crashear y sin disparar ningún fetch a la BD -- el nodo
+        sigue operando sobre las velas que esta vista misma trajo."""
         swing_high_type = NodeDefinition.objects.get(pk="swing-high")
         node = WorkflowNode.objects.create(
             graph=self.graph, type=swing_high_type, client_id="node_swing_htf",
             config={"lookback": 5, "timeframe": "1d"},
         )
 
-        # `resolve_df()` (`workflows/execution/nodes/_shared.py`) does a
-        # LOCAL `from marketdata.services import get_history` inside its own
-        # function body -- must patch the true source module, patching
-        # `_shared.get_history` would have no effect on that local import.
-        with patch("marketdata.services.get_history", return_value=_stub_df()):
+        with patch("marketdata.services.get_history") as mock_get_history:
             response = self._post(node)
 
         self.assertEqual(response.status_code, 200)
+        mock_get_history.assert_not_called()
 
     def test_non_indicator_smc_node_is_rejected(self):
         """Un nodo de ejecución (ej. Market Order) nunca debe poder
