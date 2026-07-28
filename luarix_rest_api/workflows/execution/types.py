@@ -58,5 +58,15 @@ class ExecutionState:
     df: pd.DataFrame | None
     run: "WorkflowRun"
     broker: Broker | None = None
+    # ¿Esta pasada puede hablar con el exchange REAL (saldos, órdenes,
+    # cancelaciones), o todo va contra el simulador?
+    #
+    # `False` por defecto, y a propósito: un borrador que se está armando no
+    # debe poder mover dinero por accidente. Lo enciende explícitamente el
+    # interruptor "Use real broker" del modal de Execute, y siempre un
+    # despliegue en vivo (`dispatch.py`). Un backtest NUNCA -- ver
+    # `nodes/execution.py::_execution_broker`, que además lo bloquea por
+    # `run_mode` aunque este campo llegara en `True`.
+    allow_real_broker: bool = False
     node_outputs: dict[str, NodeExecutionResult] = field(default_factory=dict)
     executed_nodes: dict[int, "WorkflowNode"] = field(default_factory=dict)

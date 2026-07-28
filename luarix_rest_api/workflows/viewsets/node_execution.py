@@ -83,12 +83,16 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
     alcanzable desde más de un trigger real, se le pregunta al frontend
     cuál usar (`ambiguous_triggers`) en vez de elegir uno arbitrariamente.
 
-    `get_candles_from_broker` (bool, default `False`) -- cuando un On Candle
+    `use_real_broker` (bool, default `False`; alias antiguo
+    `get_candles_from_broker`) -- cuando un On Candle
     SÍ termina resolviéndose (es el nodo clickeado o aparece más abajo en el
     camino), controla si además golpea al broker real (`ensure_coverage`,
     la llamada de red que hace lenta esta acción) o se conforma con lo que
     ya haya cacheado en la BD para ese broker/símbolo/timeframe. El
     frontend lo expone como un switch en el mismo modal de "¿compilar?".
+    Y ADEMÁS decide si los nodos de cuenta/orden (Balance, Open Orders,
+    Cancel All Orders, Market/Limit Order) hablan con el exchange real o
+    con el PaperBroker: apagado, un borrador nunca puede mover dinero.
     """
 
     permission_classes = [IsAuthenticated]
@@ -195,7 +199,18 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
         # para ese broker/symbol/timeframe, sin red -- sigue resolviendo la
         # cuenta conectada (barato, sin red) para saber DE QUÉ broker leer,
         # simplemente no la usa para pedirle nada nuevo.
-        get_candles_from_broker = bool(request.data.get("get_candles_from_broker", False))
+        # El interruptor "Use real broker" del modal de Execute. Gobierna DOS
+        # cosas que antes estaban desacopladas y confundían:
+        #   · si se le piden velas frescas al broker (`ensure_coverage`), que
+        #     es lo único que hacía cuando se llamaba `get_candles_from_broker`;
+        #   · y si los nodos de cuenta y de orden hablan con el exchange REAL
+        #     o con el simulador (`ExecutionState.allow_real_broker`).
+        # Se acepta el nombre viejo como alias para no romper un cliente que
+        # todavía no se haya actualizado.
+        use_real_broker = bool(
+            request.data.get("use_real_broker",
+                             request.data.get("get_candles_from_broker", False))
+        )
 
         def _resolve_trigger_market_data(node):
             """Invocada por el motor, perezosamente, apenas encuentra (en
@@ -234,15 +249,15 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
                             "before testing it."
                         )
                     provider = account.broker_id.lower()
-                    if get_candles_from_broker:
+                    if use_real_broker:
                         lookback = pd.Timedelta(TIMEFRAME_PANDAS_FREQ[node_timeframe]) * _EXECUTE_COVERAGE_LOOKBACK_CANDLES
                         ensure_coverage(account, symbol, node_timeframe, reference_time - lookback, reference_time)
 
             df = get_recent_history(symbol, node_timeframe, reference_time, provider=provider)
             if df.empty:
                 hint = (
-                    " Turn on \"Get Candles from Broker\" to fetch it."
-                    if node.type_id == "on-candle" and not get_candles_from_broker and provider is not None
+                    " Turn on \"Use real broker\" to fetch it."
+                    if node.type_id == "on-candle" and not use_real_broker and provider is not None
                     else ""
                 )
                 raise ValueError(f"No recent {node_timeframe} history available for {symbol}.{hint}")
@@ -308,6 +323,7 @@ class WorkflowNodeExecuteView(StrategyScopedMixin, APIView):
             mode=mode,
             target_node_pk=target_node.pk if mode in ("single", "cascade") else None,
             resolve_trigger_data=_resolve_trigger_market_data,
+            allow_real_broker=use_real_broker,
         )
 
         # Build response using NodeExecutionLog rows so we can include

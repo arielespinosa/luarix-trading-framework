@@ -183,7 +183,10 @@ def dispatch_candle(tick: Candle, df: pd.DataFrame) -> list[WorkflowRun]:
         broker.on_candle(symbol=tick.symbol, interval=tick.timeframe, tick=df.iloc[-1])
 
         for node in matching_nodes:
-            state = engine.execute(graph.active_run, node, tick, df, broker=broker)
+            # Un grafo DESPLEGADO opera de verdad: si su sub-nodo Broker
+            # apunta a una cuenta real, las órdenes van al exchange.
+            state = engine.execute(graph.active_run, node, tick, df, broker=broker,
+                                   allow_real_broker=True)
             persist_smc_elements(graph.active_run, state, owner=graph.strategy.owner)
             curate_and_append_logs(graph.active_run, graph.strategy, "logs")
             _broadcast_node_events(graph.active_run_id, state, tick)

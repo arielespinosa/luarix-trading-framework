@@ -54,6 +54,7 @@ class WorkflowEngine:
         target_node_pk: int | None = None,
         edges: list | None = None,
         resolve_trigger_data: Callable[[WorkflowNode], tuple[Candle, pd.DataFrame]] | None = None,
+        allow_real_broker: bool = False,
     ) -> ExecutionState:
         """Una pasada sobre un `run` ya existente.
 
@@ -87,7 +88,8 @@ class WorkflowEngine:
         `execute()` dispare su propia query idéntica (`self.graph.edges.all()`)
         por segunda vez en el mismo request. Ver el plan de perf.
         """
-        state = ExecutionState(tick=tick, df=df, run=run, broker=broker)
+        state = ExecutionState(tick=tick, df=df, run=run, broker=broker,
+                               allow_real_broker=allow_real_broker)
 
         def _tick_time():
             return state.tick.open_time if state.tick is not None else None

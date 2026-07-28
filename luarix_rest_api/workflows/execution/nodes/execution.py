@@ -455,6 +455,14 @@ def _account_context(node, state: ExecutionState):
     if subnode is None or subnode.type_id == "paperbroker":
         return "paper", market, state.broker
 
+    # El interruptor "Use real broker" manda por encima del cableado: un
+    # borrador que se está armando NO habla con el exchange aunque tenga la
+    # cuenta enchufada. Se enciende a mano en el modal de Execute, y siempre
+    # en un despliegue en vivo (`dispatch.py`). Sin él, todo -- saldos,
+    # órdenes vivas, cancelaciones y colocaciones -- va al simulador.
+    if not state.allow_real_broker:
+        return "paper", market, state.broker
+
     account = resolve_broker_account_for_on_candle(owner, state.run.graph)
     if account is None:
         return "paper", market, state.broker

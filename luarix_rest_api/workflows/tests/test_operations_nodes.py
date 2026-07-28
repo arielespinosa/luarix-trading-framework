@@ -466,3 +466,39 @@ class ExecutionBrokerRoutingTests(TestCase):
         simulador = self._Simulador()
         broker, _ = _execution_broker(FakeNode(), self._state("manual", simulador))
         self.assertIs(broker, simulador)
+
+
+class RealBrokerSwitchTests(TestCase):
+    """El interruptor "Use real broker". Apagado (por defecto) TODO va al
+    simulador, aunque el grafo tenga una cuenta real cableada."""
+
+    class _Simulador:
+        def get_balance(self, market="spot"):
+            return {"USDT": 10000.0}
+
+    def _nodo_con_bitunix(self):
+        return FakeNode(incoming_edges=[
+            FakeEdge(source_node_id=1, client_id="broker", target_port="broker",
+                     type_id="bitunix", node_kind="subnode", config={"market": "futures"}),
+        ])
+
+    def _state(self, allow_real):
+        from workflows.tests._fakes import FakeGraph
+        return ExecutionState(tick=None, df=None, node_outputs={}, broker=self._Simulador(),
+                              run=FakeRun(graph=FakeGraph()), allow_real_broker=allow_real)
+
+    def test_apagado_va_al_simulador_pese_al_subnodo_real(self):
+        source, market, broker = _account_context(self._nodo_con_bitunix(), self._state(False))
+        self.assertEqual(source, "paper")
+        # El mercado SI se hereda igual: apagar el interruptor no convierte
+        # una estrategia de futuros en una de spot, solo la simula.
+        self.assertEqual(market, "futures")
+        self.assertIsInstance(broker, self._Simulador)
+
+    def test_por_defecto_esta_apagado(self):
+        state = ExecutionState(tick=None, df=None, run=FakeRun(), node_outputs={})
+        self.assertFalse(state.allow_real_broker)
+
+    def test_el_balance_apagado_es_el_simulado(self):
+        result = BalanceExecutor().execute(self._nodo_con_bitunix(), self._state(False))
+        self.assertEqual(result.output, [{"asset": "USDT", "amount": 10000.0, "source": "paper"}])
