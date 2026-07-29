@@ -198,7 +198,14 @@ class AccountContextTests(TestCase):
         self.assertEqual(broker.market_pedido, "futures")
 
 
-class OpenOrdersScopedToStrategySymbolTests(TestCase):
+class OpenOrdersSymbolTests(TestCase):
+    """`symbol` opcional: vacio = el par de la estrategia, escrito = ese par.
+
+    Las dos versiones anteriores fallaban en un extremo cada una -- 0065
+    dejaba el par indefinido por defecto (y el spot de Bitunix exige uno),
+    0067 lo fijaba a la estrategia sin escapatoria. Aqui se comprueban los
+    dos casos a la vez."""
+
     def _state_con_pendientes(self, *orders):
         return _state(broker=_FakeBroker(EngineState(pending_orders=list(orders))))
 
@@ -208,30 +215,98 @@ class OpenOrdersScopedToStrategySymbolTests(TestCase):
             price=Decimal("100"), status=OrderStatus.NEW, order_id=order_id,
         )
 
-    def test_solo_devuelve_el_par_de_la_estrategia(self):
-        # El par NO es parametro del nodo: sale de la estrategia. Una
-        # estrategia opera un simbolo, y ver las ordenes de otro par no
-        # responde a ninguna pregunta que su grafo se haga.
+    def test_vacio_cae_al_par_de_la_estrategia(self):
         node = FakeNode(incoming_edges=[_paper_subnode_edge()])
         result = OpenOrdersExecutor().execute(
             node, self._state_con_pendientes(self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)))
         self.assertEqual([o["symbol"] for o in result.output], ["BTCUSDT"])
 
-    def test_un_symbol_en_la_config_ya_no_se_mira(self):
-        # Residuo de la version anterior: si quedo escrito en algun grafo, se
-        # ignora en vez de acotar a un par ajeno a la estrategia.
-        node = FakeNode({"symbol": "bnbusdt"}, incoming_edges=[_paper_subnode_edge()])
+    def test_un_symbol_escrito_acota_a_ese_par(self):
+        # Lo que 0067 se habia llevado por delante: poder mirar OTRO par.
+        node = FakeNode({"symbol": "BNBUSDT"}, incoming_edges=[_paper_subnode_edge()])
         result = OpenOrdersExecutor().execute(
             node, self._state_con_pendientes(self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)))
-        self.assertEqual([o["symbol"] for o in result.output], ["BTCUSDT"])
+        self.assertEqual([o["symbol"] for o in result.output], ["BNBUSDT"])
+
+    def test_se_normaliza_a_mayusculas_y_sin_espacios(self):
+        # Un "  bnbusdt " tecleado en el panel no deberia ser la causa de un
+        # 400 del exchange.
+        node = FakeNode({"symbol": "  bnbusdt "}, incoming_edges=[_paper_subnode_edge()])
+        result = OpenOrdersExecutor().execute(
+            node, self._state_con_pendientes(self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)))
+        self.assertEqual([o["symbol"] for o in result.output], ["BNBUSDT"])
+
+
+class OpenPositionsSymbolTests(TestCase):
+    def _state_con_posiciones(self, *entries):
+        return _state(broker=_FakeBroker(EngineState(filled_orders=list(entries))))
+
+    def test_vacio_cae_al_par_de_la_estrategia(self):
+        state = self._state_con_posiciones(
+            _filled_entry(order_id=1, symbol="BTCUSDT"), _filled_entry(order_id=2, symbol="BNBUSDT"))
+        result = OpenPositionsExecutor().execute(FakeNode(), state)
+        self.assertEqual([p["symbol"] for p in result.output], ["BTCUSDT"])
+
+    def test_un_symbol_escrito_acota_a_ese_par(self):
+        # Sin este filtro, "?tengo posicion abierta?" en BTCUSDT respondia que
+        # si por una posicion en otro par que abrio otra rama del grafo.
+        state = self._state_con_posiciones(
+            _filled_entry(order_id=1, symbol="BTCUSDT"), _filled_entry(order_id=2, symbol="BNBUSDT"))
+        result = OpenPositionsExecutor().execute(FakeNode({"symbol": "BNBUSDT"}), state)
+        self.assertEqual([p["symbol"] for p in result.output], ["BNBUSDT"])
 
 
 class CancelOrdersExecutorTests(TestCase):
+    class _CancellingBroker(_FakeBroker):
+        def __init__(self, state):
+            super().__init__(state)
+            self.canceladas = []
+
+        def cancel_order(self, symbol, order_id):
+            self.canceladas.append((symbol, order_id))
+
+    def _pending(self, symbol, order_id):
+        return PaperOrder(
+            symbol=symbol, side=OrderSide.BUY, type=OrderType.LIMIT, quantity=Decimal("1"),
+            price=Decimal("100"), status=OrderStatus.NEW, order_id=order_id,
+        )
+
+    def _state_disparado(self, broker):
+        """Un nodo Cancel Orders con su sub-nodo `paperbroker` y una compuerta
+        abierta cualquiera colgada del puerto `in`."""
+        from workflows.execution.types import NodeExecutionResult
+        node = FakeNode(incoming_edges=[
+            _paper_subnode_edge(),
+            FakeEdge(source_node_id=9, client_id="rsi", target_port="in", source_port="out", type_id="rsi"),
+        ])
+        state = _state(broker=broker)
+        state.node_outputs[9] = NodeExecutionResult(output={"rsi": 70})
+        state.executed_nodes[9] = type(
+            "N", (), {"type_id": "rsi", "type": type("T", (), {"outputs": [{"id": "out"}]})()})()
+        return node, state
+
     def test_sin_compuerta_no_cancela_nada(self):
         # Cancelar es una accion, no una consulta: sin nada truthy en la
         # entrada el nodo no debe tocar el broker.
         node = FakeNode(incoming_edges=[_paper_subnode_edge()])
         self.assertIsNone(CancelOrdersExecutor().execute(node, _state()).output)
+
+    def test_vacio_cancela_solo_el_par_de_la_estrategia(self):
+        broker = self._CancellingBroker(EngineState(
+            pending_orders=[self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)]))
+        node, state = self._state_disparado(broker)
+        result = CancelOrdersExecutor().execute(node, state)
+        self.assertEqual(broker.canceladas, [("BTCUSDT", 1)])
+        self.assertEqual(result.output["symbol"], "BTCUSDT")
+
+    def test_un_symbol_escrito_cancela_solo_ese_par(self):
+        broker = self._CancellingBroker(EngineState(
+            pending_orders=[self._pending("BTCUSDT", 1), self._pending("BNBUSDT", 2)]))
+        node, state = self._state_disparado(broker)
+        node.config["symbol"] = "BNBUSDT"
+        result = CancelOrdersExecutor().execute(node, state)
+        self.assertEqual(broker.canceladas, [("BNBUSDT", 2)])
+        self.assertEqual(result.output["symbol"], "BNBUSDT")
 
 
 class OrderSideAndSizeTests(TestCase):

@@ -1618,7 +1618,7 @@
             {
               "key": "symbol",
               "type": "string",
-              "description": "Par al que se acoto, vacio si fueron todos"
+              "description": "Par sobre el que se cancelo"
             },
             {
               "key": "market",
@@ -1634,7 +1634,15 @@
           "data_type": "order"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "symbol",
+          "hint": "Vacio = el par de la estrategia. Ponlo solo si este nodo debe operar/consultar OTRO par.",
+          "type": "text",
+          "label": "Symbol",
+          "default": ""
+        }
+      ],
       "dynamic_inputs": null,
       "is_executable": true,
       "node_kind": "standard"
@@ -5960,6 +5968,13 @@
       ],
       "params": [
         {
+          "key": "symbol",
+          "hint": "Vacio = el par de la estrategia. Ponlo solo si este nodo debe operar/consultar OTRO par.",
+          "type": "text",
+          "label": "Symbol",
+          "default": ""
+        },
+        {
           "key": "side",
           "hint": "Auto = lo deduce del Entry Condition que disparo, y si no hay ninguno usa el lado fijo de la estrategia. Buy/Sell lo fija aqui y no depende de nada mas.",
           "type": "select",
@@ -6928,6 +6943,13 @@
         }
       ],
       "params": [
+        {
+          "key": "symbol",
+          "hint": "Vacio = el par de la estrategia. Ponlo solo si este nodo debe operar/consultar OTRO par.",
+          "type": "text",
+          "label": "Symbol",
+          "default": ""
+        },
         {
           "key": "side",
           "hint": "Auto = lo deduce del Entry Condition que disparo, y si no hay ninguno usa el lado fijo de la estrategia. Buy/Sell lo fija aqui y no depende de nada mas.",
@@ -8707,7 +8729,15 @@
           "data_type": "series"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "symbol",
+          "hint": "Vacio = el par de la estrategia. Ponlo solo si este nodo debe operar/consultar OTRO par.",
+          "type": "text",
+          "label": "Symbol",
+          "default": ""
+        }
+      ],
       "dynamic_inputs": null,
       "is_executable": true,
       "node_kind": "standard"
@@ -8776,7 +8806,15 @@
           "data_type": "series"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "symbol",
+          "hint": "Vacio = el par de la estrategia. Ponlo solo si este nodo debe operar/consultar OTRO par.",
+          "type": "text",
+          "label": "Symbol",
+          "default": ""
+        }
+      ],
       "dynamic_inputs": null,
       "is_executable": true,
       "node_kind": "standard"
@@ -12552,6 +12590,13 @@
         }
       ],
       "params": [
+        {
+          "key": "symbol",
+          "hint": "Vacio = el par de la estrategia. Ponlo solo si este nodo debe operar/consultar OTRO par.",
+          "type": "text",
+          "label": "Symbol",
+          "default": ""
+        },
         {
           "key": "tranches",
           "type": "text",

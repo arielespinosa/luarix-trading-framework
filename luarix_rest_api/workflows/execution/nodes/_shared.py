@@ -381,6 +381,30 @@ def resolve_order_side(node, state: ExecutionState) -> str:
     return resolve_trade_side(state)
 
 
+def resolve_symbol(node, state: ExecutionState) -> str:
+    """El par sobre el que actúa ESTE nodo: el suyo si lo tiene, si no el de
+    la estrategia.
+
+    Historia corta: 0065 le dio un `symbol` propio a `open-orders`/
+    `cancel-all-orders`, 0067 se lo quitó ("una estrategia opera UN símbolo")
+    y pasó a leer `strategy.symbol_id` a secas. Lo segundo arregló la
+    duplicación pero se llevó por delante la flexibilidad: un grafo no podía
+    mirar las pendientes de otro par, ni cubrir en un par distinto al que
+    dispara la señal, ni cancelar la pata que quedó viva en otro mercado.
+
+    Esta es la tercera versión y la que concilia las dos: el campo existe,
+    pero VACÍO significa "el de la estrategia" -- que es lo que hace el 99%
+    de los grafos, sin escribir nada y sin nada que mantener sincronizado a
+    mano. Mismo patrón que `get-candles` ya usa para su `symbol`/`timeframe`/
+    `broker` (migración 0068), y que `resolve_order_side` usa para el lado.
+
+    Se normaliza en MAYÚSCULAS: los exchanges esperan "BTCUSDT", y un
+    "btcusdt" escrito a mano en el modal no debería ser la causa de un 400
+    del broker."""
+    configured = str(node.config.get("symbol") or "").strip().upper()
+    return configured or state.run.graph.strategy.symbol_id
+
+
 # `calc_quantity` exige 0 < percent < 1 ESTRICTO, así que "todo el capital"
 # no es representable: 0.99 es la aproximación que se usaba hardcodeada.
 MAX_SIZE_PERCENT = 0.99

@@ -13,6 +13,7 @@ from workflows.execution.nodes._shared import (
     latest_record,
     resolve_order_percent,
     resolve_order_side,
+    resolve_symbol,
     resolve_trade_side,
     upstream_output_by_type,
 )
@@ -106,7 +107,10 @@ class MarketOrderExecutor(NodeExecutor):
     `Strategy.side` estático -- ver `resolve_order_side`.
 
     `size_pct`: qué porcentaje del capital compromete (99 por defecto, que
-    era el valor hardcodeado de antes)."""
+    era el valor hardcodeado de antes).
+
+    `symbol`: sobre qué par se coloca. Vacío = el de la estrategia, ver
+    `resolve_symbol`."""
 
     type_key = "market-order"
 
@@ -115,6 +119,7 @@ class MarketOrderExecutor(NodeExecutor):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
+        symbol = resolve_symbol(node, state)
         side = resolve_order_side(node, state)
         price = float(state.tick.close)
         quantity = calc_quantity(price, strategy.capital, resolve_order_percent(node))
@@ -123,13 +128,13 @@ class MarketOrderExecutor(NodeExecutor):
         # _filled() rompe con order.price=None.
         broker, market = _execution_broker(node, state)
         order = OrderRequest(
-            symbol=strategy.symbol_id, side=Side(side), quantity=quantity,
+            symbol=symbol, side=Side(side), quantity=quantity,
             order_type=OrderType.MARKET, price=price, market=market,
         )
         ack, _ = broker.place_order(order)
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
-            "price": price, "market": market,
+            "price": price, "market": market, "symbol": symbol,
         })
 
 
@@ -184,7 +189,10 @@ class LimitOrderExecutor(NodeExecutor):
     estático -- ver `resolve_order_side`.
 
     `size_pct`: qué porcentaje del capital compromete (99 por defecto, que
-    era el valor hardcodeado de antes)."""
+    era el valor hardcodeado de antes).
+
+    `symbol`: sobre qué par se coloca. Vacío = el de la estrategia, ver
+    `resolve_symbol`."""
 
     type_key = "limit-order"
 
@@ -193,6 +201,7 @@ class LimitOrderExecutor(NodeExecutor):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
+        symbol = resolve_symbol(node, state)
         side = resolve_order_side(node, state)
         price = _resolve_price(node, state)
         quantity = calc_quantity(price, strategy.capital, resolve_order_percent(node))
@@ -201,14 +210,36 @@ class LimitOrderExecutor(NodeExecutor):
         # va a Bitunix futuros -- no al simulador.
         broker, market = _execution_broker(node, state)
         order = OrderRequest(
-            symbol=strategy.symbol_id, side=Side(side), quantity=quantity,
+            symbol=symbol, side=Side(side), quantity=quantity,
             order_type=OrderType.LIMIT, price=price, market=market,
         )
         ack, _ = broker.place_order(order)
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
-            "price": price, "market": market,
+            "price": price, "market": market, "symbol": symbol,
         })
+
+
+def _entry_symbol(state: ExecutionState, entry_order_id: str) -> str:
+    """El par de la orden de entrada `entry_order_id`, leído del output del
+    nodo que la colocó.
+
+    stop-loss/take-profit NO tienen `symbol` propio a propósito: no eligen
+    par, protegen la entrada que ya se colocó -- y desde que market-order/
+    limit-order pueden operar un par distinto al de la estrategia, el par de
+    esa entrada ya no es necesariamente `strategy.symbol_id`. Sin esto, la
+    fila `Trade` de una entrada en ETHUSDT (con la estrategia en BTCUSDT)
+    quedaría registrada como BTCUSDT.
+
+    Cae a `strategy.symbol_id` si el output no dice nada -- grafos viejos,
+    outputs de nodos de orden anteriores a este cambio."""
+    for result in state.node_outputs.values():
+        if not isinstance(result.output, dict):
+            continue
+        ids = [result.output.get("exchange_order_id"), *result.output.get("order_ids", [])]
+        if entry_order_id in [str(i) for i in ids if i is not None] and result.output.get("symbol"):
+            return str(result.output["symbol"])
+    return state.run.graph.strategy.symbol_id
 
 
 def _ensure_pending_trade(node, state: ExecutionState) -> None:
@@ -228,7 +259,7 @@ def _ensure_pending_trade(node, state: ExecutionState) -> None:
     quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
     entry_order_id = entry_order_ids[0]
     position_manager.create_pending_trade(
-        state.run, symbol=strategy.symbol_id, side=resolve_trade_side(state), quantity=quantity,
+        state.run, symbol=_entry_symbol(state, entry_order_id), side=resolve_trade_side(state), quantity=quantity,
         entry_price=price, entry_client_order_id=entry_order_id, entry_exchange_order_id=entry_order_id,
         node=node,
     )
@@ -290,7 +321,10 @@ class TrancheEntryExecutor(NodeExecutor):
     ciclo (mismo comportamiento que `cancel_pending_entries`/
     `context.reset()` del framework legacy: antes esto NUNCA se completaba
     del todo -- `entry_40`/`entry_last_30` seguían comentados en
-    `strategy_conditions.py`)."""
+    `strategy_conditions.py`).
+
+    `symbol`: sobre qué par se colocan los 3 tramos. Vacío = el de la
+    estrategia, ver `resolve_symbol`."""
 
     type_key = "tranche-entry"
 
@@ -315,6 +349,7 @@ class TrancheEntryExecutor(NodeExecutor):
             return NodeExecutionResult(output=None)
 
         strategy = state.run.graph.strategy
+        symbol = resolve_symbol(node, state)
         side = resolve_trade_side(state)
         is_buy = side == Side.BUY.value
         top, bottom = float(ob["top"]), float(ob["bottom"])
@@ -334,7 +369,7 @@ class TrancheEntryExecutor(NodeExecutor):
         for price, percent in zip(prices, percents):
             quantity = calc_quantity(price, strategy.capital, (percent / 100) * FULL_POSITION_PERCENT)
             order = OrderRequest(
-                symbol=strategy.symbol_id, side=Side(side), quantity=quantity,
+                symbol=symbol, side=Side(side), quantity=quantity,
                 order_type=OrderType.LIMIT, price=price,
             )
             ack, _ = state.broker.place_order(order)
@@ -365,13 +400,14 @@ class TrancheEntryExecutor(NodeExecutor):
             # entre sí para la limpieza de pendientes-hermanas al cerrar.
             for order_id, price, quantity in zip(order_ids, prices, quantities):
                 position_manager.create_pending_trade(
-                    state.run, symbol=strategy.symbol_id, side=side, quantity=quantity,
+                    state.run, symbol=symbol, side=side, quantity=quantity,
                     entry_price=price, entry_client_order_id=order_id, entry_exchange_order_id=order_id,
                     node=node, tranche_group_key=group_key,
                 )
 
         return NodeExecutionResult(output={
             "order_ids": order_ids, "quantities": quantities, "side": side, "prices": prices,
+            "symbol": symbol,
         })
 
 
@@ -385,17 +421,26 @@ class OpenPositionsExecutor(NodeExecutor):
     backtest no corre nunca). Sin broker (dispatch manual/on-start) -> lista
     vacía: es la respuesta real ("no hay contexto de posiciones"), y mantener
     el tipo de salida siempre-lista evita sorpresas en nodos que la cuentan/
-    indexan (Max Filled Operations, Item at Index)."""
+    indexan (Max Filled Operations, Item at Index).
+
+    **Parámetros**: `symbol` -- vacío = el par de la estrategia (ver
+    `resolve_symbol`). Filtrar es lo correcto ahora que los nodos de orden
+    pueden operar un par distinto al de la estrategia: sin filtro, un
+    "¿tengo posición abierta?" en BTCUSDT respondería que sí por una
+    posición en ETHUSDT que abrió otra rama del grafo."""
 
     type_key = "open-positions"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         if state.broker is None:
             return NodeExecutionResult(output=[])
+        symbol = resolve_symbol(node, state)
         positions = []
         for entry, oco in _pair_entries_with_ocos(state.broker.state):
             if oco is not None and not oco.active:
                 continue  # cerrada -> no es posición abierta
+            if entry.symbol.upper() != symbol.upper():
+                continue
             positions.append(_serialize_open_position(entry, oco))
         return NodeExecutionResult(output=positions)
 
@@ -505,19 +550,6 @@ def _execution_broker(node, state: ExecutionState):
     return (broker if broker is not None else state.broker), market
 
 
-def _strategy_symbol(state: ExecutionState) -> str:
-    """El par de la estrategia. NO es un parámetro de los nodos.
-
-    Fue parámetro durante media hora y estaba de más: una estrategia opera
-    UN símbolo, así que ver o cancelar las órdenes de otro par no significa
-    nada dentro de su grafo. Peor: obligaba a repetir "BTCUSDT" en cada
-    nodo y a mantenerlo sincronizado a mano con la estrategia.
-
-    Como efecto lateral desaparece la asimetría del spot de Bitunix, cuyo
-    endpoint de pendientes exige un símbolo: ahora siempre lo hay."""
-    return state.run.graph.strategy.symbol_id
-
-
 @register_executor
 class BalanceExecutor(NodeExecutor):
     """Saldos de la cuenta, como lista de `{asset, amount, source}`.
@@ -592,10 +624,10 @@ class OpenOrdersExecutor(NodeExecutor):
     o sin sub-nodo, se leen del broker simulado de la corrida. Así el mismo
     grafo sirve para backtest y para vivo sin tocarlo.
 
-    **Parámetros**: `symbol` -- vacío = todos los pares. Ojo: el spot de
-    Bitunix no permite listar toda la cuenta (su endpoint exige símbolo) y
-    en ese caso el nodo falla explicándolo, en vez de devolver una lista
-    vacía que se leería como "no tengo órdenes".
+    **Parámetros**: `symbol` -- vacío = el par de la estrategia, ver
+    `resolve_symbol`. Nunca queda vacío de verdad, así que el spot de
+    Bitunix (cuyo endpoint de pendientes EXIGE símbolo) sigue funcionando
+    sin el caso especial que tenía en 0065.
     """
 
     type_key = "open-orders"
@@ -605,7 +637,7 @@ class OpenOrdersExecutor(NodeExecutor):
         if broker is None:
             return NodeExecutionResult(output=[])
 
-        symbol = _strategy_symbol(state)
+        symbol = resolve_symbol(node, state)
         if source == "paper":
             return NodeExecutionResult(output=_paper_pending_orders(broker, symbol))
 
@@ -628,7 +660,10 @@ class CancelOrdersExecutor(NodeExecutor):
     simulado según el sub-nodo de conexión del grafo, y hereda de él si es
     spot o futuros.
 
-    **Parámetros**: `symbol` -- vacío = todos los pares.
+    **Parámetros**: `symbol` -- vacío = el par de la estrategia, ver
+    `resolve_symbol`. Acotar a un par es lo que permite retirar las
+    pendientes de la cobertura sin tocar las de la entrada principal cuando
+    el grafo opera dos pares.
 
     Se DISPARA por compuerta (`gate_triggered`), no en cada vela: cancelar es
     una acción, no una consulta. Sin nada truthy en la entrada no hace nada y
@@ -646,7 +681,7 @@ class CancelOrdersExecutor(NodeExecutor):
         if broker is None:
             return NodeExecutionResult(output={"cancelled": [], "count": 0, "source": None})
 
-        symbol = _strategy_symbol(state)
+        symbol = resolve_symbol(node, state)
         if source == "paper":
             pendientes = _paper_pending_orders(broker, symbol)
             for order in pendientes:
