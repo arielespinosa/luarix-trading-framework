@@ -53,7 +53,14 @@ def add_chart_subnodes(apps, schema_editor):
             node.save(update_fields=["inputs"])
 
     for pk in NEW_SUBNODE_TYPES:
-        fields = definitions_by_pk[pk]
+        # Defensivo: en una BD fresca (test/CI/clone nuevo), esta migración
+        # lee el fixture TAL COMO ESTÁ HOY, no como estaba cuando se escribió
+        # -- si un catálogo posterior le quitó estos tipos (pasó con
+        # "use-candles"/"use-indicator"), no hay nada que sembrar. Sin este
+        # chequeo, un `KeyError` acá tumbaba cualquier `migrate` desde cero.
+        fields = definitions_by_pk.get(pk)
+        if fields is None:
+            continue
         NodeDefinition.objects.get_or_create(
             pk=pk,
             defaults={

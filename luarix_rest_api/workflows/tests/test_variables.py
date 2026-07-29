@@ -131,7 +131,7 @@ class SetVariableExecutorTests(TestCase):
     def test_object_type_row_with_malformed_json_falls_back_to_the_raw_string(self):
         """An object row's Dictionary view can be mid-edit with invalid
         JSON -- must degrade gracefully (keep the raw text), not crash the
-        node, same tolerant style as _parse_rows/_variables_configured."""
+        node, same tolerant style as parse_rows/rows_configured."""
         rows = [{"name": "fractal", "value": "{not valid json", "object_type": "fractal"}]
         node = FakeNode(config={"variables": json.dumps(rows)})
         state = make_state()

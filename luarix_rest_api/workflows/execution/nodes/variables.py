@@ -7,11 +7,13 @@ from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
 
-def _parse_rows(raw) -> list[dict]:
+def parse_rows(raw) -> list[dict]:
     """Parses the JSON-stringified `VariableRow[]` written by the frontend's
     `variable-list` param (see `lib/builder-nodes.ts::parseVariableRows`) --
     tolerant of missing/malformed input (empty list), mirroring the
-    frontend's own defensive parsing."""
+    frontend's own defensive parsing. Público (sin `_`): también lo usa
+    `ContextNodeExecutor` para su propio param `structures`, mismo shape de
+    fila que `variables` -- ver la revisión nodo-a-nodo del grupo Data."""
     if not raw:
         return []
     try:
@@ -21,17 +23,18 @@ def _parse_rows(raw) -> list[dict]:
     return parsed if isinstance(parsed, list) else []
 
 
-def _variables_configured(node) -> bool:
-    """Whether `node.config["variables"]` is a genuinely parseable list --
-    even an explicit `"[]"` (the user deleted the last row) counts as
-    "configured" and must be trusted as-is. Absent, `None`, or malformed
-    JSON does NOT count -- those fall back to the legacy name/value config
-    below, same as before this existed. Deliberately NOT `if rows:` (the
-    *parsed* list's truthiness): that was the actual bug -- an explicit
-    empty list and "never touched this feature" both parse to `[]`, so
-    checking the parsed result can't tell them apart; only checking whether
-    parsing itself succeeded can."""
-    raw = node.config.get("variables")
+def rows_configured(node, key: str) -> bool:
+    """Whether `node.config[key]` is a genuinely parseable list -- even an
+    explicit `"[]"` (the user deleted the last row) counts as "configured"
+    and must be trusted as-is. Absent, `None`, or malformed JSON does NOT
+    count -- those fall back to the legacy name/value config below, same as
+    before this existed. Deliberately NOT `if rows:` (the *parsed* list's
+    truthiness): that was the actual bug -- an explicit empty list and
+    "never touched this feature" both parse to `[]`, so checking the parsed
+    result can't tell them apart; only checking whether parsing itself
+    succeeded can. `key` parametrized (was hardcoded `"variables"`) so
+    `ContextNodeExecutor` can reuse this for its own `structures` param."""
+    raw = node.config.get(key)
     if not raw:
         return False
     try:
@@ -41,11 +44,12 @@ def _variables_configured(node) -> bool:
     return isinstance(parsed, list)
 
 
-def _resolve_row_value(raw_value, node, state: ExecutionState):
+def resolve_row_value(raw_value, node, state: ExecutionState):
     """A row's own value if authored, else the connected Input's value as-is
     -- same fallback for every row regardless of how many there are (matches
     the "Value" param's own hint text). Non-string values (number/bool from
-    JSON) are returned directly; strings are resolved as templates."""
+    JSON) are returned directly; strings are resolved as templates. Público:
+    también lo usa `ContextNodeExecutor`."""
     if raw_value is not None and raw_value != "":
         if isinstance(raw_value, str):
             return resolve_node_template(raw_value, node, state)
@@ -53,7 +57,7 @@ def _resolve_row_value(raw_value, node, state: ExecutionState):
     return upstream_value(node, state)
 
 
-def _coerce_value(value, vartype: str | None):
+def coerce_value(value, vartype: str | None):
     """Cast a resolved row value to the declared vartype (string/int/float/bool).
     No-op (returns value as-is) when vartype is None, empty, or "string".
     If the value is already the correct Python type (number/bool from JSON
@@ -89,7 +93,7 @@ def _coerce_value(value, vartype: str | None):
     return value
 
 
-def _coerce_object_value(value, is_object_row: bool):
+def coerce_object_value(value, is_object_row: bool):
     """Object-typed rows ("Add Object" in the builder -- `object_type` set,
     see `lib/builder-nodes.ts::objectTypeCatalog`) author their fixed value
     as a JSON-stringified structure: `object-value-field.tsx` keeps a
@@ -103,7 +107,7 @@ def _coerce_object_value(value, is_object_row: bool):
     populated. Only for rows explicitly marked as objects -- a genuinely
     string-valued plain variable must stay a string. Tolerant of malformed
     JSON (falls back to the raw string) for the same reason
-    `_parse_rows`/`_variables_configured` are -- an object row's Dictionary
+    `parse_rows`/`rows_configured` are -- an object row's Dictionary
     view can be mid-edit with invalid JSON, and that must degrade gracefully
     rather than crash the whole node."""
     if not is_object_row or not isinstance(value, str):
@@ -121,16 +125,16 @@ class SetVariableExecutor(NodeExecutor):
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         write_context = node.config.get("write_context", True)
 
-        if _variables_configured(node):
-            rows = _parse_rows(node.config.get("variables"))
+        if rows_configured(node, "variables"):
+            rows = parse_rows(node.config.get("variables"))
             result = {}
             for row in rows:
                 name = row.get("name")
                 if not name:
                     continue
-                value = _resolve_row_value(row.get("value") if row.get("value") is not None else "", node, state)
-                value = _coerce_value(value, row.get("vartype"))
-                value = _coerce_object_value(value, bool(row.get("object_type")))
+                value = resolve_row_value(row.get("value") if row.get("value") is not None else "", node, state)
+                value = coerce_value(value, row.get("vartype"))
+                value = coerce_object_value(value, bool(row.get("object_type")))
                 result[name] = value
                 if write_context:
                     state.run.context_data.setdefault("variables", {})[name] = value
@@ -141,7 +145,7 @@ class SetVariableExecutor(NodeExecutor):
         # 37's `long_set_score`/`short_set_score`, `config: {"name": "score"}`
         # only) behaves EXACTLY as before this feature.
         name = node.config.get("name", "myVar")
-        value = _resolve_row_value(node.config.get("value", ""), node, state)
+        value = resolve_row_value(node.config.get("value", ""), node, state)
         if write_context:
             state.run.context_data.setdefault("variables", {})[name] = value
         # Output is always forwarded regardless of the switch -- unchanged
@@ -157,11 +161,12 @@ class GetVariableExecutor(NodeExecutor):
         """Cada fila es `{name, value}` -- `value` en blanco significa "lee
         `name` de contexto"; un token `{{ $node["id"].json.key }}` significa
         "lee ese campo de ESE nodo conectado en específico" (mismo mecanismo
-        que `SetVariableExecutor._resolve_row_value` ya usa para su propio
-        `value`, vía `resolve_node_template` -- resuelve por `client_id`
-        real, no "el primer upstream conectado" como `upstream_value()`).
-        Sin switch: contexto e input conviven libremente fila por fila, el
-        usuario elige de dónde viene cada una desde el picker del frontend."""
+        que `SetVariableExecutor` ya usa vía `resolve_row_value` para su
+        propio `value`, a través de `resolve_node_template` -- resuelve por
+        `client_id` real, no "el primer upstream conectado" como
+        `upstream_value()`). Sin switch: contexto e input conviven libremente
+        fila por fila, el usuario elige de dónde viene cada una desde el
+        picker del frontend."""
         context_vars = state.run.context_data.get("variables", {})
 
         def resolve(name, raw_value):
@@ -172,8 +177,8 @@ class GetVariableExecutor(NodeExecutor):
         # Same criterion as SetVariableExecutor above -- an explicit
         # `variables: "[]"` (the user deleted the last row) must never fall
         # back to stale legacy name/value config still sitting on the node.
-        if _variables_configured(node):
-            rows = _parse_rows(node.config.get("variables"))
+        if rows_configured(node, "variables"):
+            rows = parse_rows(node.config.get("variables"))
             result = {}
             for row in rows:
                 name = row.get("name")

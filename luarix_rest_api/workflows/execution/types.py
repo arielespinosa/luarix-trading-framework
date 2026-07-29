@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -31,6 +32,14 @@ class NodeExecutionResult:
     output: Any
     context_key: str | None = None
     groups: list[pd.DataFrame] | None = None
+    # Cuándo se produjo este resultado, en términos de la pasada que lo generó
+    # -- `state.tick.open_time` si hubo tick (mismo valor para TODOS los nodos
+    # de esa misma pasada), o el reloj real si no hubo ninguno. Lo setea
+    # `engine.py::execute()` una sola vez por nodo, nunca el propio executor
+    # -- ver `ExecutionState.pass_time` para el mecanismo completo. `None` en
+    # cualquier resultado armado a mano (tests, código previo a este campo)
+    # que no pasó por el motor real.
+    produced_at: datetime | None = None
 
 
 @dataclass
@@ -70,3 +79,12 @@ class ExecutionState:
     allow_real_broker: bool = False
     node_outputs: dict[str, NodeExecutionResult] = field(default_factory=dict)
     executed_nodes: dict[int, "WorkflowNode"] = field(default_factory=dict)
+    # La hora de referencia de ESTA pasada, para que un nodo pueda distinguir
+    # "esto llegó recién" de "esto es un resto cacheado de una pasada
+    # anterior" (ver `MergeExecutor`) -- `tick.open_time` si hay tick (real
+    # o de backtest), o el reloj real si no hay ninguno. `engine.py::execute()`
+    # la calcula UNA vez al empezar la pasada y la usa para sellar
+    # `NodeExecutionResult.produced_at` de cada nodo que corre en ese mismo
+    # loop. `None` por defecto para no romper construcciones directas de
+    # `ExecutionState` en tests que no ejercitan este mecanismo.
+    pass_time: datetime | None = None

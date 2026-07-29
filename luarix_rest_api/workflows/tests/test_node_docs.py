@@ -16,7 +16,12 @@ class NodeDocsViewTests(TestCase):
         self.assertEqual(response.data["node_type"], "bullish-ob")
         self.assertEqual(set(response.data["sections"].keys()), set(NODE_DOC_SECTION_KEYS))
         self.assertEqual(response.data["tags"], [])
-        self.assertEqual(response.data["version"], "1.0")
+        # "0" = todavía no pasó por la revisión nodo-a-nodo rigurosa (marcador
+        # deliberado del usuario, no el default `"1.0"` del modelo) -- ver
+        # NodeDocumentation.version en cualquier revisión de grupo ya cerrada
+        # (get-candles/save-candle/if/stop-workflow ya están en "1").
+        # `bullish-ob` (SMC) todavía no se revisó, sigue en "0".
+        self.assertEqual(response.data["version"], "0")
         self.assertIsNone(response.data["media"])
 
     def test_every_node_definition_has_a_documentation_row(self):

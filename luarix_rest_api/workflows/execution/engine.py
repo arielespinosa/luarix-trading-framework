@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Callable
+from datetime import datetime
 
 import pandas as pd
 from app.brokers.base import Broker
@@ -90,6 +91,13 @@ class WorkflowEngine:
         """
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker,
                                allow_real_broker=allow_real_broker)
+        # Hora de referencia de ESTA pasada -- la vela simulada/real si hay
+        # una, si no el reloj real. Calculada UNA sola vez acá (no per-nodo):
+        # todo nodo que corra en este mismo loop comparte el mismo
+        # `pass_time`, así un consumidor (`MergeExecutor`) puede comparar
+        # igualdad exacta para saber "esto es de ESTA pasada" -- ver
+        # `ExecutionState.pass_time`.
+        state.pass_time = state.tick.open_time if state.tick is not None else timezone.now()
 
         def _tick_time():
             return state.tick.open_time if state.tick is not None else None
@@ -102,10 +110,15 @@ class WorkflowEngine:
 
         # ---- Pre-load cached outputs into state (all modes) ----
         cached = run.context_data.get("__cached_outputs__", {})
+        cached_produced_at = run.context_data.get("__cached_outputs_produced_at__", {})
         for client_id, output in cached.items():
             node = nodes_by_client_id.get(client_id)
             if node is not None:
-                state.node_outputs[node.pk] = NodeExecutionResult(output=output)
+                result = NodeExecutionResult(output=output)
+                produced_at_str = cached_produced_at.get(client_id)
+                if produced_at_str:
+                    result.produced_at = datetime.fromisoformat(produced_at_str)
+                state.node_outputs[node.pk] = result
                 state.executed_nodes[node.pk] = node
 
         # ---- Build ordered node list ----
@@ -294,6 +307,12 @@ class WorkflowEngine:
                     break
                 continue
 
+            # Sellado acá, no por el executor -- todo nodo que corra en este
+            # mismo loop comparte el mismo `state.pass_time` (ver arriba),
+            # sin tocar los 40+ executors existentes ni forzar una forma de
+            # `output` particular (varios devuelven listas/escalares, no
+            # solo dicts).
+            result.produced_at = state.pass_time
             state.node_outputs[node.pk] = result
             state.executed_nodes[node.pk] = node
             pending_logs.append(NodeExecutionLog(
@@ -321,10 +340,13 @@ class WorkflowEngine:
 
         # ---- Save outputs to cache (by client_id, stable across syncs) ----
         cached = run.context_data.setdefault("__cached_outputs__", {})
+        cached_produced_at = run.context_data.setdefault("__cached_outputs_produced_at__", {})
         for pk, result in state.node_outputs.items():
             node = nodes_by_pk.get(pk)
             if node is not None:
                 cached[node.client_id] = result.output
+                if result.produced_at is not None:
+                    cached_produced_at[node.client_id] = result.produced_at.isoformat()
 
         run.save(update_fields=["context_data"])
         return state
