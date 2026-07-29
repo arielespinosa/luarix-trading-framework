@@ -422,19 +422,19 @@
     "pk": 21,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-29T17:31:29.716Z",
       "node_type": "if-else",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Nodo activado en esta revisión reusando el mismo executor que `If` (`IfElseExecutor`, subclase trivial sin lógica propia) -- no se justificaba reimplementar la misma evaluación dos veces.",
+        "inputs": "Idéntico a `If` -- ver su documentación.",
+        "outputs": "Idéntico a `If` -- ver su documentación (mismo shape `result`/`logic`/`conditions`/`upstream` en ambos puertos `True`/`False`).",
+        "examples": "Ver los ejemplos de `If` -- son exactamente los mismos, `if-else` produce el mismo resultado para la misma configuración.",
+        "parameters": "Idéntico a `If` -- ver su documentación (`Combine With` + las condiciones dinámicas `cond_*`).",
+        "description": "Alias funcional de `If` -- comparten exactamente los mismos parámetros, puertos y lógica de evaluación (`Combine With`, condiciones dinámicas, los mismos 12 operadores). No hay ninguna diferencia real de comportamiento entre los dos: usá el que te resulte más claro por nombre en el picker de nodos, el resultado es idéntico.\n\nVer la documentación completa de `If` para el detalle de cómo se resuelven las condiciones (tokens de expresión, `${campo}`, valores literales) y los operadores disponibles -- todo aplica acá tal cual, sin ninguna excepción."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 19
     }
@@ -598,19 +598,19 @@
     "pk": 29,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-29T16:42:48.129Z",
       "node_type": "merge",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "El bug de arrastre entre pasadas (corregido acá con `produced_at`/`pass_time`, sellados por el motor) probablemente afecta también a otros lectores de `state.node_outputs` en el catálogo (ej. `Join`/`flow-join`, próxima revisión) -- este nodo es el primero en usar el mecanismo nuevo, no el único que podría necesitarlo.",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input A | `any` | No | Se incluye en el output si algo llegó por acá esta pasada (o si `Include Stale Branches` está activo). |\n| Input B | `any` | No | Igual que A. |\n| Input C | `any` | No | Igual que A. |\n\nNingún puerto es obligatorio -- con cero conectados, o ninguno alcanzable esta pasada, el output es simplemente una lista vacía.",
+        "outputs": "Un único puerto `Output` (`any`) -- una LISTA con el output de cada rama que contó como \"llegada esta pasada\" (o cualquier rama, con `Include Stale Branches` activo), en orden A, B, C. Cada elemento es exactamente lo que ese nodo conectado produjo -- sin forma fija, depende de qué esté cableado (puede ser un dict, otra lista, un booleano, lo que sea).",
+        "examples": "**Ejemplo 1 -- comportamiento default, una rama nunca llegó esta pasada:**\n\nInput A conectado a un nodo que corrió ESTA pasada (`{\"price\": 45000}`), Input B conectado a un nodo que corrió hace 20 velas y no volvió a dispararse.\n\nConfig:\n```json\n{ \"include_stale\": false }\n```\n\nOutput resultante:\n```json\n[{ \"price\": 45000 }]\n```\n\n**Ejemplo 2 -- con `Include Stale Branches` activo, mismas condiciones:**\n\nConfig:\n```json\n{ \"include_stale\": true }\n```\n\nOutput resultante (arrastra también el resto de B):\n```json\n[{ \"price\": 45000 }, { \"triggered\": true }]\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Include Stale Branches | boolean | `false` (Off) | Off = solo ramas que corrieron EN ESTA pasada (comportamiento corregido). On = restaura el comportamiento anterior, arrastra el último resultado conocido de cualquier rama aunque no haya corrido esta pasada -- útil solo si de verdad necesitás \"la última señal conocida de cada rama, sin importar cuándo\". |",
+        "description": "Combina en una lista lo que haya llegado por sus tres entradas (A/B/C) EN ESTA MISMA pasada -- sin esperar a que todas disparen (para eso está `Join`, la compuerta AND). Una rama que no es alcanzable desde el trigger de esta pasada simplemente no aporta nada, no bloquea el resto.\n\n\"Esta misma pasada\" es literal: el motor sella cuándo se produjo cada resultado (`state.pass_time`, la hora de la vela simulada/real de la pasada, o el reloj real si no hay ninguna), y este nodo compara esa marca antes de incluir una rama. Esto corrige un bug real: antes, una rama que corrió una sola vez -- hace muchas velas -- seguía apareciendo en el merge PARA SIEMPRE, porque el motor recuerda el último output de cada nodo entre pasadas (`context_data` se acumula durante toda la vida de una corrida desplegada, nunca se resetea) y nada distinguía \"esto llegó recién\" de \"esto es un resto viejo\".\n\nEl orden de la lista sigue siempre A, B, C (por el puerto de destino), sin importar en qué orden se cablearon las aristas."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 27
     }
@@ -620,19 +620,19 @@
     "pk": 30,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-29T17:16:58.343Z",
       "node_type": "flow-join",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "A diferencia de `Merge` (que sí tiene un param `Include Stale Branches` para el caso de arrastre deliberado), este nodo no lo tiene a propósito -- para una compuerta AND, aceptar ramas viejas contradice su propio propósito de sincronización.",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input A | `any` | No | Cuenta como confirmada si algo llegó por acá EN ESTA pasada y el resultado es verdadero. |\n| Input B | `any` | No | Igual que A. |\n| Input C | `any` | No | Igual que A. |\n\nSin ninguna arista conectada, el gate nunca abre (siempre `false`).",
+        "outputs": "Un único puerto `Output` (`any`): `true` si TODAS las ramas conectadas confirmaron en esta pasada, `false` en cualquier otro caso (incluida una rama vieja, una rama ausente, o una rama presente pero con resultado falso).",
+        "examples": "**Ejemplo 1 -- ambas ramas confirman en la misma pasada:**\n\nInput A e Input B conectados a dos detectores que ambos dispararon `true` en esta pasada.\n\nOutput resultante:\n```json\ntrue\n```\n\n**Ejemplo 2 -- una rama es un resto de una pasada anterior:**\n\nInput A conectado a un detector que confirmó hace 20 velas y no volvió a dispararse. Input B conectado a un detector que SÍ disparó `true` en esta pasada.\n\nOutput resultante:\n```json\nfalse\n```",
+        "parameters": "Este nodo no tiene parámetros configurables.",
+        "description": "Compuerta AND -- abre (`true`) solo cuando TODAS las ramas conectadas (A/B/C) produjeron un resultado verdadero EN ESTA MISMA pasada. Cubre el caso de varios pasos/detectores que deben confirmar juntos antes de continuar (ej. varias condiciones de entrada que tienen que darse a la vez, no en velas distintas).\n\n\"Esta misma pasada\" es literal y estricto -- a diferencia de `Merge`, este nodo NO tiene forma de aceptar ramas viejas: si una rama confirmó en una pasada anterior pero no volvió a dispararse en la pasada actual, el gate se mantiene cerrado, aunque el último resultado conocido de esa rama siga siendo `true`. Esto corrige un bug real: antes, una rama que confirmó una sola vez, hace muchas velas, seguía contando como confirmada para siempre -- el AND-gate podía abrirse con una sola rama corriendo de verdad en la pasada actual y la otra siendo un resto viejo.\n\nLímite conocido, sin resolver: una rama que cuelga de un trigger DISTINTO y nunca corre en la MISMA pasada que las demás simplemente nunca cuenta como confirmada -- sincronizar ramas de triggers distintos entre pasadas separadas necesitaría un mecanismo de estado persistido nuevo."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 28
     }
@@ -3788,19 +3788,19 @@
     "pk": 174,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-29T18:55:16.501Z",
       "node_type": "set-variable",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Compatible con grafos guardados antes de que existiera este param multi-fila -- si `variables` nunca se configuró (ausente, no un `\"[]\"` explícito), cae a la config legada de una sola variable (`name`/`value` sueltos en el nodo).",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `any` | No | Fallback para CUALQUIER fila cuyo `Value` quede en blanco -- todas las filas en blanco comparten el mismo valor de este único Input, no hay forma de dirigir una fila distinta a cada una salvo usando un token de expresión explícito por fila. |",
+        "outputs": "Un único puerto `Output` (`any`): un objeto con el valor RESUELTO de cada fila (`{nombre: valor, ...}`) -- el mismo valor que, si `Write to context` está encendido, también queda en `context_data.variables`.",
+        "examples": "**Ejemplo 1 -- valor literal, tipado:**\n\nConfig:\n```json\n{ \"variables\": \"[{\\\"name\\\":\\\"threshold\\\",\\\"value\\\":\\\"30\\\",\\\"vartype\\\":\\\"int\\\"}]\", \"write_context\": true }\n```\n\nOutput resultante:\n```json\n{ \"threshold\": 30 }\n```\n\n**Ejemplo 2 -- token de expresión, leyendo un campo específico de un nodo conectado:**\n\nConfig:\n```json\n{ \"variables\": \"[{\\\"name\\\":\\\"obTop\\\",\\\"value\\\":\\\"{{ $node[\\\\\\\"ob1\\\\\\\"].json.top }}\\\"}]\" }\n```\n\nCon el nodo `ob1` habiendo producido `{ \"top\": 45000.0, \"bottom\": 44800.0 }`, output:\n```json\n{ \"obTop\": 45000.0 }\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Write to context | switch | On | Apagado: el nodo sigue produciendo su output normalmente, pero no escribe nada en `context_data.variables`. |\n| Variables | variable-list | (vacío) | Filas `name`/`value`/`vartype` (+ opcionalmente `object_type` para \"Add Object\"). `Value` en blanco = usa el valor del `Input` conectado tal cual. |",
+        "description": "Define el valor de una o más variables, con la opción de persistirlas en el contexto compartido de la estrategia (visible en Strategy Settings -> Context) para que cualquier nodo posterior las lea (via `Get Variable`, `${nombre}`, o un token `{{ $node[...] }}`).\n\nCada fila define `name`/`value`/`vartype` -- con `Value` en blanco, toma el valor del nodo conectado a `Input` tal cual (sin transformar). Con un valor propio, puede ser texto literal, o un token de expresión `{{ $node[\"id-del-nodo\"].json.campo }}` que resuelve al valor real de ESE nodo específico. `Type` (string/int/float/bool) castea el valor resuelto al tipo declarado.\n\nUna fila \"Add Object\" guarda una estructura completa (no un escalar) -- su `Value` es JSON, se parsea a un dict/lista real antes de escribirse (nunca queda como texto crudo).\n\n`Write to context` (por defecto encendido) controla SOLO si además de producir su output, la fila también se persiste en `context_data.variables` -- el output del nodo se produce siempre, apagar este switch solo evita la escritura a contexto compartido."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 172
     }
@@ -3832,19 +3832,19 @@
     "pk": 176,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-29T18:36:50.987Z",
       "node_type": "context",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Rediseño completo en esta revisión -- antes este nodo era un simple sumidero de solo lectura que devolvía `dict(context_data)` sin filtrar (una fuga real de datos internos del motor). El mecanismo de \"fila sin valor no sobreescribe\" fue una decisión explícita del usuario para evitar que una fila mal configurada borre datos reales por accidente.",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `any` | No | Fallback genérico para CUALQUIER fila sin valor propio (mismo mecanismo que Set Variable) -- no hay forma de dirigir un input distinto a cada fila individualmente, todas comparten el mismo fallback si no tienen su propio valor/token. |",
+        "outputs": "Un único puerto `Output` (`any`): el merge de los valores resueltos de TODAS las filas configuradas (variables + structures), nunca `context_data` completo.",
+        "examples": "**Ejemplo 1 -- leer una variable existente sin tocarla:**\n\nConfig:\n```json\n{ \"variables\": \"[{\\\"name\\\":\\\"score\\\",\\\"value\\\":\\\"\\\"}]\" }\n```\n\nCon `context_data.variables.score = 87` ya existente, output:\n```json\n{ \"score\": 87 }\n```\n(sin modificar el contexto -- fila sin valor propio, sin Input conectado)\n\n**Ejemplo 2 -- sobreescribir una estructura de detector a mano:**\n\nConfig:\n```json\n{ \"structures\": \"[{\\\"name\\\":\\\"equal_levels\\\",\\\"value\\\":\\\"[{\\\\\\\"price\\\\\\\":45000}]\\\"}]\" }\n```\n\nOutput resultante (reemplaza TODO lo que hubiera antes en `detectors.equal_levels`):\n```json\n{ \"equal_levels\": [{ \"price\": 45000 }] }\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Variables | variable-list | (vacío) | Cada fila lee/escribe `context_data.variables[name]`. Soporta `vartype` (string/int/float/bool) y filas \"Add Object\" (`object_type`), igual que Set Variable. |\n| Structures | variable-list | (vacío) | Cada fila lee/escribe `context_data.detectors[name]`. Sin `vartype`/`object_type` -- un valor de texto que parsea como JSON se interpreta como tal SIEMPRE (una estructura es conceptualmente una lista/dict, nunca un escalar suelto). Escribir reemplaza el bucket completo, no lo acumula. |",
+        "description": "Lee Y escribe el contexto compartido de la estrategia (`context_data`), a la vez -- combina lo que antes hacían por separado Set Variable / Get Variable, pero acotado a este único uso.\n\nDos listas de filas, mismo mecanismo de resolución que Set/Get Variable en ambas:\n1. **Variables** -- lee/escribe `context_data.variables`.\n2. **Structures** -- lee/escribe `context_data.detectors` (los buckets que el motor acumula automáticamente al cablear un `context_key` a un detector). Escribir acá REEMPLAZA el bucket completo -- es un override explícito y deliberado, distinto del acumulado automático del motor.\n\nPor fila: con un valor propio (literal o token `{{ $node[...] }}`), o con el Input del nodo conectado a algo real, ESCRIBE ese valor y lo devuelve. Sin valor propio y sin nada real conectado, NO escribe nada -- solo refleja en el output lo que ya hubiera en el contexto para esa clave (o `null` si tampoco existía). Esto evita que una fila mal configurada borre por accidente un valor real ya existente.\n\nAntes de este rediseño, este nodo exponía `context_data` completo sin filtrar -- incluyendo namespaces internos del motor (`_internal`, `__cached_outputs__`) nunca pensados para exponerse a un grafo de estrategia. El diseño nuevo nunca hace ese passthrough total: el output es siempre el merge de exactamente las filas configuradas."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 174
     }

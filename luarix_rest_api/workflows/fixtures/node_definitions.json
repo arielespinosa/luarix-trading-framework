@@ -2096,7 +2096,22 @@
           "data_type": "any"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "variables",
+          "hint": "Blank Value reads the existing context variable (or the connected Input's value) without overwriting it.",
+          "type": "variable-list",
+          "label": "Variables",
+          "default": ""
+        },
+        {
+          "key": "structures",
+          "hint": "Blank Value reads the existing detector structure (or the connected Input's value) without overwriting it. A value REPLACES the whole structure.",
+          "type": "variable-list",
+          "label": "Structures",
+          "default": ""
+        }
+      ],
       "dynamic_inputs": true,
       "is_executable": true,
       "node_kind": "standard"
@@ -5191,7 +5206,7 @@
         }
       ],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "node_kind": "standard"
     }
   },
@@ -7409,7 +7424,15 @@
           "label": "Output"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "include_stale",
+          "hint": "On = also include branches that ran in a PREVIOUS pass, not this one (old behavior). Off = only branches that ran in this exact pass.",
+          "type": "boolean",
+          "label": "Include Stale Branches",
+          "default": false
+        }
+      ],
       "dynamic_inputs": null,
       "is_executable": true,
       "node_kind": "standard"
@@ -11344,6 +11367,7 @@
       "params": [
         {
           "key": "type",
+          "hint": "Como se calcula el nivel. El precio final se fija cuando la entrada LLENA, usando su precio real de ejecucion -- no el cierre de la vela que coloco la orden.",
           "type": "select",
           "label": "Type",
           "default": "percent",
@@ -11369,6 +11393,7 @@
         },
         {
           "key": "value",
+          "hint": "Porcentaje por debajo (compra) o por encima (venta) del precio de entrada. Solo se usa con Type = Percent, y como respaldo si a las demas variantes les falta su estructura conectada.",
           "type": "number",
           "unit": "%",
           "label": "Value",
@@ -11377,6 +11402,7 @@
         },
         {
           "key": "atrMultiplier",
+          "hint": "Multiplo de ATR. Con Type = ATR multiple es la distancia entera; con Structure + ATR buffer, el colchon por debajo del Order Block / swing. Necesita un nodo ATR conectado a `Reference`.",
           "type": "number",
           "unit": "×ATR",
           "label": "ATR Buffer",
@@ -12055,6 +12081,7 @@
       "params": [
         {
           "key": "type",
+          "hint": "Como se calcula el objetivo. El precio final se fija cuando la entrada LLENA, usando su precio real de ejecucion. Risk/Reward necesita un Stop Loss en el mismo grafo.",
           "type": "select",
           "label": "Type",
           "default": "percent",
@@ -12080,6 +12107,7 @@
         },
         {
           "key": "value",
+          "hint": "Con Percent, el porcentaje a favor desde el precio de entrada. Con Risk/Reward, cuantas veces la distancia al stop (2 = 2R). Con Fixed price, el precio absoluto.",
           "type": "number",
           "unit": "%",
           "label": "Value",

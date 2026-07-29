@@ -130,6 +130,19 @@ class IfExecutor(NodeExecutor):
 
 
 @register_executor
+class IfElseExecutor(IfExecutor):
+    """Alias funcional de `IfExecutor` bajo el type_key "if-else" -- mismo
+    catálogo (params/puertos IDÉNTICOS a "if", confirmado en la revisión
+    nodo-a-nodo del grupo Flow Control) y el frontend ya trata "if"/"if-else"
+    como el mismo caso en todos lados (`node-properties-dialog.tsx`: editor
+    de condiciones, reset de config, mensaje de "sin parámetros"). Sin
+    ninguna diferencia real de comportamiento entre los dos -- en vez de
+    reimplementar la misma lógica, este type_key reusa el mismo executor."""
+
+    type_key = "if-else"
+
+
+@register_executor
 class StopWorkflowExecutor(NodeExecutor):
     """Detiene el workflow inmediatamente — ningún nodo downstream se ejecuta
     en esta pasada. Lanza WorkflowHalt que el engine captura y rompe el loop,
@@ -142,20 +155,55 @@ class StopWorkflowExecutor(NodeExecutor):
         raise WorkflowHalt(reason)
 
 
+def _config_bool(value, default: bool = False) -> bool:
+    """`node.config` booleanos ya suelen llegar como `bool` real (JSON), pero
+    nunca se confía en el tipo a ciegas -- un `"false"` de texto con
+    `bool("false")` daría `True` (cualquier string no vacío es truthy en
+    Python), el mismo tipo de trampa ya visto en otros params de este
+    módulo."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return default
+
+
 @register_executor
 class MergeExecutor(NodeExecutor):
     """Combina lo que haya llegado en ESTA pasada -- sin esperar ninguna
-    rama en particular (ver `FlowJoinExecutor` para eso). Ramas que no
-    corrieron esta pasada (no alcanzables desde el trigger actual) se
-    omiten en silencio, no bloquean nada."""
+    rama en particular (ver `FlowJoinExecutor` para eso).
+
+    "Esta pasada" se decide comparando `NodeExecutionResult.produced_at` de
+    cada rama contra `state.pass_time` (ambos sellados por `engine.py`, no
+    por este executor) -- antes de esto, `state.node_outputs` no distinguía
+    un resultado recién calculado de un resto cacheado de una pasada
+    ANTERIOR sobre el mismo `WorkflowRun` (`context_data` se acumula entre
+    pasadas, nunca se resetea) -- una rama que corrió una sola vez, hace
+    muchas velas, seguía apareciendo en el merge para siempre. Verificado
+    con un repro real en la revisión nodo-a-nodo del grupo Flow Control.
+
+    Param `Include Stale Branches` (default `False`, corrigiendo el bug de
+    arriba): en `True`, restaura el comportamiento de antes a propósito
+    (arrastrar la última rama conocida aunque no haya corrido esta pasada)
+    para quien lo necesite explícitamente."""
 
     type_key = "merge"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        config = node.config or {}
+        include_stale = _config_bool(config.get("include_stale"), default=False)
+
         values = []
-        for edge in node.incoming_edges.all():
+        # Orden estable A -> B -> C por `target_port`, no el orden de
+        # inserción de las aristas en la BD (`WorkflowEdge` no declara
+        # `Meta.ordering` -- sin esto, cablear C antes que A podía devolver
+        # `[valor_C, valor_A]`).
+        for edge in sorted(node.incoming_edges.all(), key=lambda e: e.target_port):
             upstream = state.node_outputs.get(edge.source_node_id)
-            if upstream is not None:
+            if upstream is None:
+                continue
+            is_fresh = upstream.produced_at is not None and upstream.produced_at == state.pass_time
+            if is_fresh or include_stale:
                 values.append(upstream.output)
         return NodeExecutionResult(output=values)
 
@@ -163,18 +211,27 @@ class MergeExecutor(NodeExecutor):
 @register_executor
 class FlowJoinExecutor(NodeExecutor):
     """Compuerta AND: abre (`output=True`) solo cuando TODAS las ramas
-    conectadas produjeron un resultado truthy en ESTA MISMA pasada --
-    cubre el caso común de varios pasos/detectores que alimentan el mismo
-    punto de continuación, todos alcanzables desde el mismo trigger.
+    conectadas produjeron un resultado truthy EN ESTA MISMA pasada -- cubre
+    el caso común de varios pasos/detectores que alimentan el mismo punto de
+    continuación, todos alcanzables desde el mismo trigger.
 
-    Límite conocido, no resuelto acá: el motor (`engine.py::execute`) solo
-    ejecuta el sub-grafo alcanzable desde UN trigger por pasada
-    (`reachable_from`) -- una arista cuyo nodo origen cuelga de un trigger
-    DISTINTO simplemente no corre en esta pasada; su ausencia en
-    `state.node_outputs` se trata igual que "no truthy todavía", no como
-    "esperando una rama real". Sincronizar ramas de triggers distintos
-    entre pasadas separadas necesitaría estado persistido nuevo (fuera de
-    alcance, ver plan)."""
+    "Esta misma pasada" es literal, igual que en `MergeExecutor`: se exige
+    `upstream.produced_at == state.pass_time`, sin excepción ni param de
+    opt-out (a diferencia de `Merge`, este nodo es una primitiva de
+    sincronización -- aceptar una rama vieja lo volvería indistinguible de
+    "¿alguna vez pasó esto?", que no es lo que promete). Antes de esto, una
+    rama que confirmó una sola vez -- hace muchas velas -- seguía contando
+    como "truthy" para siempre (mismo bug de fondo que `Merge`, verificado
+    con un repro real: el AND-gate se abría en una pasada donde solo UNA
+    rama corrió de verdad, con la otra siendo un resto cacheado).
+
+    Límite conocido, sin resolver acá (haría falta estado persistido nuevo
+    para sincronizar ramas de triggers distintos entre pasadas separadas,
+    fuera de alcance): una rama que cuelga de OTRO trigger y nunca corre en
+    la MISMA pasada que esta simplemente nunca cuenta como confirmada --
+    con el chequeo de frescura, esto ahora da `False` por la razón correcta
+    ("no es de esta pasada"), antes daba `False` por la razón incorrecta
+    ("está ausente")."""
 
     type_key = "flow-join"
 
@@ -184,6 +241,11 @@ class FlowJoinExecutor(NodeExecutor):
             return NodeExecutionResult(output=False)
         for edge in edges:
             upstream = state.node_outputs.get(edge.source_node_id)
-            if upstream is None or not upstream.output:
+            is_fresh = (
+                upstream is not None
+                and upstream.produced_at is not None
+                and upstream.produced_at == state.pass_time
+            )
+            if not is_fresh or not upstream.output:
                 return NodeExecutionResult(output=False)
         return NodeExecutionResult(output=True)
