@@ -113,7 +113,15 @@ def handle_execution_report(run: "WorkflowRun", broker: "Broker", report: dict) 
     fill_price = float(report["L"])
     qty = float(report["z"])
     event_time = datetime.fromtimestamp(report["T"] / 1000, tz=dt_timezone.utc)
-    symbol = run.graph.strategy.symbol_id
+    # El par sale del PROPIO report ("s", ver `ExecutionReportFactory.build`),
+    # no de la estrategia: desde que los nodos de orden aceptan un `symbol`
+    # propio (vacío = el de la estrategia, ver `nodes/_shared.resolve_symbol`),
+    # una entrada puede haberse colocado en otro par -- y el OCO/SL/TP que
+    # esta función coloca a continuación tiene que ir al MISMO par que la
+    # entrada que acaba de llenar, o el broker lo rechaza (o peor: lo acepta
+    # sobre un par que no tiene posición). Fallback a la estrategia para
+    # cualquier broker cuyo report no traiga "s".
+    symbol = report.get("s") or run.graph.strategy.symbol_id
 
     if oco_list_id is not None:
         return _handle_oco_exit_fill(run, broker, symbol, order_id, oco_list_id, report["o"], fill_price, event_time)
