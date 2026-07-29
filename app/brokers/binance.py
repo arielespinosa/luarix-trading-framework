@@ -43,6 +43,9 @@ class BinanceBroker(Broker):
     """
 
     supports_independent_orders = True
+    # OCO nativo: `place_oco_order` más abajo usa el endpoint real de Binance
+    # y es el exchange quien cancela la pierna que no se ejecutó.
+    supports_oco = True
 
     def __init__(
         self,
@@ -187,7 +190,7 @@ class BinanceBroker(Broker):
         )
         return ack, self._extract_fills(order, raw)
 
-    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+    def cancel_order(self, symbol: str, order_id: str, market: str = "spot") -> OrderAck:
         """Cancela una orden LIMIT pendiente en Binance.
 
         Útil para cancelar una entrada que no se ejecutó, o para cancelar

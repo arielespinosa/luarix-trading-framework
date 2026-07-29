@@ -262,7 +262,7 @@ class CancelOrdersExecutorTests(TestCase):
             super().__init__(state)
             self.canceladas = []
 
-        def cancel_order(self, symbol, order_id):
+        def cancel_order(self, symbol, order_id, market="spot"):
             self.canceladas.append((symbol, order_id))
 
     def _pending(self, symbol, order_id):

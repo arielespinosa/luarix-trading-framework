@@ -83,9 +83,22 @@ def _cancel_pending_tranche_siblings(
     del internal_ns(context)["_tranche_groups"][tranche_key]
 
 
-def _resolve_order_mode(context: dict, tranche_group: dict | None) -> str:
+def _resolve_order_mode(context: dict, tranche_group: dict | None, broker: "Broker" = None) -> str:
+    """Qué mecanismo protege esta posición: el OCO del exchange, o dos órdenes
+    normales con el backend cancelando la hermana.
+
+    Lo pedido por el grafo (`order_mode` del nodo stop-loss/take-profit) manda
+    SALVO en un caso: si pide "oco" y el broker no tiene OCO nativo
+    (`supports_oco`), se degrada a "independent" con un aviso en el log.
+
+    Esto no es una preferencia, es lo único correcto: `Bitunix.place_oco_order`
+    levanta `NotImplementedError`, y hasta ahora ese error saltaba DENTRO del
+    manejo del fill -- o sea con la entrada ya llenada y la posición abierta
+    sin ninguna protección, el peor momento posible. El camino independiente
+    solo necesita `place_order`/`cancel_order`, que Bitunix sí tiene."""
     if tranche_group is not None:
-        return tranche_group.get("order_mode", "oco")
+        requested = tranche_group.get("order_mode", "oco")
+        return _downgrade_if_no_oco(requested, broker)
 
     internal = internal_ns(context)
     sl_mode = internal.get("_pending_stop_loss_mode")
@@ -99,8 +112,19 @@ def _resolve_order_mode(context: dict, tranche_group: dict | None) -> str:
         logger.warning(
             "order_mode mismatch entre stop-loss (%s) y take-profit (%s) -- usando 'oco'.", sl_mode, tp_mode
         )
-        return "oco"
-    return sl_mode or tp_mode or "oco"
+        return _downgrade_if_no_oco("oco", broker)
+    return _downgrade_if_no_oco(sl_mode or tp_mode or "oco", broker)
+
+
+def _downgrade_if_no_oco(requested: str, broker: "Broker" = None) -> str:
+    if requested != "oco" or broker is None or getattr(broker, "supports_oco", False):
+        return requested
+    logger.info(
+        "%s no soporta OCO nativo -- TP y SL se colocan como dos órdenes normales y el backend "
+        "cancela la hermana cuando una llena (mismo resultado, gestionado desde acá).",
+        type(broker).__name__,
+    )
+    return "independent"
 
 
 def handle_execution_report(run: "WorkflowRun", broker: "Broker", report: dict) -> ExecutionReportOutcome:
@@ -221,7 +245,7 @@ def _handle_entry_fill(
     # tramos esto además da un nivel DISTINTO por tramo, que es lo correcto:
     # cada uno llenó a su propio precio.
     sl_level, tp_level = resolve_exit_pair(sl_plan, tp_plan, is_buy=side == "BUY", fill_price=fill_price)
-    order_mode = _resolve_order_mode(context, tranche_group)
+    order_mode = _resolve_order_mode(context, tranche_group, broker)
 
     outcome = ExecutionReportOutcome(
         kind="entry_fill", order_mode=order_mode, entry_id=order_id, direction=direction,
@@ -236,6 +260,15 @@ def _handle_entry_fill(
     # independiente) más abajo.
     internal["_open_positions_count"] = internal.get("_open_positions_count", 0) + 1
 
+    # La BD registra el fill en los DOS modos, no solo en el independiente:
+    # con OCO nativo la posición existía en el exchange y no dejaba rastro
+    # ninguno en `Trade`. Además fija el `entry_price` REAL (el que se guardó
+    # al colocar era el pedido, que con slippage o una market order no es el
+    # mismo).
+    filled_trade = position_manager.mark_entry_filled(run, order_id, fill_price, event_time)
+    if filled_trade is not None:
+        outcome.trade = filled_trade
+
     if sl_level is None or tp_level is None:
         run.save(update_fields=["context_data"])
         return outcome  # nada pendiente que colocar -- ej. market-order suelto sin stop-loss/take-profit conectado
@@ -245,7 +278,20 @@ def _handle_entry_fill(
             Trade.objects.filter(workflow_run=run, orders__role=OrderRole.ENTRY, orders__exchange_order_id=order_id)
             .first()
         )
-        if trade is not None:
+        if trade is None:
+            # Sin fila `Trade` no hay dónde colgar el TP/SL ni con qué
+            # cancelar la hermana después. Desde que `market-order`/
+            # `limit-order` registran TODA entrada al colocarla
+            # (`nodes/execution.py::_record_entry`) esto solo puede pasar con
+            # una entrada colocada antes de ese cambio, o si el registro en la
+            # BD falló mientras la orden sí se colocó. Se avisa fuerte: la
+            # posición está abierta y se queda sin proteger.
+            logger.error(
+                "Entrada %s (%s) llenó pero no tiene fila Trade en la BD -- no se pueden colocar TP/SL. "
+                "La posición queda SIN PROTECCIÓN; revisar a mano en el exchange.",
+                order_id, symbol,
+            )
+        else:
             position_manager.open_independent_trade(run, broker, trade, tp_price=tp_level, sl_price=sl_level)
             outcome.trade = trade
     else:
@@ -256,6 +302,14 @@ def _handle_entry_fill(
         )
         internal.setdefault("_oco_entry_map", {})[str(new_oco_list_id)] = order_id
         outcome.oco_list_id = str(new_oco_list_id)
+        if filled_trade is not None:
+            # Los niveles quedan también en la BD con OCO nativo: la
+            # protección la gestiona el exchange, pero "a qué precio está mi
+            # TP" es una pregunta que se hace desde la app, no desde Binance.
+            filled_trade.tp_price = tp_level
+            filled_trade.sl_price = sl_level
+            filled_trade.metadata = {**(filled_trade.metadata or {}), "oco_list_id": str(new_oco_list_id)}
+            filled_trade.save(update_fields=["tp_price", "sl_price", "metadata"])
 
     if tranche_group is None:
         internal.pop("_pending_stop_loss", None)

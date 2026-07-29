@@ -9,12 +9,22 @@ from app.core.models.signals import Side
 
 
 class BitunixBroker(Broker):
-    # supports_independent_orders queda en el default False heredado de
-    # Broker -- Bitunix no tiene soporte de stop-order todavía (sin entrada
-    # en su _TYPE_MAP más abajo) y cancel_order()/update_order() tienen bugs
-    # confirmados (construyen OrderAck con kwargs que no existen). Decisión
-    # explícita: no se arregla como parte del trabajo de órdenes
-    # independientes -- ver el plan de "Trade: Entry+TP+SL".
+    # Bitunix NO tiene OCO: `place_oco_order` levanta NotImplementedError más
+    # abajo (su API no expone el endpoint, y el paquete `bitunix` de PyPI es
+    # solo spot). Con `supports_oco = False` el motor deja de intentarlo y
+    # gestiona TP+SL como dos órdenes normales, cancelando él mismo la
+    # hermana cuando una llena -- ver `workflows/execution/position_manager.py`
+    # y `execution_report_bridge._resolve_order_mode`. Antes de este flag un
+    # `order_mode="oco"` contra Bitunix reventaba justo en el fill, con la
+    # posición abierta y sin proteger.
+    #
+    # `supports_independent_orders = True`: ese camino solo necesita
+    # `place_order()`/`cancel_order()`, y los dos funcionan ahora que
+    # `cancel_order` construye un `OrderAck` con los campos que la clase
+    # realmente tiene (antes pasaba `order_id=`/`quantity=`, que no existen,
+    # y reventaba con TypeError en la primera cancelación real).
+    supports_independent_orders = True
+    supports_oco = False
 
     def __init__(
         self,
@@ -116,17 +126,64 @@ class BitunixBroker(Broker):
             raise BitunixApiError(f"Bitunix aceptó la orden de futuros pero no devolvió `orderId`: {data!r}")
         return self._ack(order_id, order, data), []
 
-    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
-        raw = self.client.cancel_orders([{"orderId": order_id, "symbol": symbol}])
-        return OrderAck(order_id=order_id, symbol=symbol, status=OrderStatus.CANCELED, side=Side.BUY, quantity=0.0)
+    def cancel_order(self, symbol: str, order_id: str, market: str = "spot") -> OrderAck:
+        """Cancela UNA orden. `market="futures"` va por el cliente de
+        derivados -- el paquete `bitunix` es solo spot, así que cancelar el
+        TP/SL de una posición de futuros por la vía de spot no encontraba
+        nada y devolvía un OK falso.
+
+        `OrderAck` con los campos que la clase REALMENTE tiene: antes se
+        construía con `order_id=`/`quantity=`, que no existen (`exchange_order_id`
+        sí), así que la primera cancelación real reventaba con
+        `TypeError: unexpected keyword argument 'order_id'`. Nadie lo notó
+        porque hasta ahora el motor solo cancelaba contra el PaperBroker."""
+        if market == "futures":
+            raw = self.account_data_provider.futures.cancel_orders(symbol, [str(order_id)])
+        else:
+            raw = self.client.cancel_orders([{"orderId": order_id, "symbol": symbol}])
+        return OrderAck(
+            exchange_order_id=str(order_id), symbol=symbol, status=OrderStatus.CANCELED,
+            raw=raw if isinstance(raw, dict) else {},
+        )
+
+    def get_order_status(self, symbol: str, order_id: str, market: str = "spot") -> OrderStatus:
+        """El estado real de una orden en el exchange.
+
+        Lo necesita `workflows/execution/order_tracker.py`: Bitunix no tiene
+        stream de datos de usuario, así que la única forma de saber que una
+        entrada llenó es preguntarlo. "No la encuentro" se traduce a FILLED y
+        no a NEW a propósito: los endpoints de PENDIENTES solo listan órdenes
+        vivas, así que una orden que desaparece de ahí es una orden que se
+        cerró -- y el tracker ya distingue el caso cancelado por su propio
+        registro en la BD."""
+        if market == "futures":
+            pendientes = self.account_data_provider.futures.pending_orders(symbol)
+            sigue_viva = any(str(o.get("orderId")) == str(order_id) for o in pendientes)
+            return OrderStatus.NEW if sigue_viva else OrderStatus.FILLED
+
+        raw = self.client.query_matching_orders(order_id=order_id, symbol=symbol)
+        # `on_null={}`: "no encontré esa orden" es una respuesta legítima. Un
+        # RECHAZO (code de error) sí levanta.
+        data = unwrap(raw, "la consulta del estado de la orden", on_null={})
+        if not data:
+            return OrderStatus.FILLED
+        try:
+            return OrderStatus(str(data.get("status", "NEW")).upper())
+        except ValueError:
+            # Un estado que no está en nuestro enum (Bitunix tiene los suyos):
+            # tratarlo como "sigue viva" es lo conservador -- no se coloca un
+            # TP/SL por un fill que quizá no ocurrió.
+            return OrderStatus.NEW
 
     def update_order(self, symbol: str, order_id: str) -> OrderAck:
         raw = self.client.query_matching_orders(order_id=order_id, symbol=symbol)
-        # `on_null={}`: "no encontré esa orden" es una respuesta legítima y
-        # cae al estado NEW de siempre. Un RECHAZO (code de error) sí levanta.
         data = unwrap(raw, "la consulta del estado de la orden", on_null={})
-        status = OrderStatus(data.get("status", "NEW"))
-        return OrderAck(order_id=order_id, symbol=symbol, status=status, side=Side.BUY, quantity=float(data.get("volume", 0)))
+        try:
+            status = OrderStatus(str(data.get("status", "NEW")).upper())
+        except ValueError:
+            status = OrderStatus.NEW
+        return OrderAck(exchange_order_id=str(order_id), symbol=symbol, status=status,
+                        raw=data if isinstance(data, dict) else {})
 
     def list_active(self) -> list:
         return []

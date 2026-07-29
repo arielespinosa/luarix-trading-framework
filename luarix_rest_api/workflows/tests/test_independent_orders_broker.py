@@ -209,6 +209,22 @@ class BrokerCapabilityFlagTests(TestCase):
     def test_binance_broker_supports_independent_orders(self):
         self.assertTrue(BinanceBroker(api_key="test", api_secret="test").supports_independent_orders)
 
-    def test_bitunix_broker_does_not_support_independent_orders_yet(self):
+    def test_bitunix_broker_supports_independent_orders_but_not_native_oco(self):
+        """Bitunix cambió de bando, y por eso este test cambió de nombre.
+
+        Antes declaraba `supports_independent_orders = False` con el motivo
+        "cancel_order()/update_order() tienen bugs confirmados (construyen
+        OrderAck con kwargs que no existen)". Esos bugs están arreglados
+        (`app/brokers/bitunix.py`), así que el camino independiente -- que solo
+        necesita `place_order`/`cancel_order` -- ya es viable, y es el ÚNICO
+        viable: `place_oco_order` sigue levantando NotImplementedError porque
+        su API no expone OCO.
+
+        Los dos flags juntos son lo que hace que el motor acierte solo: pide
+        OCO, ve `supports_oco = False`, y coloca TP+SL como dos órdenes
+        normales cancelando la hermana él mismo (ver
+        `execution_report_bridge._downgrade_if_no_oco`)."""
         from app.brokers.bitunix import BitunixBroker
-        self.assertFalse(BitunixBroker(api_key="test", api_secret="test").supports_independent_orders)
+        broker = BitunixBroker(api_key="test", api_secret="test")
+        self.assertTrue(broker.supports_independent_orders)
+        self.assertFalse(broker.supports_oco)

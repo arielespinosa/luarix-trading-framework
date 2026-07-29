@@ -268,6 +268,10 @@ class PaperBroker(Broker):
     """
     DATA_PATH = "backtests_data"
     supports_independent_orders = True
+    # El simulador implementa OCO de verdad (`place_oco_order` + la
+    # cancelación de la pierna hermana en `_cancel_other_leg`), así que se
+    # comporta como Binance y no como Bitunix.
+    supports_oco = True
 
     def __init__(
         self,
@@ -389,7 +393,18 @@ class PaperBroker(Broker):
             status=CoreOrderStatus.NEW,
         ), []
 
-    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+    def get_order_status(self, symbol: str, order_id: str, market: str = "spot") -> CoreOrderStatus:
+        """El simulador tiene la verdad en memoria -- no hace falta derivarla
+        de la lista de pendientes como en `Broker.get_order_status`."""
+        for order in self.state.pending_orders:
+            if str(order.order_id) == str(order_id):
+                return CoreOrderStatus.NEW
+        for order in self.state.filled_orders:
+            if str(order.order_id) == str(order_id):
+                return CoreOrderStatus.FILLED
+        return CoreOrderStatus.CANCELED
+
+    def cancel_order(self, symbol: str, order_id: str, market: str = "spot") -> OrderAck:
         for order in self.state.pending_orders:
             if str(order.order_id) != order_id:
                 continue

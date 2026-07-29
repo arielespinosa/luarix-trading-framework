@@ -10,6 +10,7 @@ de broker concreto. Ver el plan de "Trade: Entry+TP+SL"."""
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from django.utils import timezone
@@ -25,9 +26,23 @@ from workflows.models.trade import Order, OrderRole, Trade, TradeExitReasonChoic
 if TYPE_CHECKING:
     from workflows.models import WorkflowNode, WorkflowRun
 
+logger = logging.getLogger(__name__)
+
 
 def _opposite_side(side: str) -> Side:
     return Side.SELL if side == SideChoices.BUY else Side.BUY
+
+
+def trade_market(trade: Trade) -> str:
+    """"spot" o "futures" de este Trade, guardado en `metadata` al crearlo.
+
+    Importa al CANCELAR: en Bitunix las dos cuentas viven en APIs distintas
+    (`fapi.bitunix.com` para derivados), así que cancelar el TP de una
+    posición de futuros por la vía de spot no encuentra la orden y devuelve un
+    OK falso -- la pierna hermana se quedaría viva en el exchange después de
+    que la otra llenó, que es exactamente el escenario que el OCO gestionado
+    por el backend existe para evitar."""
+    return str((trade.metadata or {}).get("market") or "spot")
 
 
 def create_pending_trade(
@@ -42,6 +57,7 @@ def create_pending_trade(
     entry_order_type: str = "LIMIT",
     node: "WorkflowNode | None" = None,
     tranche_group_key: str | None = None,
+    market: str = "spot",
 ) -> Trade:
     """Crea el `Trade` en PENDING + su `Order(role=ENTRY)` asociado, en el
     momento en que se coloca la orden de entrada -- todavía no hay TP/SL.
@@ -82,6 +98,12 @@ def create_pending_trade(
         entry_node=node,
         tranche_group_key=tranche_group_key,
         signal_time=timezone.now(),
+        # `market` en metadata y no como columna: lo necesita `cancel_order`
+        # (en Bitunix, spot y futuros son APIs distintas -- cancelar el TP de
+        # una posición de futuros por la vía de spot no encuentra nada y
+        # devuelve un OK falso), y no justifica una migración de esquema para
+        # un dato que solo se lee al cancelar.
+        metadata={"market": market},
     )
     Order.objects.create(
         trade=trade,
@@ -97,6 +119,43 @@ def create_pending_trade(
     return trade
 
 
+def mark_entry_filled(run: "WorkflowRun", exchange_order_id: str, fill_price: float, event_time=None) -> Trade | None:
+    """La entrada llenó: se anota el precio REAL en la BD.
+
+    Se llama en los DOS modos (OCO nativo e independiente), a diferencia de
+    `open_independent_trade`. La razón es que la BD tiene que reflejar lo que
+    pasó de verdad aunque la protección la gestione el exchange: hasta ahora
+    una posición abierta bajo OCO nativo no dejaba ni rastro en `Trade`, y el
+    `entry_price` guardado al COLOCAR la orden era el precio pedido, no el
+    obtenido (que en una market order o con slippage no son el mismo).
+
+    Devuelve `None` si no hay fila -- ver el aviso en
+    `execution_report_bridge._handle_entry_fill`."""
+    order = (
+        Order.objects.filter(
+            trade__workflow_run=run, role=OrderRole.ENTRY, exchange_order_id=str(exchange_order_id),
+        )
+        .select_related("trade")
+        .first()
+    )
+    if order is None:
+        return None
+
+    filled_at = event_time or timezone.now()
+    order.status = OrderStatusChoices.FILLED
+    order.fill_price = fill_price
+    order.filled_at = filled_at
+    order.save(update_fields=["status", "fill_price", "filled_at"])
+
+    trade = order.trade
+    trade.entry_price = fill_price
+    trade.fill_time = filled_at
+    if trade.status == TradeStatus.PENDING:
+        trade.status = TradeStatus.ACTIVE
+    trade.save(update_fields=["entry_price", "fill_time", "status"])
+    return trade
+
+
 def open_independent_trade(run: "WorkflowRun", broker: Broker, trade: Trade, tp_price: float, sl_price: float) -> Trade:
     """La entrada de `trade` llenó -- coloca TP (LIMIT) y SL (STOP_LOSS_LIMIT)
     como órdenes independientes (lado opuesto al de la entrada, mismo
@@ -104,10 +163,11 @@ def open_independent_trade(run: "WorkflowRun", broker: Broker, trade: Trade, tp_
     `PaperBacktestRunner._on_execution_report`), y pasa el Trade a ACTIVE."""
     exit_side = _opposite_side(trade.side)
     quantity = trade.quantity or 0.0
+    market = trade_market(trade)
 
     tp_request = OrderRequest(
         symbol=trade.symbol, side=exit_side, quantity=quantity,
-        order_type=CoreOrderType.LIMIT, price=tp_price,
+        order_type=CoreOrderType.LIMIT, price=tp_price, market=market,
     )
     tp_ack, _ = broker.place_order(tp_request)
     Order.objects.create(
@@ -119,6 +179,7 @@ def open_independent_trade(run: "WorkflowRun", broker: Broker, trade: Trade, tp_
     sl_request = OrderRequest(
         symbol=trade.symbol, side=exit_side, quantity=quantity,
         order_type=CoreOrderType.STOP_LOSS_LIMIT, price=sl_price, stop_price=sl_price,
+        market=market,
     )
     sl_ack, _ = broker.place_order(sl_request)
     Order.objects.create(
@@ -172,9 +233,23 @@ def handle_exit_fill(run: "WorkflowRun", broker: Broker, filled_exchange_order_i
     order.filled_at = timezone.now()
     order.save(update_fields=["status", "fill_price", "filled_at"])
 
+    # ESTO es el "OCO gestionado por el backend": el exchange no sabe que
+    # estas dos órdenes son hermanas, así que cuando una llena somos nosotros
+    # los que cancelamos la otra. El `trade` es el id de grupo compartido.
     sibling = trade.orders.exclude(pk=order.pk).filter(role__in=[OrderRole.TAKE_PROFIT, OrderRole.STOP_LOSS]).first()
     if sibling is not None and sibling.exchange_order_id:
-        broker.cancel_order(trade.symbol, sibling.exchange_order_id)
+        try:
+            broker.cancel_order(trade.symbol, sibling.exchange_order_id, trade_market(trade))
+        except Exception:
+            # Se marca CANCELED igualmente y se sigue cerrando el Trade: si la
+            # cancelación falló porque la orden ya no existía (llenó a la vez,
+            # la canceló otro proceso), insistir no arregla nada; y si falló
+            # por red, dejar el Trade ACTIVE para siempre es peor -- el
+            # tracker lo reconciliará en la próxima pasada.
+            logger.exception(
+                "No se pudo cancelar la pierna hermana %s del trade %s -- se cierra el trade igualmente.",
+                sibling.exchange_order_id, trade.pk,
+            )
         sibling.status = OrderStatusChoices.CANCELED
         sibling.save(update_fields=["status"])
 
@@ -197,7 +272,7 @@ def cancel_pending_trade(run: "WorkflowRun", broker: Broker, trade: Trade) -> Tr
     todavía abierta y pasa el Trade a CANCELLED."""
     entry = trade.entry_order
     if entry is not None and entry.exchange_order_id and trade.status == TradeStatus.PENDING:
-        broker.cancel_order(trade.symbol, entry.exchange_order_id)
+        broker.cancel_order(trade.symbol, entry.exchange_order_id, trade_market(trade))
         entry.status = OrderStatusChoices.CANCELED
         entry.save(update_fields=["status"])
     trade.status = TradeStatus.CANCELLED

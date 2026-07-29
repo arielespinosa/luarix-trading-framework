@@ -11388,8 +11388,7 @@
               "label": "Structure + ATR buffer",
               "value": "structure-atr"
             }
-          ],
-          "hint": "Como se calcula el nivel. El precio final se fija cuando la entrada LLENA, usando su precio real de ejecucion -- no el cierre de la vela que coloco la orden."
+          ]
         },
         {
           "key": "value",
@@ -11397,8 +11396,7 @@
           "type": "number",
           "unit": "%",
           "label": "Value",
-          "default": 2,
-          "hint": "Porcentaje por debajo (compra) o por encima (venta) del precio de entrada. Solo se usa con Type = Percent, y como respaldo si a las demas variantes les falta su estructura conectada."
+          "default": 2
         },
         {
           "key": "atrMultiplier",
@@ -11406,8 +11404,7 @@
           "type": "number",
           "unit": "×ATR",
           "label": "ATR Buffer",
-          "default": 0.5,
-          "hint": "Multiplo de ATR. Con Type = ATR multiple es la distancia entera; con Structure + ATR buffer, el colchon por debajo del Order Block / swing. Necesita un nodo ATR conectado a `Reference`."
+          "default": 0.5
         },
         {
           "key": "trailing",
@@ -12102,8 +12099,7 @@
               "label": "BB50 target",
               "value": "bb50_target"
             }
-          ],
-          "hint": "Como se calcula el objetivo. El precio final se fija cuando la entrada LLENA, usando su precio real de ejecucion. Risk/Reward necesita un Stop Loss en el mismo grafo."
+          ]
         },
         {
           "key": "value",
@@ -12111,8 +12107,7 @@
           "type": "number",
           "unit": "%",
           "label": "Value",
-          "default": 4,
-          "hint": "Con Percent, el porcentaje a favor desde el precio de entrada. Con Risk/Reward, cuantas veces la distancia al stop (2 = 2R). Con Fixed price, el precio absoluto."
+          "default": 4
         },
         {
           "key": "order_mode",
@@ -12585,125 +12580,6 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "node_kind": "standard"
-    }
-  },
-  {
-    "model": "workflows.nodedefinition",
-    "pk": "tranche-entry",
-    "fields": {
-      "label": "Tranche Entry",
-      "category": "execution",
-      "group": null,
-      "tier": "advanced",
-      "icon": "Layers01Icon",
-      "description": "Entrada partida en tramos (30/40/30 por defecto) sobre los niveles de un Order Block conectado -- coloca varias ordenes LIMIT reales y cancela las que sigan pendientes en cuanto una toque su Take Profit.",
-      "summary_key": "",
-      "label_template": "",
-      "inputs": [
-        {
-          "id": "gate",
-          "label": "Gate",
-          "data_type": "any"
-        },
-        {
-          "id": "structure",
-          "label": "Structure (Order Block)",
-          "data_type": "structure"
-        },
-        {
-          "id": "chart",
-          "label": "Chart",
-          "required": false,
-          "data_type": "chart",
-          "is_subnode_slot": true
-        }
-      ],
-      "outputs": [
-        {
-          "id": "out",
-          "label": "Output",
-          "data_type": "order"
-        }
-      ],
-      "params": [
-        {
-          "key": "symbol",
-          "hint": "Vacio = el par de la estrategia. Ponlo solo si este nodo debe operar/consultar OTRO par.",
-          "type": "text",
-          "label": "Symbol",
-          "default": ""
-        },
-        {
-          "key": "tranches",
-          "type": "text",
-          "label": "Tranche Percents",
-          "default": "30,40,30",
-          "required": true
-        },
-        {
-          "key": "sl_type",
-          "type": "select",
-          "label": "Stop Loss Type",
-          "default": "structure_atr",
-          "options": [
-            {
-              "label": "Structure + ATR",
-              "value": "structure_atr"
-            },
-            {
-              "label": "Percent",
-              "value": "percent"
-            }
-          ]
-        },
-        {
-          "key": "sl_value",
-          "type": "number",
-          "label": "Stop Loss Value",
-          "default": 2
-        },
-        {
-          "key": "tp_type",
-          "type": "select",
-          "label": "Take Profit Type",
-          "default": "bb50_target",
-          "options": [
-            {
-              "label": "BB50 Target",
-              "value": "bb50_target"
-            },
-            {
-              "label": "Percent",
-              "value": "percent"
-            }
-          ]
-        },
-        {
-          "key": "tp_value",
-          "type": "number",
-          "label": "Take Profit Value",
-          "default": 6
-        },
-        {
-          "key": "order_mode",
-          "type": "select",
-          "label": "Order Mode",
-          "default": "oco",
-          "options": [
-            {
-              "label": "OCO (exchange-managed)",
-              "value": "oco"
-            },
-            {
-              "label": "Independent (Entry+TP+SL)",
-              "value": "independent"
-            }
-          ]
-        }
-      ],
-      "dynamic_inputs": null,
-      "is_executable": true,
       "node_kind": "standard"
     }
   },

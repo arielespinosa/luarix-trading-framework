@@ -5,7 +5,7 @@ from typing import Callable
 from app.brokers.account_data.base import AccountDataProvider
 from app.brokers.market_data.provider import MarketDataProvider
 from app.core.models.market import Candle
-from app.core.models.orders import Entry, Fill, OrderAck, OrderRequest
+from app.core.models.orders import Entry, Fill, OrderAck, OrderRequest, OrderStatus
 from app.core.models.signals import Side
 
 class Broker(ABC):
@@ -28,6 +28,20 @@ class Broker(ABC):
     # catalog row so the frontend can surface it without importing this
     # package -- same relationship already documented on that model.
     supports_independent_orders: bool = False
+
+    # ¿`place_oco_order()` de esta clase habla con un OCO NATIVO del exchange
+    # (una sola llamada, y el propio exchange cancela la pierna que no se
+    # ejecutó), o levanta NotImplementedError?
+    #
+    # `False` por defecto a propósito: un broker nuevo no tiene OCO hasta que
+    # alguien lo implementa y lo declara, y con este flag en False el motor
+    # coloca TP y SL como dos órdenes normales y se encarga él mismo de
+    # cancelar la hermana cuando una llena (ver
+    # `workflows/execution/position_manager.py`). Antes de este flag, un
+    # `order_mode="oco"` contra Bitunix reventaba con NotImplementedError en
+    # el instante del fill -- o sea, con la posición ya abierta y sin
+    # protección, el peor momento posible para descubrirlo.
+    supports_oco: bool = False
 
     @abstractmethod
     def connect(self) -> None:
@@ -117,18 +131,48 @@ class Broker(ABC):
         pass
     
     @abstractmethod
-    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+    def cancel_order(self, symbol: str, order_id: str, market: str = "spot") -> OrderAck:
         """
         Cancel an existing order.
 
         Args:
             symbol (str): The trading pair symbol (e.g., 'BTC/USD').
             order_id (str): The unique identifier of the order to cancel.
+            market (str): "spot" (por defecto) o "futures". Opcional a
+                propósito, para que los llamadores que no distinguen (el
+                simulador, MT5) sigan invocando con dos argumentos. Importa
+                en los brokers cuyas dos cuentas viven en APIs distintas: en
+                Bitunix, cancelar el TP de una posición de FUTUROS por la vía
+                de spot no encuentra nada y devuelve un OK falso.
 
         Returns:
             OrderAck: An acknowledgment of the canceled order.
         """
         pass
+
+    def get_order_status(self, symbol: str, order_id: str, market: str = "spot") -> OrderStatus:
+        """El estado de una orden ya colocada.
+
+        Concreto, no abstracto, y derivado de `get_open_orders()`: lo que
+        sigue en la lista de PENDIENTES está `NEW`, lo que ya no está se
+        cerró. Eso vale para cualquier broker que exponga órdenes vivas, sin
+        pedirle un endpoint nuevo -- y un broker que sepa responder con más
+        precisión (Bitunix consulta la orden concreta; PaperBroker mira su
+        propio estado) lo sobrescribe.
+
+        "Ya no está en pendientes" se traduce a `FILLED` y no a `CANCELED`
+        porque el motor SÍ sabe distinguirlas: una cancelación la ordenó él y
+        la tiene registrada (ver `workflows/execution/order_tracker.py`), así
+        que lo que desaparece sin que nadie lo cancelara es un fill.
+
+        Lo usa el tracker de órdenes para enterarse de que una entrada llenó
+        cuando el broker no tiene stream de datos de usuario -- que hoy son
+        todos, ver `app/brokers/market_data/binance.py` (su
+        `start_user_socket` está comentado)."""
+        for order in self.get_open_orders(market, symbol):
+            if str(order.get("order_id") or order.get("orderId") or "") == str(order_id):
+                return OrderStatus.NEW
+        return OrderStatus.FILLED
     
     @abstractmethod
     def update_order(self, symbol: str, order_id: str) -> OrderAck:

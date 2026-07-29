@@ -160,7 +160,7 @@ class MT5Broker(Broker):
 
         return ack, fills
 
-    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+    def cancel_order(self, symbol: str, order_id: str, market: str = "spot") -> OrderAck:
         result = mt5.order_send({
             "action": mt5.TRADE_ACTION_REMOVE,
             "order": int(order_id),
