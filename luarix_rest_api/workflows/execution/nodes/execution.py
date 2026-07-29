@@ -17,6 +17,7 @@ from workflows.execution.nodes._shared import (
     resolve_trade_side,
     upstream_output_by_type,
 )
+from workflows.execution.exit_levels import normalize_kind, resolve_exit_level
 from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.operations_snapshot import (
     _pair_entries_with_ocos,
@@ -42,60 +43,89 @@ _ATR_TYPES = ("atr",)
 _BB50_TYPES = ("bollinger-bands",)
 
 
-def _compute_exit_level(node, state: ExecutionState, direction: int, cfg: dict | None = None) -> float:
-    """direction=-1 (stop-loss, en contra) / +1 (take-profit, a favor).
+def _capture_structure_refs(node, state: ExecutionState, is_buy: bool) -> dict:
+    """Los números de estructura que hay corriente arriba de ESTE nodo, ahora.
 
-    `type="structure_atr"` (direction=-1): fórmula real de
-    docs/Estrategia Luis.md -- buy: `min(ob.bottom, last_swing_low) -
-    0.5*ATR`, sell: `max(ob.top, last_swing_high) + 0.5*ATR`. Antes esto
-    (junto con "rr") era un placeholder que caía al mismo % que "percent"
-    (ya documentado en Fase 3/5) -- reemplazado acá. Necesita un
-    `bullish-ob`/`bearish-ob`, un `swing-low`/`swing-high`, y un `atr`
-    conectados corriente arriba (mismo grafo que ya calcula esa estructura
-    para el score); si falta alguno, cae al cálculo por `%` (mismo
-    fallback que ya existía).
+    Se leen durante la pasada porque es el único momento en que se pueden
+    leer: el nodo tiene los cables al Order Block / swing / ATR / Bollinger,
+    y `execution_report_bridge` -- que corre en el instante del fill, fuera
+    del grafo y quizá muchas velas después -- no tiene ninguno. Así que la
+    pasada captura los valores y el fill los combina con el precio real de
+    entrada (ver `workflows/execution/exit_levels.py`).
 
-    `type="bb50_target"` (direction=+1): `min(price*(1+value%), bb50.middle)`
-    para compra / `max(...)` para venta -- mismo criterio que
-    `calc_take_proffit` del framework legacy, necesita un `bollinger-bands`
-    corriente arriba. `cfg` opcional -- por defecto `node.config`, pero
-    `TrancheEntryExecutor` pasa su propio sub-config (`sl_type`/`sl_value`/
-    `tp_type`/`tp_value`) para computar ambos niveles usando el MISMO nodo
-    (necesita las mismas conexiones corriente arriba que un stop-loss/take-
-    profit separado, evitando además una condición de carrera: si tranche-
-    entry y stop-loss/take-profit fueran nodos hermanos independientes, el
-    orden relativo en que el motor los ejecuta dentro de la misma pasada no
-    está garantizado)."""
+    Solo se guarda lo que de verdad esté conectado: las claves ausentes son
+    la señal de "esta variante no se puede calcular, cae al porcentaje"."""
+    refs: dict[str, float] = {}
+
+    ob = latest_record(upstream_output_by_type(node, state, _OB_TYPES))
+    if ob:
+        if ob.get("top") is not None:
+            refs["ob_top"] = float(ob["top"])
+        if ob.get("bottom") is not None:
+            refs["ob_bottom"] = float(ob["bottom"])
+
+    swing_types = _SWING_LOW_TYPES if is_buy else _SWING_HIGH_TYPES
+    swing = latest_record(upstream_output_by_type(node, state, swing_types))
+    if swing:
+        if is_buy and swing.get("low") is not None:
+            refs["swing_low"] = float(swing["low"])
+        if not is_buy and swing.get("high") is not None:
+            refs["swing_high"] = float(swing["high"])
+
+    atr_snapshot = upstream_output_by_type(node, state, _ATR_TYPES)
+    if atr_snapshot and atr_snapshot.get("atr") is not None:
+        refs["atr"] = float(atr_snapshot["atr"])
+
+    bb50 = upstream_output_by_type(node, state, _BB50_TYPES)
+    if bb50 and bb50.get("middle") is not None:
+        refs["bb50_middle"] = float(bb50["middle"])
+
+    return refs
+
+
+def _build_exit_plan(node, state: ExecutionState, direction: int, cfg: dict | None = None) -> dict:
+    """La RECETA de un TP/SL, no su precio. `direction=-1` stop-loss,
+    `+1` take-profit.
+
+    Antes esta función se llamaba `_compute_exit_level` y devolvía un precio
+    calculado sobre `state.tick.close` -- el cierre de la vela que estaba
+    corriendo. Con una entrada a mercado daba igual (entrada ≈ cierre), pero
+    con un `limit-order` dejado en un Order Block al que el precio llega dos
+    velas después, el TP/SL quedaban anclados a una vela que no tiene nada
+    que ver con el precio al que se entró: un stop-loss de un largo podía
+    acabar POR ENCIMA de la entrada. `exit_levels.py` documenta el caso real
+    con números.
+
+    Ahora se guarda qué hay que calcular y con qué referencias, y el precio
+    sale en `execution_report_bridge` cuando el broker informa el fill.
+
+    `cfg` opcional -- por defecto `node.config`, pero `TrancheEntryExecutor`
+    pasa su propio sub-config (`sl_type`/`sl_value`/`tp_type`/`tp_value`)
+    para construir ambos planes usando el MISMO nodo (necesita las mismas
+    conexiones corriente arriba que un stop-loss/take-profit separado,
+    evitando además una condición de carrera: si tranche-entry y stop-loss/
+    take-profit fueran nodos hermanos independientes, el orden relativo en
+    que el motor los ejecuta dentro de la misma pasada no está garantizado).
+
+    `preview` es SOLO para enseñar: el nivel que saldría si la entrada
+    llenara al cierre de esta misma vela. Nada lo usa para colocar."""
     cfg = cfg if cfg is not None else node.config
-    kind = cfg.get("type", "percent")
     is_buy = resolve_trade_side(state) == Side.BUY.value
-    price = float(state.tick.close)
-
-    if kind == "price":
-        return float(cfg.get("value", price))
-
-    if kind == "structure_atr" and direction == -1:
-        ob = latest_record(upstream_output_by_type(node, state, _OB_TYPES))
-        swing_types = _SWING_LOW_TYPES if is_buy else _SWING_HIGH_TYPES
-        swing = latest_record(upstream_output_by_type(node, state, swing_types))
-        atr_snapshot = upstream_output_by_type(node, state, _ATR_TYPES)
-        if ob and swing and atr_snapshot:
-            atr = atr_snapshot["atr"]
-            if is_buy:
-                return min(ob["bottom"], swing["low"]) - 0.5 * atr
-            return max(ob["top"], swing["high"]) + 0.5 * atr
-
-    if kind == "bb50_target" and direction == 1:
-        bb50 = upstream_output_by_type(node, state, _BB50_TYPES)
-        if bb50:
-            value = float(cfg.get("value", 6))
-            pct_target = price * (1 + value / 100)
-            return min(pct_target, bb50["middle"]) if is_buy else max(pct_target, bb50["middle"])
-
-    value = float(cfg.get("value", 2))
-    pct = value / 100
-    sign = 1 if is_buy else -1
-    return price * (1 + sign * direction * pct)
+    kind = normalize_kind(cfg.get("type"))
+    default_value = 2 if direction == -1 else 4
+    plan = {
+        "kind": kind,
+        "value": float(cfg.get("value", default_value) or default_value),
+        "atr_mult": float(cfg.get("atrMultiplier", 0.5) or 0.5),
+        "refs": _capture_structure_refs(node, state, is_buy),
+    }
+    # El preview usa el cierre actual como si fuera el precio de entrada --
+    # es exactamente lo que el nodo hacía ANTES para todo, aquí degradado a
+    # lo único para lo que servía: que el log diga un número.
+    plan["preview"] = resolve_exit_level(
+        plan, direction=direction, is_buy=is_buy, fill_price=float(state.tick.close)
+    )
+    return plan
 
 
 @register_executor
@@ -267,42 +297,55 @@ def _ensure_pending_trade(node, state: ExecutionState) -> None:
 
 @register_executor
 class StopLossExecutor(NodeExecutor):
-    """Solo calcula y guarda el nivel en context_data — el OCO real (o, en
-    `order_mode="independent"`, la orden de SL independiente) se coloca
-    cuando la orden de entrada efectivamente llena (ver
-    `workflows/execution/execution_report_bridge.py`), no en este mismo
-    pase, para no dejar la salida activa antes de tener posición abierta."""
+    """No coloca nada: guarda el PLAN de la salida en context_data.
+
+    El SL real (el OCO, o la orden independiente) se coloca cuando la orden
+    de entrada efectivamente llena -- ver
+    `workflows/execution/execution_report_bridge.py` -- y no en este mismo
+    pase, para no dejar la salida activa antes de tener posición abierta.
+
+    Lo que cambió: antes se guardaba un PRECIO ya calculado sobre el cierre
+    de la vela; ahora se guarda la receta, y el precio se resuelve con el
+    `fill_price` real de la entrada. Ver `workflows/execution/exit_levels.py`
+    para el caso concreto que esto arregla (un stop-loss de un largo que
+    acababa por encima del precio de entrada)."""
 
     type_key = "stop-loss"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
-        level = _compute_exit_level(node, state, direction=-1)
+        plan = _build_exit_plan(node, state, direction=-1)
         order_mode = node.config.get("order_mode", "oco")
-        internal_ns(state.run.context_data)["_pending_stop_loss"] = level
+        internal_ns(state.run.context_data)["_pending_stop_loss"] = plan
         internal_ns(state.run.context_data)["_pending_stop_loss_mode"] = order_mode
         if order_mode == "independent":
             _ensure_pending_trade(node, state)
-        return NodeExecutionResult(output=level)
+        return NodeExecutionResult(output=plan)
 
 
 @register_executor
 class TakeProfitExecutor(NodeExecutor):
-    """Mismo esquema que StopLossExecutor — solo calcula y guarda el nivel."""
+    """Mismo esquema que StopLossExecutor — guarda el plan, no el precio.
+
+    Con `type="rr"` (Risk/Reward) el nivel depende de la distancia al
+    stop-loss, o sea del precio de entrada: es literalmente incalculable
+    durante la pasada. Por eso hasta ahora esa opción del catálogo se
+    comportaba igual que "percent" sin avisar. Ahora se resuelve en el fill,
+    después del stop-loss (ver `exit_levels.resolve_exit_pair`)."""
 
     type_key = "take-profit"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
-        level = _compute_exit_level(node, state, direction=1)
+        plan = _build_exit_plan(node, state, direction=1)
         order_mode = node.config.get("order_mode", "oco")
-        internal_ns(state.run.context_data)["_pending_take_profit"] = level
+        internal_ns(state.run.context_data)["_pending_take_profit"] = plan
         internal_ns(state.run.context_data)["_pending_take_profit_mode"] = order_mode
         if order_mode == "independent":
             _ensure_pending_trade(node, state)
-        return NodeExecutionResult(output=level)
+        return NodeExecutionResult(output=plan)
 
 
 @register_executor
@@ -376,21 +419,34 @@ class TrancheEntryExecutor(NodeExecutor):
             order_ids.append(ack.exchange_order_id)
             quantities.append(quantity)
 
-        # sl/tp se calculan y guardan ACÁ (no vía stop-loss/take-profit
+        # sl/tp se construyen y guardan ACÁ (no vía stop-loss/take-profit
         # separados): esos nodos escriben a un único
         # `_pending_stop_loss`/`_pending_take_profit` compartido que se
         # pop-ea en el primer fill -- con 3 órdenes pendientes simultáneas,
         # la 2da/3ra en llenar encontraría el valor ya vaciado. Acá cada
-        # grupo de tramos guarda su propio nivel.
-        sl_cfg = {"type": node.config.get("sl_type", "structure_atr"), "value": node.config.get("sl_value", 2)}
-        tp_cfg = {"type": node.config.get("tp_type", "bb50_target"), "value": node.config.get("tp_value", 6)}
-        sl_level = _compute_exit_level(node, state, direction=-1, cfg=sl_cfg)
-        tp_level = _compute_exit_level(node, state, direction=1, cfg=tp_cfg)
+        # grupo de tramos guarda su propio plan.
+        #
+        # Guardar el PLAN y no el nivel importa el doble en tramos: los tres
+        # llenan a precios distintos (top / mitad / bottom del Order Block),
+        # así que un TP por porcentaje tiene que dar tres niveles distintos.
+        # Con un número precalculado los tres compartían el mismo, anclado
+        # además al cierre de la vela que colocó las órdenes.
+        sl_cfg = {
+            "type": node.config.get("sl_type", "structure_atr"),
+            "value": node.config.get("sl_value", 2),
+            "atrMultiplier": node.config.get("atrMultiplier", 0.5),
+        }
+        tp_cfg = {
+            "type": node.config.get("tp_type", "bb50_target"),
+            "value": node.config.get("tp_value", 6),
+        }
+        sl_plan = _build_exit_plan(node, state, direction=-1, cfg=sl_cfg)
+        tp_plan = _build_exit_plan(node, state, direction=1, cfg=tp_cfg)
         order_mode = node.config.get("order_mode", "oco")
 
         group_key = order_ids[0]
         internal_ns(state.run.context_data).setdefault("_tranche_groups", {})[group_key] = {
-            "order_ids": order_ids, "sl": sl_level, "tp": tp_level, "order_mode": order_mode,
+            "order_ids": order_ids, "sl": sl_plan, "tp": tp_plan, "order_mode": order_mode,
         }
 
         if order_mode == "independent":

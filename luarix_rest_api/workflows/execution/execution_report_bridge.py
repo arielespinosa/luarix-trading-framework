@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 from app.core.models.signals import Side
 from workflows.execution import position_manager
 from workflows.execution.context_ns import internal_ns
+from workflows.execution.exit_levels import resolve_exit_pair
 from workflows.models.trade import Order, OrderRole, Trade
 
 if TYPE_CHECKING:
@@ -206,11 +207,20 @@ def _handle_entry_fill(
     tranche_key, tranche_group = _find_tranche_group(context, order_id)
 
     if tranche_group is not None:
-        sl_level = tranche_group.get("sl")
-        tp_level = tranche_group.get("tp")
+        sl_plan = tranche_group.get("sl")
+        tp_plan = tranche_group.get("tp")
     else:
-        sl_level = internal.get("_pending_stop_loss")
-        tp_level = internal.get("_pending_take_profit")
+        sl_plan = internal.get("_pending_stop_loss")
+        tp_plan = internal.get("_pending_take_profit")
+
+    # ACÁ es donde el TP/SL deja de ser una receta y se convierte en un
+    # precio, con el `fill_price` REAL de la entrada que acaba de llenar --
+    # no con el cierre de la vela en que se colocó la orden, que es lo que se
+    # hacía antes y dejaba los niveles anclados a un precio sin relación con
+    # la entrada (ver `workflows/execution/exit_levels.py`). En un grupo de
+    # tramos esto además da un nivel DISTINTO por tramo, que es lo correcto:
+    # cada uno llenó a su propio precio.
+    sl_level, tp_level = resolve_exit_pair(sl_plan, tp_plan, is_buy=side == "BUY", fill_price=fill_price)
     order_mode = _resolve_order_mode(context, tranche_group)
 
     outcome = ExecutionReportOutcome(

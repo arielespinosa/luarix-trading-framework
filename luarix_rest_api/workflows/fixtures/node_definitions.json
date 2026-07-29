@@ -11364,21 +11364,24 @@
               "label": "Structure + ATR buffer",
               "value": "structure-atr"
             }
-          ]
+          ],
+          "hint": "Como se calcula el nivel. El precio final se fija cuando la entrada LLENA, usando su precio real de ejecucion -- no el cierre de la vela que coloco la orden."
         },
         {
           "key": "value",
           "type": "number",
           "unit": "%",
           "label": "Value",
-          "default": 2
+          "default": 2,
+          "hint": "Porcentaje por debajo (compra) o por encima (venta) del precio de entrada. Solo se usa con Type = Percent, y como respaldo si a las demas variantes les falta su estructura conectada."
         },
         {
           "key": "atrMultiplier",
           "type": "number",
           "unit": "×ATR",
           "label": "ATR Buffer",
-          "default": 0.5
+          "default": 0.5,
+          "hint": "Multiplo de ATR. Con Type = ATR multiple es la distancia entera; con Structure + ATR buffer, el colchon por debajo del Order Block / swing. Necesita un nodo ATR conectado a `Reference`."
         },
         {
           "key": "trailing",
@@ -12067,15 +12070,21 @@
             {
               "label": "Fixed price",
               "value": "price"
+            },
+            {
+              "label": "BB50 target",
+              "value": "bb50_target"
             }
-          ]
+          ],
+          "hint": "Como se calcula el objetivo. El precio final se fija cuando la entrada LLENA, usando su precio real de ejecucion. Risk/Reward necesita un Stop Loss en el mismo grafo."
         },
         {
           "key": "value",
           "type": "number",
           "unit": "%",
           "label": "Value",
-          "default": 4
+          "default": 4,
+          "hint": "Con Percent, el porcentaje a favor desde el precio de entrada. Con Risk/Reward, cuantas veces la distancia al stop (2 = 2R). Con Fixed price, el precio absoluto."
         },
         {
           "key": "order_mode",
