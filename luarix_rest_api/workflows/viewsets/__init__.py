@@ -1,4 +1,4 @@
-from workflows.viewsets.catalog import NodeCatalogView
+from workflows.viewsets.catalog import ConditionOperatorCatalogView, NodeCatalogView
 from workflows.viewsets.graph import WorkflowGraphView
 from workflows.viewsets.lifecycle import (
     WorkflowGraphContextView,
@@ -17,6 +17,7 @@ from workflows.viewsets.node_execution import (
 __all__ = [
     "WorkflowGraphView",
     "NodeCatalogView",
+    "ConditionOperatorCatalogView",
     "NodeDocsView",
     "WorkflowGraphLifecycleView",
     "WorkflowGraphOperationsView",

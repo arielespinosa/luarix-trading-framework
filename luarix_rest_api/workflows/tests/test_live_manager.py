@@ -1,7 +1,10 @@
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
+from django.test import TestCase as DjangoTestCase
+
 from workflows.execution.live_manager import resolve_broker_account_for_on_candle
+from workflows.viewsets.catalog import NodeCatalogView
 
 
 class ResolveBrokerAccountForOnCandleTests(TestCase):
@@ -88,3 +91,26 @@ class ResolveBrokerAccountForOnCandleTests(TestCase):
         result = resolve_broker_account_for_on_candle(node, graph)
 
         self.assertEqual(result, graph_account)
+
+
+class NodeCatalogProviderCodeTests(DjangoTestCase):
+    """`NodeCatalogView` stitches `CONCRETE_BROKER_PROVIDER`
+    (`workflows/execution/nodes/_shared.py`) onto the concrete broker
+    sub-node definitions, so the frontend can drop its own hand-maintained
+    copy (`broker-account-field.tsx`) -- see the plan of enum
+    de-duplication."""
+
+    def test_concrete_broker_subnodes_get_their_provider_code(self):
+        response = NodeCatalogView().get(request=None)
+        by_type = {d["type"]: d for d in response.data["definitions"]}
+
+        self.assertEqual(by_type["binance"].get("provider_code"), "BINANCE")
+        self.assertEqual(by_type["bitunix"].get("provider_code"), "BITUNIX")
+        self.assertEqual(by_type["kucoin"].get("provider_code"), "KUCOIN")
+
+    def test_unrelated_node_types_get_no_provider_code(self):
+        response = NodeCatalogView().get(request=None)
+        by_type = {d["type"]: d for d in response.data["definitions"]}
+
+        self.assertNotIn("provider_code", by_type["get-candles"])
+        self.assertNotIn("provider_code", by_type["broker"])

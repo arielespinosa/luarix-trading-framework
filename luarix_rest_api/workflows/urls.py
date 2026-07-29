@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from workflows.viewsets import (
+    ConditionOperatorCatalogView,
     NodeCatalogView,
     NodeDocsView,
     WorkflowChartCandlesView,
@@ -59,4 +60,9 @@ urlpatterns = [
     ),
     path("workflows/node-catalog/", NodeCatalogView.as_view(), name="node-catalog"),
     path("workflows/node-docs/<str:node_type>/", NodeDocsView.as_view(), name="node-docs"),
+    path(
+        "workflows/condition-operators/",
+        ConditionOperatorCatalogView.as_view(),
+        name="condition-operators",
+    ),
 ] + router.urls

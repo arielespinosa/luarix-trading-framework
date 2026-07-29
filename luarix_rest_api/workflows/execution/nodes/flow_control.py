@@ -54,8 +54,18 @@ _OPS = {
     "not_contains": lambda a, b: str(b) not in str(a),
     "starts_with": lambda a, b: str(a).startswith(str(b)),
     "ends_with": lambda a, b: str(a).endswith(str(b)),
-    "is_empty": lambda a, _b: a is None or a == "" or a == 0 or (isinstance(a, (list, dict)) and len(a) == 0),
-    "is_not_empty": lambda a, _b: a is not None and a != "" and a != 0 and (not isinstance(a, (list, dict)) or len(a) > 0),
+    # `isinstance(a, bool)` se chequea PRIMERO y a propósito: en Python
+    # `False == 0` es `True` (bool es subclase de int), así que sin esta
+    # exclusión un valor booleano `False` legítimo (ej. el resultado de un
+    # gate que sí corrió y dio negativo) se reportaba como "vacío" -- un
+    # booleano nunca está "vacío", sea `True` o `False`, el concepto no
+    # aplica. Verificado con un repro directo antes de este fix.
+    "is_empty": lambda a, _b: not isinstance(a, bool) and (
+        a is None or a == "" or a == 0 or (isinstance(a, (list, dict)) and len(a) == 0)
+    ),
+    "is_not_empty": lambda a, _b: isinstance(a, bool) or (
+        a is not None and a != "" and a != 0 and (not isinstance(a, (list, dict)) or len(a) > 0)
+    ),
 }
 
 
@@ -73,9 +83,18 @@ class IfExecutor(NodeExecutor):
         upstream_data = upstream if isinstance(upstream, dict) else {}
         config = node.config or {}
 
-        count = int(config.get("cond_count", 1))
+        # `or 1`, no default posicional de `.get`: un campo numérico
+        # limpiado en el frontend se guarda como `""`, no se borra la key --
+        # `.get("cond_count", 1)` NO caía al default porque la key SÍ está
+        # presente, y `int("")` crasheaba sin capturar acá, ANTES de evaluar
+        # ninguna condición (mismo patrón ya corregido en `get-candles`).
+        # Como este es el gate que virtualmente toda estrategia usa para
+        # entradas/salidas, un crash acá corta el resto de la pasada entera
+        # -- el punto más costoso del catálogo para dejar sin blindar.
+        count = int(config.get("cond_count") or 1)
         logic = config.get("logic", "and")
         results = []
+        details = []
 
         for i in range(count):
             left_raw = config.get(f"cond_{i}_left", "")
@@ -87,27 +106,20 @@ class IfExecutor(NodeExecutor):
 
             op_fn = _OPS.get(op_key)
             if op_fn is None:
-                results.append(False)
-                continue
+                result = False
+            else:
+                try:
+                    result = bool(op_fn(left, right))
+                except Exception:
+                    result = False
 
-            try:
-                results.append(bool(op_fn(left, right)))
-            except Exception:
-                results.append(False)
+            results.append(result)
+            details.append(f"{left} {op_key} {right} -> {result}")
 
         if logic == "and":
             final = all(results) if results else False
         else:
             final = any(results) if results else False
-
-        details = []
-        for i in range(count):
-            left_raw = config.get(f"cond_{i}_left", "")
-            op_key = config.get(f"cond_{i}_operator", "equals")
-            right_raw = config.get(f"cond_{i}_right", "")
-            left = _resolve_value(left_raw, upstream_data, node, state)
-            right = _resolve_value(right_raw, upstream_data, node, state)
-            details.append(f"{left} {op_key} {right} -> {results[i]}")
 
         return NodeExecutionResult(output={
             "result": final,
@@ -120,12 +132,14 @@ class IfExecutor(NodeExecutor):
 @register_executor
 class StopWorkflowExecutor(NodeExecutor):
     """Detiene el workflow inmediatamente — ningún nodo downstream se ejecuta
-    en esta pasada. Lanza WorkflowHalt que el engine captura y rompe el loop."""
+    en esta pasada. Lanza WorkflowHalt que el engine captura y rompe el loop,
+    logueando el mensaje real de la excepción (ver `engine.py::execute()`)."""
 
     type_key = "stop-workflow"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        raise WorkflowHalt("Workflow halted by Stop Workflow node.")
+        reason = (node.config or {}).get("reason") or "Workflow halted by Stop Workflow node."
+        raise WorkflowHalt(reason)
 
 
 @register_executor

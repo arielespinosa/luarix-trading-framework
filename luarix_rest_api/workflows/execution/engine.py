@@ -262,10 +262,16 @@ class WorkflowEngine:
                 if state.tick is None and node.type.category_id == "events" and resolve_trigger_data is not None:
                     state.tick, state.df = resolve_trigger_data(node)
                 result = executor.execute(node, state)
-            except WorkflowHalt:
+            except WorkflowHalt as halt:
+                # `str(halt)`, no un texto hardcodeado -- el mensaje real lo
+                # decide quien lanza (`StopWorkflowExecutor`, hoy el único
+                # que usa `WorkflowHalt`), incluyendo su param opcional
+                # `reason` -- antes este `except` descartaba ese mensaje y
+                # siempre mostraba el mismo texto genérico, sin importar la
+                # causa real del corte.
                 pending_logs.append(NodeExecutionLog(
                     run=run, node=node, status=NodeExecutionLogStatus.SKIPPED,
-                    error_message="Workflow halted by Stop Workflow node.", tick_time=_tick_time(),
+                    error_message=str(halt), tick_time=_tick_time(),
                 ))
                 break
             except Exception as exc:

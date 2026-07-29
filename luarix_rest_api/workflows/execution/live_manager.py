@@ -9,18 +9,12 @@ from app.core.models.market import Candle as FrameworkCandle
 from brokers.models import BrokerAccount
 from marketdata.services import get_live_feed_for, get_recent_history, upsert_candle
 from workflows.execution.dispatch import dispatch_candle
+from workflows.execution.nodes._shared import CONCRETE_BROKER_PROVIDER
 from workflows.models import WorkflowGraph, WorkflowGraphStatus
 
 logger = logging.getLogger(__name__)
 
 HISTORY_LOOKBACK_CANDLES = 500
-
-# Concrete broker sub-node type -> Broker.code. These nodes carry no `config`
-# (unlike the legacy generic "broker" node's dropdown) -- their identity IS
-# the provider, so the mapping is explicit here rather than derived from
-# `type_id.upper()` (which would silently break for a future type whose id
-# doesn't uppercase-match its broker code).
-_CONCRETE_BROKER_PROVIDER = {"binance": "BINANCE", "bitunix": "BITUNIX", "kucoin": "KUCOIN"}
 
 
 def connected_broker_subnode(node):
@@ -55,7 +49,7 @@ def resolve_broker_account_for_on_candle(node, graph):
         # IS the provider. The legacy generic "broker" node (kept alive for
         # backward compat, see 0018_broker_group_binance_kucoin.py) still
         # resolves via its `config["broker"]` dropdown value.
-        provider = _CONCRETE_BROKER_PROVIDER.get(subnode.type_id) or subnode.config.get("broker")
+        provider = CONCRETE_BROKER_PROVIDER.get(subnode.type_id) or subnode.config.get("broker")
         if provider:
             # An explicit `account` (a real BrokerAccount.id, see the
             # concrete types' new "Account" param, 0045_broker_account_param)

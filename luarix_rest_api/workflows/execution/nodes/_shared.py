@@ -2,6 +2,17 @@ import pandas as pd
 
 from workflows.execution.types import ExecutionState
 
+# Concrete broker sub-node type -> Broker.code. These nodes carry no `config`
+# (unlike the legacy generic "broker" node's dropdown) -- their identity IS
+# the provider, so the mapping is explicit here rather than derived from
+# `type_id.upper()` (which would silently break for a future type whose id
+# doesn't uppercase-match its broker code). Lives in this lightweight,
+# dependency-free module (not `execution/live_manager.py`, which pulls in
+# `LiveMarketDataFeed`/`dispatch_candle`) so `workflows/viewsets/catalog.py`
+# can import it too without the view layer reaching into the live-execution
+# engine -- see the plan of enum de-duplication.
+CONCRETE_BROKER_PROVIDER = {"binance": "BINANCE", "bitunix": "BITUNIX", "kucoin": "KUCOIN"}
+
 
 def resolve_data_provider(state: ExecutionState) -> str | None:
     """El proveedor real (ej. "binance") para leer/escribir en `Candle` en
@@ -32,13 +43,16 @@ def resolve_data_provider(state: ExecutionState) -> str | None:
 _CANDLE_SOURCE_TYPES = ("get-candles", "on-candle")
 
 
-def _dataframe_from_candle_records(candles: list) -> pd.DataFrame:
+def dataframe_from_candle_records(candles: list) -> pd.DataFrame:
     """Inverso de `records()` (más abajo en este archivo) -- reconstruye el
     DataFrame que un `get-candles` ya calculó ESTE MISMO tick (orden
     topológico: corre antes que cualquier nodo colgado de su "out"), con el
     mismo índice/columnas que el camino de BD de `resolve_df` produce, para
     que `.indicators`/`.smc` no vean ninguna diferencia según de dónde
-    vinieron las velas."""
+    vinieron las velas. Público (sin `_`): también lo usa `SaveCandleExecutor`
+    para persistir en bloque un lote de velas que le llega desde un
+    `get-candles` conectado a su entrada -- ver la revisión nodo-a-nodo del
+    grupo Database Operations."""
     df = pd.DataFrame(candles)
     if df.empty:
         return df
@@ -78,7 +92,7 @@ def _resolve_upstream_candles(node, state: ExecutionState) -> pd.DataFrame | Non
         candles = result.output.get("candles")
         if candles is None:
             continue
-        return _dataframe_from_candle_records(candles)
+        return dataframe_from_candle_records(candles)
     return None
 
 
