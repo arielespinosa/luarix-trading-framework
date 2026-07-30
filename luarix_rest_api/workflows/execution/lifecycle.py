@@ -96,6 +96,19 @@ def _deploy_or_resume(graph: "WorkflowGraph", action: str, performed_by=None) ->
         _record_deployment(graph, action, performed_by, compile_result.errors)
         return compile_result.errors
 
+    if compile_result.warnings:
+        # El despliegue SIGUE (son avisos, no errores -- ver
+        # `compile.py::coverage_blocks`), pero quedan registrados en el
+        # `WorkflowDeployment` y en el log de la estrategia. Sin esto, "arrancó
+        # con menos calentamiento del ideal" sería una decisión invisible: el
+        # grafo pasaría a LIVE sin que nadie sepa que sus indicadores empiezan
+        # fríos.
+        _record_deployment(graph, action, performed_by, compile_result.warnings)
+        for aviso in compile_result.warnings:
+            broadcast_workflow_run_event(run.pk, "workflow_compile", {
+                "step": "warning", "status": "ok", "message": aviso,
+            })
+
     if is_fresh_run:
         graph.active_run.run_mode = WorkflowRunMode.ON_CANDLE
         graph.active_run.save(update_fields=["run_mode"])

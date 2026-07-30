@@ -45,6 +45,10 @@ class CompileStep:
 @dataclass
 class CompileResult:
     errors: list[str] = field(default_factory=list)
+    # Problemas que NO bloquean. Hoy solo uno: cobertura de velas incompleta
+    # en un DEPLOY (ver `_coverage_is_blocking`). Un backtest sigue fallando
+    # por lo mismo -- ahí las velas que faltan son el objeto del ejercicio.
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -169,7 +173,9 @@ def _coverage_error(need: CandleNeed, start: datetime, end: datetime) -> str:
     base = f"Faltan velas de {need.symbol} {need.timeframe} para el rango solicitado"
     consejo = (
         " Prueba un rango más corto y reciente, o un timeframe mayor; si el proveedor no tiene "
-        "ese histórico, cambia la cuenta de datos del backtest."
+        "ese histórico, cambia la cuenta de datos. En un despliegue en vivo esto es solo un "
+        "aviso: los indicadores arrancan con menos historia de la ideal y se calientan con las "
+        "velas nuevas."
     )
     try:
         from marketdata.coverage import expected_candle_count
@@ -227,6 +233,33 @@ def compile_strategy(
         on_progress("__plan__", "plan", [{"key": s.key, "label": s.label} for s in steps])
 
     errors: list[str] = []
+    warnings: list[str] = []
+    # Un DEPLOY es el ÚNICO modo donde la ventana de velas es puro
+    # CALENTAMIENTO: sirve para que EMA/RSI/estocástico tengan historia y no
+    # devuelvan basura en el primer tick en vivo, pero la corrida opera sobre
+    # velas FUTURAS. Que falten velas de hace 8 horas no invalida nada -- el
+    # motor va acumulando con cada vela nueva. Así que ahí se avisa, no se
+    # bloquea.
+    #
+    # Backtest y "Execute" manual operan sobre la ventana HISTÓRICA misma: si
+    # faltan velas, el resultado parece válido y no lo es. Ahí sigue siendo un
+    # error bloqueante.
+    #
+    # Antes todos los modos se trataban igual, y el efecto era que no se podía
+    # desplegar en 1m contra un broker que solo sirve ~200 velas por consulta:
+    # el deploy se rechazaba exigiendo 501 velas de calentamiento que ese
+    # proveedor no da (caso real, LTCUSDT 1m en Bitunix).
+    coverage_blocks = mode != WorkflowRunMode.ON_CANDLE
+
+    def _coverage_problem(step_key: str, message: str) -> None:
+        if coverage_blocks:
+            errors.append(message)
+            _report(on_progress, step_key, "error", message)
+        else:
+            warnings.append(message)
+            # "ok" y no "error": el paso no falló, el deploy sigue. El aviso
+            # viaja en `warnings` y en el mensaje del paso.
+            _report(on_progress, step_key, "ok", f"Aviso: {message}")
 
     _report(on_progress, "validate_structure", "running")
     structure_errors = validate_for_deploy(graph)
@@ -253,19 +286,17 @@ def compile_strategy(
             continue
 
         if need.broker_account is None or need.broker_account.broker_id == "PAPER":
-            message = (
+            _coverage_problem(
+                step_key,
                 f"Faltan velas de {need.symbol} {need.timeframe} y no hay un broker real "
-                "conectado que pueda completarlas."
+                "conectado que pueda completarlas.",
             )
-            errors.append(message)
-            _report(on_progress, step_key, "error", message)
             continue
 
         ensure_full_coverage(need.broker_account, need.symbol, need.timeframe, start, end)
         if has_complete_coverage(need.provider, need.symbol, need.timeframe, start, end):
             _report(on_progress, step_key, "ok")
         else:
-            errors.append(_coverage_error(need, start, end))
-            _report(on_progress, step_key, "error", errors[-1])
+            _coverage_problem(step_key, _coverage_error(need, start, end))
 
-    return CompileResult(errors=errors)
+    return CompileResult(errors=errors, warnings=warnings)

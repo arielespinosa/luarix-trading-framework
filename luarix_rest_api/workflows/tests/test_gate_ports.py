@@ -78,13 +78,14 @@ class ElBugReportadoTests(TestCase):
         node = FakeNode(incoming_edges=edges, inputs=LIMIT_ORDER_INPUTS)
         self.assertFalse(gate_triggered(node, state))
 
-    def test_sin_los_puertos_declarados_se_reproduce_el_bug(self):
-        # Documenta la regresión: es EXACTAMENTE lo que hacía el código viejo,
-        # y por qué el arreglo tenía que venir de la topología (el puerto) y no
-        # de adivinar por el tipo del vecino.
+    def test_ni_sin_los_puertos_declarados_vuelve_el_bug(self):
+        # Los DOS arreglos son independientes, y cualquiera de los dos basta
+        # para tapar este caso -- por eso aquí, sin `inputs` (o sea sin filtro
+        # por puerto), sigue sin disparar: el AND sobre las compuertas ve el IF
+        # cerrado y con eso ya no hay nada que discutir.
         state, edges = _estado_del_bug()
         node = FakeNode(incoming_edges=edges)  # sin `inputs`
-        self.assertTrue(gate_triggered(node, state))
+        self.assertFalse(gate_triggered(node, state))
 
     def test_con_el_if_en_true_si_dispara(self):
         state, edges = _estado_del_bug()
@@ -134,6 +135,72 @@ class UpstreamTriggeredTests(TestCase):
         state, edges = _estado_del_bug()
         node = FakeNode(incoming_edges=edges, inputs=LIMIT_ORDER_INPUTS)
         self.assertFalse(_upstream_triggered(node, state))
+
+
+class CompuertasEnANDTests(TestCase):
+    """Dos gates en paralelo: hacen falta LOS DOS abiertos.
+
+    Antes era OR, y estaba documentado como una trampa a evitar en vez de
+    arreglado ("un gate de riesgo debe ir EN SERIE, no en paralelo"): con OR,
+    poner un límite de riesgo en paralelo a la señal no protegía nada, porque
+    la señal sola ya disparaba. Con AND, serie y paralelo significan lo mismo.
+    """
+
+    def _dos_gates(self, primero: bool, segundo: bool):
+        state = make_state()
+        for pk, resultado in ((9, primero), (7, segundo)):
+            state.executed_nodes[pk] = _FakeIf()
+            state.node_outputs[pk] = NodeExecutionResult(output={"result": resultado})
+        edges = [
+            FakeEdge(source_node_id=9, client_id="if_a", target_port="in", source_port="true", type_id="if"),
+            FakeEdge(source_node_id=7, client_id="if_b", target_port="in", source_port="true", type_id="if"),
+        ]
+        return FakeNode(incoming_edges=edges, inputs=LIMIT_ORDER_INPUTS), state
+
+    def test_los_dos_abiertos_dispara(self):
+        node, state = self._dos_gates(True, True)
+        self.assertTrue(gate_triggered(node, state))
+
+    def test_uno_cerrado_no_dispara(self):
+        node, state = self._dos_gates(True, False)
+        self.assertFalse(gate_triggered(node, state))
+        node, state = self._dos_gates(False, True)
+        self.assertFalse(gate_triggered(node, state))
+
+    def test_un_upstream_que_no_corrio_cuenta_como_cerrado(self):
+        # Dirección conservadora a propósito: en un motor que mueve dinero,
+        # ante la duda no se opera.
+        state = make_state()
+        state.executed_nodes[9] = _FakeIf()
+        state.node_outputs[9] = NodeExecutionResult(output={"result": True})
+        edges = [
+            FakeEdge(source_node_id=9, client_id="if_a", target_port="in", source_port="true", type_id="if"),
+            FakeEdge(source_node_id=7, client_id="nunca_corrio", target_port="in"),
+        ]
+        node = FakeNode(incoming_edges=edges, inputs=LIMIT_ORDER_INPUTS)
+        self.assertFalse(gate_triggered(node, state))
+
+    def test_sin_ninguna_compuerta_conectada_no_dispara(self):
+        node = FakeNode(inputs=LIMIT_ORDER_INPUTS)
+        self.assertFalse(gate_triggered(node, make_state()))
+
+
+class SubNodosTests(TestCase):
+    def test_un_broker_enchufado_no_bloquea_el_and(self):
+        # Un sub-nodo (Broker/Chart) es configuración: `is_executable=False`,
+        # nunca corre y nunca produce output. Con el AND, tratarlo como cable
+        # lo convertiría en un "cerrado" permanente y NINGÚN nodo con un broker
+        # enchufado dispararía jamás.
+        state = make_state()
+        state.executed_nodes[9] = _FakeIf()
+        state.node_outputs[9] = NodeExecutionResult(output={"result": True})
+        edges = [
+            FakeEdge(source_node_id=9, client_id="if_a", target_port="in", source_port="true", type_id="if"),
+            FakeEdge(source_node_id=2, client_id="broker", target_port="broker",
+                     type_id="paperbroker", node_kind="subnode"),
+        ]
+        node = FakeNode(incoming_edges=edges)  # sin `inputs`: el filtro es por origen
+        self.assertTrue(gate_triggered(node, state))
 
 
 class GatePortIdsTests(TestCase):

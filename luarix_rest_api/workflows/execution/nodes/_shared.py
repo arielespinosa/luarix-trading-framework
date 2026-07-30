@@ -314,40 +314,97 @@ def gate_port_ids(node) -> set[str] | None:
     return gates or None
 
 
+def _edge_is_from_subnode(edge) -> bool:
+    """¿El origen de esta arista es un SUB-NODO (Broker, Chart, Use in chart)?
+
+    Un sub-nodo es configuración, no una señal: `is_executable=False`, nunca
+    corre por su propio executor y por tanto nunca produce output. Con la
+    compuerta en AND eso lo convertiría en un cable permanentemente cerrado, y
+    cualquier nodo con un Broker enchufado no dispararía JAMÁS (lo detectaron
+    los tests de `cancel-all-orders` y de enrutado de órdenes en cuanto el AND
+    entró).
+
+    Se comprueba por el ORIGEN y no solo por el puerto porque `gate_port_ids`
+    puede devolver `None` (nodo sin tipo declarado), y en ese caso el filtro
+    por puerto no protege. El motor ya hace la misma exclusión en su chequeo de
+    inputs ausentes (`engine.py`, `subnode_slot_ports`)."""
+    source = getattr(edge, "source_node", None)
+    return getattr(getattr(source, "type", None), "node_kind", None) == "subnode"
+
+
 def _is_gate_edge(edge, gate_ports: set[str] | None) -> bool:
-    """¿Esta arista llega al puerto de compuerta del nodo? Sin puertos
-    conocidos (`None`), todas cuentan -- el comportamiento anterior."""
+    """¿Esta arista llega al puerto de compuerta del nodo?
+
+    Nunca si viene de un sub-nodo. Por lo demás: el puerto manda, y sin
+    puertos conocidos (`None`) cuentan todas."""
+    if _edge_is_from_subnode(edge):
+        return False
     return gate_ports is None or edge.target_port in gate_ports
 
 
-def _upstream_triggered(node, state: ExecutionState) -> bool:
-    """El motor no poda el sub-grafo según resultados condicionales (sin
-    if/switch reales) — los nodos de ejecución/gate se auto-gatillan mirando
-    si el nodo conectado a su entrada produjo algo accionable (ver plan,
-    sección "Alcance explícito"). OR, no AND: dispara si CUALQUIER upstream
-    conectado a su COMPUERTA fue truthy — por eso un gate de riesgo debe ir EN
-    SERIE, no en paralelo.
+def _edge_is_open(edge, state: ExecutionState) -> bool:
+    """¿Este cable concreto está dando luz verde?
 
-    "Conectado a su compuerta" y no "cualquier upstream": las aristas que
-    llegan a un puerto de datos (`structure`, `reference`, y los sub-nodos) se
-    ignoran, ver `gate_port_ids`.
+    Un gate booleano (IF, Max Filled Operations) se juzga por su PUERTO de
+    salida y no por la truthiness del resultado: colgar del puerto `false` de
+    un IF significa "dispara cuando dé False" -- ver `gate_edge_is_open`.
+    Cualquier otro upstream, por la truthiness de su output.
 
-    Las aristas que vienen de un gate booleano (IF, Max Filled Operations) se
-    juzgan por su PUERTO de salida, no por la truthiness del resultado -- ver
-    `gate_edge_is_open`."""
+    Un upstream que NO corrió cuenta como CERRADO. Es la dirección
+    conservadora en un motor que mueve dinero: ante la duda, no se opera."""
+    por_puerto = gate_edge_is_open(edge, state)
+    if por_puerto is not None:
+        return por_puerto
+    upstream = state.node_outputs.get(edge.source_node_id)
+    return upstream is not None and truthy_output(upstream.output)
+
+
+def _all_gates_open(node, state: ExecutionState, skip_source_types: tuple[str, ...] = ()) -> bool:
+    """¿Están abiertos TODOS los cables que llegan a la compuerta de `node`?
+
+    ⚠ Esto es AND, y antes era OR. Cambio de comportamiento pedido
+    explícitamente por el usuario: "un nodo debe esperar a tener todos sus
+    inputs llenos para avanzar; si le falta 1, ese nodo no avanza".
+
+    Por qué el AND es lo correcto y no solo lo pedido: con OR, dos gates en
+    paralelo sobre el mismo nodo hacían que CUALQUIERA de los dos lo
+    disparara, así que un gate de riesgo colocado en paralelo no protegía
+    nada. Estaba documentado como una trampa a evitar ("un gate de riesgo debe
+    ir EN SERIE, no en paralelo") en vez de arreglado. Con AND, en serie y en
+    paralelo significan lo mismo y la trampa desaparece.
+
+    Sin ningún cable de compuerta -> `False`: un nodo de ejecución sin señal
+    no dispara. (Los triggers no pasan por acá; tienen su propio executor.)
+
+    `skip_source_types` deja fuera del AND los upstreams cuyo output es una
+    REFERENCIA y no una señal -- ver `gate_triggered`."""
     gate_ports = gate_port_ids(node)
+    abiertos = 0
     for edge in node.incoming_edges.all():
         if not _is_gate_edge(edge, gate_ports):
             continue
-        por_puerto = gate_edge_is_open(edge, state)
-        if por_puerto is not None:
-            if por_puerto:
-                return True
+        source_node = state.executed_nodes.get(edge.source_node_id)
+        if source_node is not None and source_node.type_id in skip_source_types:
             continue
-        upstream = state.node_outputs.get(edge.source_node_id)
-        if upstream is not None and truthy_output(upstream.output):
-            return True
-    return False
+        if not _edge_is_open(edge, state):
+            return False
+        abiertos += 1
+    return abiertos > 0
+
+
+def _upstream_triggered(node, state: ExecutionState) -> bool:
+    """¿Debe este nodo de ejecución hacer su trabajo en esta pasada?
+
+    El motor no poda el sub-grafo según resultados condicionales (sin
+    if/switch reales) — los nodos de ejecución se auto-gatillan mirando lo que
+    llega a su COMPUERTA. Dos filtros, los dos necesarios:
+
+    · Solo cuentan las aristas que llegan a un puerto de compuerta. Las que
+      llegan a un puerto de DATOS (`structure`, `reference`, sub-nodos) se
+      ignoran -- ver `gate_port_ids` para el bug real que esto arregla.
+    · De esas, tienen que estar abiertas TODAS (AND) -- ver `_all_gates_open`.
+    """
+    return _all_gates_open(node, state)
 
 
 # Tipos de nodo cuyo output es una referencia de ESTRUCTURA (order block,
@@ -370,26 +427,12 @@ def gate_triggered(node, state: ExecutionState) -> bool:
       error al puerto `in` en vez de a `structure`. Su output es una lista no
       vacía casi siempre, así que sin esto se leería como disparo permanente.
 
-    Igual que `_upstream_triggered`, una arista que viene de un gate booleano
-    se juzga por su PUERTO de salida (`gate_edge_is_open`): colgar del puerto
+    Igual que `_upstream_triggered`, hacen falta TODAS las compuertas abiertas
+    (AND, ver `_all_gates_open`), y una arista que viene de un gate booleano se
+    juzga por su PUERTO de salida (`gate_edge_is_open`): colgar del puerto
     `false` de un IF significa "dispara cuando dé False", no "dispara si su
     resultado es truthy"."""
-    gate_ports = gate_port_ids(node)
-    for edge in node.incoming_edges.all():
-        if not _is_gate_edge(edge, gate_ports):
-            continue
-        source_node = state.executed_nodes.get(edge.source_node_id)
-        if source_node is not None and source_node.type_id in _STRUCTURE_DATA_TYPES:
-            continue
-        por_puerto = gate_edge_is_open(edge, state)
-        if por_puerto is not None:
-            if por_puerto:
-                return True
-            continue
-        upstream = state.node_outputs.get(edge.source_node_id)
-        if upstream is not None and truthy_output(upstream.output):
-            return True
-    return False
+    return _all_gates_open(node, state, skip_source_types=_STRUCTURE_DATA_TYPES)
 
 
 def resolve_trade_side(state: ExecutionState) -> str:
