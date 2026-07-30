@@ -103,8 +103,35 @@ class SwingHighExecutor(NodeExecutor):
     context_key = "swings"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = int(node.config.get("lookback", 50))
-        df = resolve_df(node, state).smc.swing_high(length=length)
+        # `or 5`, no default posicional de `.get` -- un `lookback` limpiado en
+        # el frontend se guarda como `""`, no se borra la key (mismo patrón ya
+        # corregido en `get-candles`/`if`). `max(1, ...)` blinda además contra
+        # un valor no positivo (`check_positive_int` de la librería lo
+        # rechazaría) sin necesitar una rama de error aparte -- 1 es el
+        # lookback mínimo con sentido matemático. `5` (no `50`) para que
+        # coincida con el default ya declarado en el catálogo y con
+        # `HhExecutor`/`LlExecutor`, que llaman al mismo método -- antes este
+        # fallback (50) solo se notaba si `lookback` faltaba, algo que nunca
+        # pasa en el camino normal pero SÍ en los dos escenarios de abajo.
+        length = max(1, int(node.config.get("lookback") or 5))
+        df = resolve_df(node, state)
+        # `resolve_df` devuelve `None` (via `state.df`) en un "Execute"
+        # standalone sin ningún trigger/candle-source conectado en esta
+        # pasada -- antes crasheaba sin capturar (`'NoneType' object has no
+        # attribute 'smc'`). Sin datos disponibles, "ningún swing detectado"
+        # es la respuesta correcta, no un error -- mismo criterio que
+        # `get-candles`: sin datos no es un fallo del sistema.
+        if df is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
+        try:
+            df = df.smc.swing_high(length=length)
+        except ValueError:
+            # La librería exige `length*2+1` filas mínimas (`require_min_rows`)
+            # -- un backtest recién arrancado o una ventana de `get-candles`
+            # chica no alcanza ese mínimo. No es un error del grafo, es
+            # simplemente "todavía no hay suficiente historia para confirmar
+            # ningún swing" -- mismo criterio que arriba.
+            return NodeExecutionResult(output=[], context_key=self.context_key)
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 
@@ -114,8 +141,14 @@ class SwingLowExecutor(NodeExecutor):
     context_key = "swings"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = int(node.config.get("lookback", 50))
-        df = resolve_df(node, state).smc.swing_low(length=length)
+        length = max(1, int(node.config.get("lookback") or 5))
+        df = resolve_df(node, state)
+        if df is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
+        try:
+            df = df.smc.swing_low(length=length)
+        except ValueError:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 

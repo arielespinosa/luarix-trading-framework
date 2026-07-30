@@ -305,17 +305,13 @@ class PaperBacktestRunner:
         ya devuelven {"exchange_order_id":..., "quantity":...} — el mismo
         exchange_order_id que después llega en el execution report
         (report["i"]) y se usa como entry_id. Genérico a propósito: no
-        hardcodea qué type_id lo produjo. tranche-entry devuelve varios
-        (`order_ids`) en vez de uno solo -- se registran todos contra el
-        mismo nodo."""
+        hardcodea qué type_id lo produjo."""
         for node_pk, result in state.node_outputs.items():
             if not isinstance(result.output, dict):
                 continue
             if result.output.get("exchange_order_id"):
                 order_id = str(result.output["exchange_order_id"])
                 self._entry_node_by_order_id[order_id] = state.executed_nodes[node_pk]
-            for order_id in result.output.get("order_ids", []):
-                self._entry_node_by_order_id[str(order_id)] = state.executed_nodes[node_pk]
 
     # --- Puente PaperBroker -> BacktestStats ----------------------------------
 
@@ -325,8 +321,8 @@ class PaperBacktestRunner:
         `handle_execution_report` (workflows/execution/execution_report_bridge.py),
         que hace el trabajo COMPARTIDO con el camino en vivo (dispatch.py):
         decidir OCO vs independiente, colocar TP/SL, cancelar la orden
-        hermana al cerrar, limpiar pendientes de tranche. Este método ya no
-        decide nada de eso -- solo traduce el `ExecutionReportOutcome` que
+        hermana al cerrar. Este método ya no decide nada de eso -- solo
+        traduce el `ExecutionReportOutcome` que
         devuelve a lo que BacktestStats/el journal/el WS "backtest_*"
         necesitan, sin importar si la salida fue OCO o independiente."""
         exec_type = report["x"]
@@ -455,11 +451,10 @@ class PaperBacktestRunner:
         """Posiciones YA LLENAS que siguen esperando su TP/SL -- `on_fill`
         las agrega a `stats._active`, `_close` (llamado por `on_tp_hit`/
         `on_sl_hit`) las saca, así que esto es exactamente "lo que está
-        abierto ahora mismo" (puede haber más de una con `tranche-entry`,
-        hasta que cancelar-hermanas cierre el ciclo). PnL no realizado
-        calculado contra el precio actual del tick -- info que un trader
-        real necesita ver mientras espera el cierre, y que hoy no se manda
-        en ningún lado (el evento `"trade"` solo dispara al CERRAR)."""
+        abierto ahora mismo". PnL no realizado calculado contra el precio
+        actual del tick -- info que un trader real necesita ver mientras
+        espera el cierre, y que hoy no se manda en ningún lado (el evento
+        `"trade"` solo dispara al CERRAR)."""
         positions = []
         for entry_id, rec in self.stats._active.items():
             if rec.direction == "LONG":

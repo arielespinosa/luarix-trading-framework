@@ -163,46 +163,6 @@ class IndependentExitFillTests(ExecutionReportBridgeTestCase):
         self.assertNotIn(tp_order_id, remaining_ids)
 
 
-class TrancheIndependentModeTests(ExecutionReportBridgeTestCase):
-    """Escenario real de la estrategia de Luis: 3 tramos, modo independiente
-    -- el TP de UNO cancela las hermanas aún PENDING (sin llenar)."""
-
-    def test_tp_of_one_tranche_cancels_still_pending_siblings(self):
-        group_key = "100"
-        entries = {
-            "100": self._place_entry(order_id=100, price=Decimal("100")),
-            "101": self._place_entry(order_id=101, price=Decimal("95")),
-            "102": self._place_entry(order_id=102, price=Decimal("90")),
-        }
-        trades = {
-            oid: create_pending_trade(
-                self.run, symbol="BTCUSDT", side="BUY", quantity=1.0, entry_price=float(order.price),
-                entry_client_order_id=oid, entry_exchange_order_id=oid, tranche_group_key=group_key,
-            )
-            for oid, order in entries.items()
-        }
-        internal_ns(self.run.context_data).setdefault("_tranche_groups", {})[group_key] = {
-            "order_ids": ["100", "101", "102"], "sl": 85.0, "tp": 106.0, "order_mode": "independent",
-        }
-
-        # Solo la primera tranche (100) llena su entrada -- 101/102 quedan PENDING.
-        self._fill(entries["100"])
-        trades["100"].refresh_from_db()
-        self.assertEqual(trades["100"].status, TradeStatus.ACTIVE)
-
-        # Su TP llena -> cierra el Trade 100 Y cancela las entradas 101/102 aún pendientes.
-        tp_order_id = int(trades["100"].tp_order.exchange_order_id)
-        tp_paper_order = next(o for o in self.broker.state.pending_orders if o.order_id == tp_order_id)
-        self._fill(tp_paper_order, low=105.0, high=107.0)
-
-        trades["100"].refresh_from_db()
-        self.assertEqual(trades["100"].status, TradeStatus.CLOSED_TP)
-        remaining_ids = {str(o.order_id) for o in self.broker.state.pending_orders}
-        self.assertNotIn("101", remaining_ids)
-        self.assertNotIn("102", remaining_ids)
-        self.assertNotIn(group_key, self.run.context_data.get("_internal", {}).get("_tranche_groups", {}))
-
-
 class DispatchStyleWiringTests(ExecutionReportBridgeTestCase):
     """Confirma que `handle_execution_report` funciona enganchado de forma
     genérica (mismo patrón que `dispatch.py` usa en vivo) -- no depende de

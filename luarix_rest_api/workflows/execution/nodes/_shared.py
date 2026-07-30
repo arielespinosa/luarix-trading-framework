@@ -184,20 +184,18 @@ def latest_record(output) -> dict | None:
 
 
 def find_entry_order_ids(state: ExecutionState) -> list[str]:
-    """Todos los `exchange_order_id`/`order_ids` que cualquier nodo YA
-    ejecutado en esta pasada produjo -- mismo patrón genérico (no
-    hardcodeado por type_id) que `PaperBacktestRunner._track_entry_nodes`,
-    pero disponible DENTRO de la misma pasada: le permite a stop-loss/
-    take-profit crear la fila PENDING de `Trade` (modo independiente) apenas
-    la entrada se coloca, sin esperar a que llene."""
+    """El `exchange_order_id` de cada nodo de entrada YA ejecutado en esta
+    pasada -- mismo patrón genérico (no hardcodeado por type_id) que
+    `PaperBacktestRunner._track_entry_nodes`, pero disponible DENTRO de la
+    misma pasada: le permite a stop-loss/take-profit crear la fila PENDING
+    de `Trade` (modo independiente) apenas la entrada se coloca, sin esperar
+    a que llene."""
     order_ids: list[str] = []
     for result in state.node_outputs.values():
         if not isinstance(result.output, dict):
             continue
         if result.output.get("exchange_order_id"):
             order_ids.append(str(result.output["exchange_order_id"]))
-        for order_id in result.output.get("order_ids", []):
-            order_ids.append(str(order_id))
     return order_ids
 
 
@@ -305,9 +303,9 @@ def gate_triggered(node, state: ExecutionState) -> bool:
     """Como `_upstream_triggered`, pero ignora los edges cuyo upstream es un
     nodo de referencia de estructura (`_STRUCTURE_DATA_TYPES`). Necesario en
     nodos que ADEMÁS de su gate de disparo reciben edges de estructura (ej.
-    `tranche-entry`/`stop-loss` con `type="structure_atr"` leen un
-    `bullish-ob`/`swing-low`/`atr` corriente arriba para la fórmula real de
-    SL) -- esos outputs son casi siempre truthy (lista/dict no vacío) sin
+    `stop-loss` con `type="structure_atr"` lee un `bullish-ob`/`swing-low`/
+    `atr` corriente arriba para la fórmula real de SL) -- esos outputs son
+    casi siempre truthy (lista/dict no vacío) sin
     relación con si la señal de entrada disparó, y `_upstream_triggered`
     (OR ciego) los confundiría con el gate real.
 

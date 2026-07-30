@@ -29,8 +29,7 @@ from workflows.execution.types import ExecutionState, NodeExecutionResult
 logger = logging.getLogger(__name__)
 
 # calc_quantity exige 0 < percent < 1 estricto — 0.99 es la aproximación a
-# "toda la posición" que permite reusarla tal cual cuando NO hay tramos
-# (ver TrancheEntryExecutor para el caso con tramos reales).
+# "toda la posición" que permite reusarla tal cual en _ensure_pending_trade.
 FULL_POSITION_PERCENT = 0.99
 
 # Tipos de nodo cuyo output puede aportar estructura (top/bottom de Order
@@ -42,7 +41,7 @@ _ATR_TYPES = ("atr",)
 _BB50_TYPES = ("bollinger-bands",)
 
 
-def _compute_exit_level(node, state: ExecutionState, direction: int, cfg: dict | None = None) -> float:
+def _compute_exit_level(node, state: ExecutionState, direction: int) -> float:
     """direction=-1 (stop-loss, en contra) / +1 (take-profit, a favor).
 
     `type="structure_atr"` (direction=-1): fórmula real de
@@ -58,15 +57,8 @@ def _compute_exit_level(node, state: ExecutionState, direction: int, cfg: dict |
     `type="bb50_target"` (direction=+1): `min(price*(1+value%), bb50.middle)`
     para compra / `max(...)` para venta -- mismo criterio que
     `calc_take_proffit` del framework legacy, necesita un `bollinger-bands`
-    corriente arriba. `cfg` opcional -- por defecto `node.config`, pero
-    `TrancheEntryExecutor` pasa su propio sub-config (`sl_type`/`sl_value`/
-    `tp_type`/`tp_value`) para computar ambos niveles usando el MISMO nodo
-    (necesita las mismas conexiones corriente arriba que un stop-loss/take-
-    profit separado, evitando además una condición de carrera: si tranche-
-    entry y stop-loss/take-profit fueran nodos hermanos independientes, el
-    orden relativo en que el motor los ejecuta dentro de la misma pasada no
-    está garantizado)."""
-    cfg = cfg if cfg is not None else node.config
+    corriente arriba."""
+    cfg = node.config
     kind = cfg.get("type", "percent")
     is_buy = resolve_trade_side(state) == Side.BUY.value
     price = float(state.tick.close)
@@ -181,8 +173,8 @@ class LimitOrderExecutor(NodeExecutor):
     -- un OR ciego sobre la truthiness de TODOS los upstreams -- habría
     tomado la lista de OBs (no vacía casi siempre) como señal de disparo.
     `gate_triggered` ignora los tipos de referencia de estructura, así que
-    solo dispara la señal de verdad. Mismo criterio que stop-loss/take-profit
-    /tranche-entry, que ya recibían estructura además de su gate.
+    solo dispara la señal de verdad. Mismo criterio que stop-loss/take-profit,
+    que ya recibían estructura además de su gate.
 
     `side`: "buy"/"sell" lo fija en el nodo; "auto" (por defecto) lo deduce
     del `entry-condition` que haya disparado y, si no, del `Strategy.side`
@@ -236,8 +228,8 @@ def _entry_symbol(state: ExecutionState, entry_order_id: str) -> str:
     for result in state.node_outputs.values():
         if not isinstance(result.output, dict):
             continue
-        ids = [result.output.get("exchange_order_id"), *result.output.get("order_ids", [])]
-        if entry_order_id in [str(i) for i in ids if i is not None] and result.output.get("symbol"):
+        exchange_order_id = result.output.get("exchange_order_id")
+        if exchange_order_id is not None and str(exchange_order_id) == entry_order_id and result.output.get("symbol"):
             return str(result.output["symbol"])
     return state.run.graph.strategy.symbol_id
 
@@ -303,112 +295,6 @@ class TakeProfitExecutor(NodeExecutor):
         if order_mode == "independent":
             _ensure_pending_trade(node, state)
         return NodeExecutionResult(output=level)
-
-
-@register_executor
-class TrancheEntryExecutor(NodeExecutor):
-    """Entrada partida en 3 tramos (docs/Estrategia Luis.md, sección 9:
-    30/40/30 por defecto, configurable vía `node.config["tranches"]`) sobre
-    los precios de un Order Block corriente arriba: Tranche1=`ob.top`,
-    Tranche2=`ob.top - 50% del rango`, Tranche3=`ob.bottom` (para compra;
-    para venta se invierte). Necesita un `bullish-ob`/`bearish-ob` conectado
-    a la entrada -- sin eso, no coloca nada.
-
-    A diferencia de `limit-order` (una sola orden), coloca 3 `LIMIT` reales
-    y guarda el grupo en `context_data["_internal"]["_tranche_groups"]` -- lo lee
-    `PaperBacktestRunner._on_execution_report` para cancelar las que sigan
-    pendientes en cuanto CUALQUIERA de las 3 toque su TP y resetear el
-    ciclo (mismo comportamiento que `cancel_pending_entries`/
-    `context.reset()` del framework legacy: antes esto NUNCA se completaba
-    del todo -- `entry_40`/`entry_last_30` seguían comentados en
-    `strategy_conditions.py`).
-
-    `symbol`: sobre qué par se colocan los 3 tramos. Vacío = el de la
-    estrategia, ver `resolve_symbol`."""
-
-    type_key = "tranche-entry"
-
-    def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        if not gate_triggered(node, state):
-            return NodeExecutionResult(output=None)
-
-        # No abrir un ciclo nuevo mientras uno anterior siga vivo -- PENDIENTE
-        # o lleno, da igual. `_open_positions_count` (max-trades) solo cuenta
-        # tramos ya LLENADOS; los tramos de un ciclo pueden quedar pendientes
-        # (LIMIT sin tocar) durante muchas velas mientras el precio no llega
-        # al Order Block, y en ese lapso max-trades vería 0 posiciones y
-        # dejaría acumular ciclos nuevos sin límite (bug real encontrado en
-        # verificación: docenas de tramos apilados al mismo precio). Esta
-        # guarda usa `_tranche_groups` (vivo desde que se coloca hasta que
-        # `cancel_pending_entries`/reset lo borra), no el conteo de fills.
-        if internal_ns(state.run.context_data).get("_tranche_groups"):
-            return NodeExecutionResult(output=None)
-
-        ob = latest_record(upstream_output_by_type(node, state, _OB_TYPES))
-        if ob is None:
-            return NodeExecutionResult(output=None)
-
-        strategy = state.run.graph.strategy
-        symbol = resolve_symbol(node, state)
-        side = resolve_trade_side(state)
-        is_buy = side == Side.BUY.value
-        top, bottom = float(ob["top"]), float(ob["bottom"])
-        mid = top - 0.5 * (top - bottom)
-        prices = [top, mid, bottom] if is_buy else [bottom, mid, top]
-        percents = node.config.get("tranches", [30, 40, 30])
-        if isinstance(percents, str):  # catálogo lo expone como texto "30,40,30" (sin tipo param de lista)
-            percents = [float(p) for p in percents.split(",")]
-
-        # A DIFERENCIA de market-order/limit-order, este nodo sigue colocando
-        # contra `state.broker` (el simulador) a propósito: todo su ciclo de
-        # vida depende del OCO del PaperBroker (`_tranche_groups`, la
-        # cancelación de tramos hermanos en `execution_report_bridge`), y
-        # Bitunix ni siquiera implementa `place_oco_order`. Llevarlo al
-        # exchange real es una pieza aparte.
-        order_ids, quantities = [], []
-        for price, percent in zip(prices, percents):
-            quantity = calc_quantity(price, strategy.capital, (percent / 100) * FULL_POSITION_PERCENT)
-            order = OrderRequest(
-                symbol=symbol, side=Side(side), quantity=quantity,
-                order_type=OrderType.LIMIT, price=price,
-            )
-            ack, _ = state.broker.place_order(order)
-            order_ids.append(ack.exchange_order_id)
-            quantities.append(quantity)
-
-        # sl/tp se calculan y guardan ACÁ (no vía stop-loss/take-profit
-        # separados): esos nodos escriben a un único
-        # `_pending_stop_loss`/`_pending_take_profit` compartido que se
-        # pop-ea en el primer fill -- con 3 órdenes pendientes simultáneas,
-        # la 2da/3ra en llenar encontraría el valor ya vaciado. Acá cada
-        # grupo de tramos guarda su propio nivel.
-        sl_cfg = {"type": node.config.get("sl_type", "structure_atr"), "value": node.config.get("sl_value", 2)}
-        tp_cfg = {"type": node.config.get("tp_type", "bb50_target"), "value": node.config.get("tp_value", 6)}
-        sl_level = _compute_exit_level(node, state, direction=-1, cfg=sl_cfg)
-        tp_level = _compute_exit_level(node, state, direction=1, cfg=tp_cfg)
-        order_mode = node.config.get("order_mode", "oco")
-
-        group_key = order_ids[0]
-        internal_ns(state.run.context_data).setdefault("_tranche_groups", {})[group_key] = {
-            "order_ids": order_ids, "sl": sl_level, "tp": tp_level, "order_mode": order_mode,
-        }
-
-        if order_mode == "independent":
-            # Una fila PENDING de Trade por tramo -- cada una se activa (TP+SL
-            # propios) independientemente cuando SU entrada llena, ver
-            # execution_report_bridge.py. `tranche_group_key` las vincula
-            # entre sí para la limpieza de pendientes-hermanas al cerrar.
-            for order_id, price, quantity in zip(order_ids, prices, quantities):
-                position_manager.create_pending_trade(
-                    state.run, symbol=symbol, side=side, quantity=quantity,
-                    entry_price=price, entry_client_order_id=order_id, entry_exchange_order_id=order_id,
-                    node=node, tranche_group_key=group_key,
-                )
-
-        return NodeExecutionResult(output={
-            "order_ids": order_ids, "quantities": quantities, "side": side, "prices": prices,
-            "symbol": symbol,
-        })
 
 
 @register_executor

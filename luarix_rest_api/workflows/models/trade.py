@@ -67,12 +67,6 @@ class Trade(TimestampedModel):
     # SET_NULL, no CASCADE: borrar el nodo no debe borrar el historial cerrado.
     entry_node = models.ForeignKey(WorkflowNode, null=True, blank=True, on_delete=models.SET_NULL, related_name="independent_trades")
 
-    # Vincula las 3 entradas de un mismo grupo tranche (30/40/30) -- solo
-    # para query/reporting, NO reemplaza `context_data["_internal"]
-    # ["_tranche_groups"]` (mecanismo real de cancelación de hermanas
-    # pendientes, ya existente y sin cambios, ver TrancheEntryExecutor).
-    tranche_group_key = models.CharField(max_length=64, null=True, blank=True)
-
     metadata = models.JSONField(default=dict, blank=True)
 
     def __str__(self):

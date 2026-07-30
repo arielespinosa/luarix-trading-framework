@@ -44,6 +44,37 @@ def compute_cumulative_mean_range(high: pd.Series, low: pd.Series, close: pd.Ser
     return true_range(high, low, close).expanding().mean()
 
 
+def expansion_bars(
+    high: pd.Series, low: pd.Series, close: pd.Series, *, atr_period: int = 200, multiplier: float = 2.0
+) -> pd.Series:
+    """
+    Boolean mask, True at bar i if THIS bar's range (high-low) is >=
+    `multiplier` times the Wilder ATR of `atr_period` -- a genuine
+    volatility/range expansion bar. Reuses the exact same comparison
+    `parsed_high_low` already validates internally for Order Block filtering
+    (`high_vol_bar`), just exposed here as its own standalone concept.
+    """
+    vol = compute_atr(high, low, close, period=atr_period)
+    return ((high - low) >= (multiplier * vol)).fillna(False)
+
+
+def consolidation_windows(
+    high: pd.Series, low: pd.Series, close: pd.Series, *, window: int = 10, atr_period: int = 200,
+    multiplier: float = 1.0,
+) -> pd.Series:
+    """
+    Boolean mask, True at bar i if the total price excursion over the last
+    `window` bars (rolling max(high) - rolling min(low)) is <= `multiplier`
+    times the Wilder ATR of `atr_period` -- price stayed CONTAINED over that
+    stretch instead of trending. Same ATR baseline as `expansion_bars`, just
+    measured over a window instead of a single bar -- the two are meant to
+    be read as complementary regimes, not independent indicators.
+    """
+    vol = compute_atr(high, low, close, period=atr_period)
+    window_range = high.rolling(window).max() - low.rolling(window).min()
+    return (window_range <= (multiplier * vol)).fillna(False)
+
+
 def parsed_high_low(
     high: pd.Series,
     low: pd.Series,

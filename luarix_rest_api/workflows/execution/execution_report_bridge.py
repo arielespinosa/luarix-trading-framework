@@ -56,36 +56,10 @@ class ExecutionReportOutcome:
     exit_reason: str | None = None  # "TP" | "SL"
     event_time: datetime | None = None
     oco_list_id: str | None = None
-    tranche_key: str | None = None
-    tranche_group: dict | None = None
     trade: Trade | None = None
 
 
-def _find_tranche_group(context: dict, order_id: str) -> tuple[str | None, dict | None]:
-    for group_key, group in context.get("_internal", {}).get("_tranche_groups", {}).items():
-        if order_id in group["order_ids"]:
-            return group_key, group
-    return None, None
-
-
-def _cancel_pending_tranche_siblings(
-    broker: "Broker", symbol: str, context: dict, tranche_key: str, tranche_group: dict, exclude_order_id: str
-) -> None:
-    """Cancela cualquier orden de ENTRADA de este grupo tranche que siga
-    pendiente (LIMIT sin llenar) cuando otra ya cerró (TP o SL) -- mismo
-    comportamiento que ya tenía `PaperBacktestRunner._on_execution_report`
-    para OCO (docs/Estrategia Luis.md sección 9), ahora factorizado para que
-    la rama independiente lo reuse tal cual, sin duplicar la lógica."""
-    for sibling_id in tranche_group["order_ids"]:
-        if sibling_id != exclude_order_id:
-            broker.cancel_order(symbol, sibling_id)
-    del internal_ns(context)["_tranche_groups"][tranche_key]
-
-
-def _resolve_order_mode(context: dict, tranche_group: dict | None) -> str:
-    if tranche_group is not None:
-        return tranche_group.get("order_mode", "oco")
-
+def _resolve_order_mode(context: dict) -> str:
     internal = internal_ns(context)
     sl_mode = internal.get("_pending_stop_loss_mode")
     tp_mode = internal.get("_pending_take_profit_mode")
@@ -145,17 +119,14 @@ def _handle_oco_exit_fill(
 ) -> ExecutionReportOutcome:
     """Salida de un OCO -- comportamiento SIN CAMBIOS: `PaperBroker.
     _cancel_other_leg` ya canceló la pierna hermana antes de que este report
-    llegue acá. Solo se resuelve `entry_id`/limpieza de tranche/contador
-    para que el caller (stats/journal en backtest) sepa qué pasó."""
+    llegue acá. Solo se resuelve `entry_id`/contador para que el caller
+    (stats/journal en backtest) sepa qué pasó."""
     context = run.context_data
     entry_id = context.get("_internal", {}).get("_oco_entry_map", {}).get(oco_list_id)
     if not entry_id:
         return ExecutionReportOutcome(kind="ignored")
 
     exit_reason = "TP" if order_type == "LIMIT" else "SL"
-    tranche_key, tranche_group = _find_tranche_group(context, entry_id)
-    if tranche_group is not None:
-        _cancel_pending_tranche_siblings(broker, symbol, context, tranche_key, tranche_group, exclude_order_id=entry_id)
 
     internal = internal_ns(context)
     internal["_open_positions_count"] = max(0, internal.get("_open_positions_count", 0) - 1)
@@ -163,7 +134,7 @@ def _handle_oco_exit_fill(
 
     return ExecutionReportOutcome(
         kind="exit_fill", order_mode="oco", entry_id=entry_id, exit_reason=exit_reason,
-        fill_price=fill_price, event_time=event_time, tranche_key=tranche_key, tranche_group=tranche_group,
+        fill_price=fill_price, event_time=event_time,
     )
 
 
@@ -171,8 +142,6 @@ def _handle_independent_exit_fill(
     run: "WorkflowRun", broker: "Broker", symbol: str, order_id: str, fill_price: float, event_time: datetime,
 ) -> ExecutionReportOutcome:
     trade = position_manager.handle_exit_fill(run, broker, order_id)
-    tranche_key = trade.tranche_group_key if trade else None
-    tranche_group = None
     context = run.context_data
     if trade is not None:
         # Mismo decremento que la rama OCO (`_handle_oco_exit_fill`) hace en
@@ -180,19 +149,13 @@ def _handle_independent_exit_fill(
         # solo contaría hacia arriba para trades en modo independiente.
         internal = internal_ns(context)
         internal["_open_positions_count"] = max(0, internal.get("_open_positions_count", 0) - 1)
-        if tranche_key:
-            tranche_group = context.get("_internal", {}).get("_tranche_groups", {}).get(tranche_key)
-            if tranche_group is not None:
-                entry_order = trade.entry_order
-                exclude_id = entry_order.exchange_order_id if entry_order else order_id
-                _cancel_pending_tranche_siblings(broker, symbol, context, tranche_key, tranche_group, exclude_order_id=exclude_id)
         run.save(update_fields=["context_data"])
 
     return ExecutionReportOutcome(
         kind="exit_fill", order_mode="independent",
         entry_id=trade.entry_order.exchange_order_id if trade and trade.entry_order else order_id,
         exit_reason=trade.exit_reason if trade else None, fill_price=fill_price, event_time=event_time,
-        tranche_key=tranche_key, tranche_group=tranche_group, trade=trade,
+        trade=trade,
     )
 
 
@@ -203,20 +166,14 @@ def _handle_entry_fill(
     direction = "LONG" if side == "BUY" else "SHORT"
     context = run.context_data
     internal = internal_ns(context)
-    tranche_key, tranche_group = _find_tranche_group(context, order_id)
-
-    if tranche_group is not None:
-        sl_level = tranche_group.get("sl")
-        tp_level = tranche_group.get("tp")
-    else:
-        sl_level = internal.get("_pending_stop_loss")
-        tp_level = internal.get("_pending_take_profit")
-    order_mode = _resolve_order_mode(context, tranche_group)
+    sl_level = internal.get("_pending_stop_loss")
+    tp_level = internal.get("_pending_take_profit")
+    order_mode = _resolve_order_mode(context)
 
     outcome = ExecutionReportOutcome(
         kind="entry_fill", order_mode=order_mode, entry_id=order_id, direction=direction,
         fill_price=fill_price, quantity=qty, sl_price=sl_level, tp_price=tp_level,
-        event_time=event_time, tranche_key=tranche_key, tranche_group=tranche_group,
+        event_time=event_time,
     )
 
     # `_open_positions_count` (leído por MaxOpenPositionsExecutor) sube en
@@ -247,10 +204,9 @@ def _handle_entry_fill(
         internal.setdefault("_oco_entry_map", {})[str(new_oco_list_id)] = order_id
         outcome.oco_list_id = str(new_oco_list_id)
 
-    if tranche_group is None:
-        internal.pop("_pending_stop_loss", None)
-        internal.pop("_pending_take_profit", None)
-        internal.pop("_pending_stop_loss_mode", None)
-        internal.pop("_pending_take_profit_mode", None)
+    internal.pop("_pending_stop_loss", None)
+    internal.pop("_pending_take_profit", None)
+    internal.pop("_pending_stop_loss_mode", None)
+    internal.pop("_pending_take_profit_mode", None)
     run.save(update_fields=["context_data"])
     return outcome

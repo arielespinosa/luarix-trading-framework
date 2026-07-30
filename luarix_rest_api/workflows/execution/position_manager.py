@@ -41,7 +41,6 @@ def create_pending_trade(
     entry_exchange_order_id: str | None,
     entry_order_type: str = "LIMIT",
     node: "WorkflowNode | None" = None,
-    tranche_group_key: str | None = None,
 ) -> Trade:
     """Crea el `Trade` en PENDING + su `Order(role=ENTRY)` asociado, en el
     momento en que se coloca la orden de entrada -- todavía no hay TP/SL.
@@ -80,7 +79,6 @@ def create_pending_trade(
         quantity=quantity,
         entry_price=entry_price,
         entry_node=node,
-        tranche_group_key=tranche_group_key,
         signal_time=timezone.now(),
     )
     Order.objects.create(

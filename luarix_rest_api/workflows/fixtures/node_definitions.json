@@ -2061,12 +2061,57 @@
         {
           "id": "out",
           "label": "Output",
+          "fields": [
+            {
+              "key": "date",
+              "type": "timestamp"
+            },
+            {
+              "key": "open",
+              "type": "number"
+            },
+            {
+              "key": "high",
+              "type": "number"
+            },
+            {
+              "key": "low",
+              "type": "number"
+            },
+            {
+              "key": "close",
+              "type": "number"
+            },
+            {
+              "key": "volume",
+              "type": "number"
+            }
+          ],
           "data_type": "structure"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "window",
+          "type": "number",
+          "label": "Window",
+          "default": 10
+        },
+        {
+          "key": "atr_period",
+          "type": "number",
+          "label": "ATR Period",
+          "default": 200
+        },
+        {
+          "key": "multiplier",
+          "type": "number",
+          "label": "Multiplier",
+          "default": 1.0
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "node_kind": "standard"
     }
   },
@@ -3719,12 +3764,51 @@
         {
           "id": "out",
           "label": "Output",
+          "fields": [
+            {
+              "key": "date",
+              "type": "timestamp"
+            },
+            {
+              "key": "open",
+              "type": "number"
+            },
+            {
+              "key": "high",
+              "type": "number"
+            },
+            {
+              "key": "low",
+              "type": "number"
+            },
+            {
+              "key": "close",
+              "type": "number"
+            },
+            {
+              "key": "volume",
+              "type": "number"
+            }
+          ],
           "data_type": "structure"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "atr_period",
+          "type": "number",
+          "label": "ATR Period",
+          "default": 200
+        },
+        {
+          "key": "multiplier",
+          "type": "number",
+          "label": "Multiplier",
+          "default": 2.0
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "node_kind": "standard"
     }
   },
@@ -4722,7 +4806,7 @@
           "label": "Output",
           "fields": [
             {
-              "key": "time",
+              "key": "date",
               "type": "timestamp"
             },
             {
@@ -4789,12 +4873,49 @@
         {
           "id": "out",
           "label": "Output",
+          "fields": [
+            {
+              "key": "date",
+              "type": "timestamp"
+            },
+            {
+              "key": "open",
+              "type": "number"
+            },
+            {
+              "key": "high",
+              "type": "number"
+            },
+            {
+              "key": "low",
+              "type": "number"
+            },
+            {
+              "key": "close",
+              "type": "number"
+            },
+            {
+              "key": "volume",
+              "type": "number"
+            },
+            {
+              "key": "mitigated",
+              "type": "boolean"
+            }
+          ],
           "data_type": "structure"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "lookback",
+          "type": "number",
+          "label": "Lookback",
+          "default": 5
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "node_kind": "standard"
     }
   },
@@ -5934,12 +6055,49 @@
         {
           "id": "out",
           "label": "Output",
+          "fields": [
+            {
+              "key": "date",
+              "type": "timestamp"
+            },
+            {
+              "key": "open",
+              "type": "number"
+            },
+            {
+              "key": "high",
+              "type": "number"
+            },
+            {
+              "key": "low",
+              "type": "number"
+            },
+            {
+              "key": "close",
+              "type": "number"
+            },
+            {
+              "key": "volume",
+              "type": "number"
+            },
+            {
+              "key": "mitigated",
+              "type": "boolean"
+            }
+          ],
           "data_type": "structure"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "lookback",
+          "type": "number",
+          "label": "Lookback",
+          "default": 5
+        }
+      ],
       "dynamic_inputs": null,
-      "is_executable": false,
+      "is_executable": true,
       "node_kind": "standard"
     }
   },
@@ -6238,7 +6396,7 @@
           "label": "Output",
           "fields": [
             {
-              "key": "time",
+              "key": "date",
               "type": "timestamp"
             },
             {
@@ -11620,7 +11778,15 @@
           "data_type": "structure"
         }
       ],
-      "params": [],
+      "params": [
+        {
+          "key": "length",
+          "hint": "Pivot lookback for BOS/CHOCH detection -- same value swing-high/swing-low call 'Lookback'.",
+          "type": "number",
+          "label": "Length",
+          "default": 50
+        }
+      ],
       "dynamic_inputs": null,
       "is_executable": true,
       "node_kind": "standard"
@@ -11767,7 +11933,7 @@
           "label": "Output",
           "fields": [
             {
-              "key": "time",
+              "key": "date",
               "type": "timestamp"
             },
             {
@@ -11880,7 +12046,7 @@
           "label": "Output",
           "fields": [
             {
-              "key": "time",
+              "key": "date",
               "type": "timestamp"
             },
             {
@@ -12580,125 +12746,6 @@
       ],
       "dynamic_inputs": null,
       "is_executable": false,
-      "node_kind": "standard"
-    }
-  },
-  {
-    "model": "workflows.nodedefinition",
-    "pk": "tranche-entry",
-    "fields": {
-      "label": "Tranche Entry",
-      "category": "execution",
-      "group": null,
-      "tier": "advanced",
-      "icon": "Layers01Icon",
-      "description": "Entrada partida en tramos (30/40/30 por defecto) sobre los niveles de un Order Block conectado -- coloca varias ordenes LIMIT reales y cancela las que sigan pendientes en cuanto una toque su Take Profit.",
-      "summary_key": "",
-      "label_template": "",
-      "inputs": [
-        {
-          "id": "gate",
-          "label": "Gate",
-          "data_type": "any"
-        },
-        {
-          "id": "structure",
-          "label": "Structure (Order Block)",
-          "data_type": "structure"
-        },
-        {
-          "id": "chart",
-          "label": "Chart",
-          "required": false,
-          "data_type": "chart",
-          "is_subnode_slot": true
-        }
-      ],
-      "outputs": [
-        {
-          "id": "out",
-          "label": "Output",
-          "data_type": "order"
-        }
-      ],
-      "params": [
-        {
-          "key": "symbol",
-          "hint": "Vacio = el par de la estrategia. Ponlo solo si este nodo debe operar/consultar OTRO par.",
-          "type": "text",
-          "label": "Symbol",
-          "default": ""
-        },
-        {
-          "key": "tranches",
-          "type": "text",
-          "label": "Tranche Percents",
-          "default": "30,40,30",
-          "required": true
-        },
-        {
-          "key": "sl_type",
-          "type": "select",
-          "label": "Stop Loss Type",
-          "default": "structure_atr",
-          "options": [
-            {
-              "label": "Structure + ATR",
-              "value": "structure_atr"
-            },
-            {
-              "label": "Percent",
-              "value": "percent"
-            }
-          ]
-        },
-        {
-          "key": "sl_value",
-          "type": "number",
-          "label": "Stop Loss Value",
-          "default": 2
-        },
-        {
-          "key": "tp_type",
-          "type": "select",
-          "label": "Take Profit Type",
-          "default": "bb50_target",
-          "options": [
-            {
-              "label": "BB50 Target",
-              "value": "bb50_target"
-            },
-            {
-              "label": "Percent",
-              "value": "percent"
-            }
-          ]
-        },
-        {
-          "key": "tp_value",
-          "type": "number",
-          "label": "Take Profit Value",
-          "default": 6
-        },
-        {
-          "key": "order_mode",
-          "type": "select",
-          "label": "Order Mode",
-          "default": "oco",
-          "options": [
-            {
-              "label": "OCO (exchange-managed)",
-              "value": "oco"
-            },
-            {
-              "label": "Independent (Entry+TP+SL)",
-              "value": "independent"
-            }
-          ]
-        }
-      ],
-      "dynamic_inputs": null,
-      "is_executable": true,
       "node_kind": "standard"
     }
   },

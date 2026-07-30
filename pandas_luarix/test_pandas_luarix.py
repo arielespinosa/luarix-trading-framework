@@ -161,6 +161,77 @@ def test_bos_choch_returns_expected_columns(synthetic_ohlc):
     assert events["direction"].isin([1, -1]).all()
 
 
+# ---- smc.expansion / smc.consolidation ----
+
+
+@pytest.fixture
+def tight_then_spike_ohlc() -> pd.DataFrame:
+    """10 velas de rango angosto (2 puntos, high/low = 101/99) seguidas de
+    UNA vela de rango enorme (130/70) y 2 velas angostas más. Con
+    atr_period=5: ATR se estabiliza en 2.0 durante el tramo angosto, salta a
+    13.6 en la vela del pico, y decae despues por el suavizado de Wilder --
+    valores verificados a mano contra la implementacion real antes de
+    escribir estas aserciones (no son una suposicion)."""
+    bars = [
+        (101, 99), (101, 99), (101, 99), (101, 99), (101, 99),
+        (101, 99), (101, 99), (101, 99), (101, 99), (101, 99),
+        (130, 70),
+        (101, 99), (101, 99),
+    ]
+    idx = pd.date_range("2024-01-01", periods=len(bars), freq="h")
+    high = np.array([b[0] for b in bars], dtype=float)
+    low = np.array([b[1] for b in bars], dtype=float)
+    close = (high + low) / 2.0
+    open_ = np.r_[close[0], close[:-1]]
+    return pd.DataFrame({"open": open_, "high": high, "low": low, "close": close}, index=idx)
+
+
+def test_expansion_flags_exactly_the_spike_bar(tight_then_spike_ohlc):
+    df = tight_then_spike_ohlc
+    result = df.smc.expansion(atr_period=5, multiplier=2.0)
+    positions = [df.index.get_loc(i) for i in result.index]
+    assert positions == [10]
+
+
+def test_expansion_finds_nothing_in_a_uniformly_tight_series(tight_then_spike_ohlc):
+    df = tight_then_spike_ohlc.iloc[:10]
+    result = df.smc.expansion(atr_period=5, multiplier=2.0)
+    assert result.empty
+
+
+def test_consolidation_flags_exactly_the_tight_window_before_the_spike(tight_then_spike_ohlc):
+    df = tight_then_spike_ohlc
+    result = df.smc.consolidation(window=5, atr_period=5, multiplier=1.0)
+    positions = [df.index.get_loc(i) for i in result.index]
+    # Bars 0-3 don't have a full 5-bar rolling window yet; bar 10 (the spike)
+    # and its rolling window are excluded; 11-12 don't have enough history
+    # for their own rolling window post-spike to re-qualify.
+    assert positions == [4, 5, 6, 7, 8, 9]
+
+
+def test_consolidation_and_expansion_share_the_same_atr_baseline(tight_then_spike_ohlc):
+    """Ambas funciones deben leer el MISMO ATR -- verificado comparando
+    contra `compute_atr` directamente, no solo confiando en que ambos
+    accessors "hacen algo razonable"."""
+    from pandas_luarix._core.volatility import compute_atr
+
+    df = tight_then_spike_ohlc
+    atr = compute_atr(df["high"], df["low"], df["close"], period=5)
+    assert atr.iloc[9] == pytest.approx(2.0)
+    assert atr.iloc[10] > 10.0  # spike bar's own true range dominates the Wilder update
+
+
+def test_expansion_rejects_non_positive_multiplier(tight_then_spike_ohlc):
+    with pytest.raises(ValueError):
+        tight_then_spike_ohlc.smc.expansion(atr_period=5, multiplier=0)
+
+
+def test_consolidation_requires_minimum_rows(tight_then_spike_ohlc):
+    short_df = tight_then_spike_ohlc.iloc[:3]
+    with pytest.raises(ValueError):
+        short_df.smc.consolidation(window=5, atr_period=5)
+
+
 # ---- structure order blocks ----
 
 

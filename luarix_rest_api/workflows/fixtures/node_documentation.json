@@ -1852,19 +1852,19 @@
     "pk": 86,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T10:59:33.198Z",
       "node_type": "swing-high",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "El campo de output es `date`, no `time` (corregido en esta revisión -- el catálogo declaraba `time` pero el output real siempre usa `date`, la columna que ya trae la ventana de velas).",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar -- ver `resolve_df` (get-candles/on-candle conectado, o la vela nativa del trigger). |\n| Chart | `chart` (sub-node slot) | No | Slot para dibujar los swing highs detectados en el chart del builder. |",
+        "outputs": "Una lista de velas (registros OHLCV) en las posiciones donde se confirmó un pivote:\n\n| Campo | Tipo | Descripción |\n|---|---|---|\n| date | timestamp | Fecha/hora de la vela DONDE ocurrió el pivote (no donde se confirmó -- la confirmación necesita `Lookback` velas más de historia). |\n| open/high/low/close/volume | number | OHLCV de esa vela. |\n| mitigated | boolean | `true` si algún cierre posterior ya cruzó ese nivel (para un swing high, un cierre por encima; para un swing low, un cierre por debajo). Por default, las mitigadas NO se incluyen en la lista. |",
+        "examples": "**Ejemplo -- serie con dos topes casi iguales (Lookback=3):**\n\nConfig: { \"lookback\": 3 }\n\nCon una serie que forma un pivote en 110.0 y, más tarde, otro en 109.95 (sin que ningún cierre posterior supere ninguno de los dos), output:\n```json\n[{ \"date\": \"2024-01-01T08:00:00Z\", \"high\": 110.0, \"mitigated\": false },\n { \"date\": \"2024-01-01T18:00:00Z\", \"high\": 109.95, \"mitigated\": false }]\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Lookback | number | 5 | Velas de confirmación hacia adelante -- más chico = más sensible (más pivotes, más ruido), más grande = más conservador. Un valor vacío o no positivo cae al default (5), nunca crashea. |",
+        "description": "Detecta swing highs (máximos locales confirmados) usando el mismo algoritmo de \"leg\" que popularizó el indicador público de LuxAlgo Smart Money Concepts: en la vela i, se confirma un pivote Lookback velas atrás si su máximo fue mayor que TODAS las Lookback velas que le siguieron. La confirmación es real, no una suposición -- se derivó y verificó matemáticamente contra un fixture con posiciones/niveles calculados a mano en esta revisión.\n\nUn pivote se excluye del resultado (por default) si algún cierre POSTERIOR ya volvió a cerrar por encima de su nivel -- eso lo marca como \"mitigado\" (mitigated=true), y la mitigación se recalcula contra TODO el histórico disponible en la ventana actual, no solo contra la confirmación inicial -- un pivote que hoy no está mitigado puede pasar a estarlo mañana si el precio vuelve a superarlo.\n\nNecesita al menos Lookback*2+1 velas para poder calcular algo -- con menos, o sin ninguna vela disponible (ej. un \"Execute\" standalone sin trigger conectado), devuelve una lista vacía en vez de fallar."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 84
     }
@@ -1874,19 +1874,19 @@
     "pk": 87,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T10:59:33.364Z",
       "node_type": "swing-low",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "El campo de output es `date`, no `time` (mismo fix que swing-high).",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar -- ver `resolve_df`. |\n| Chart | `chart` (sub-node slot) | No | Slot para dibujar los swing lows detectados en el chart del builder. |",
+        "outputs": "Una lista de velas (registros OHLCV) en las posiciones donde se confirmó un pivote:\n\n| Campo | Tipo | Descripción |\n|---|---|---|\n| date | timestamp | Fecha/hora de la vela DONDE ocurrió el pivote (no donde se confirmó -- la confirmación necesita `Lookback` velas más de historia). |\n| open/high/low/close/volume | number | OHLCV de esa vela. |\n| mitigated | boolean | `true` si algún cierre posterior ya cruzó ese nivel (para un swing high, un cierre por encima; para un swing low, un cierre por debajo). Por default, las mitigadas NO se incluyen en la lista. |",
+        "examples": "**Ejemplo -- serie con dos valles (Lookback=3):**\n\nConfig: { \"lookback\": 3 }\n\nCon un pivote en 95.0 y luego otro en 97.0 (ninguno mitigado), output:\n```json\n[{ \"date\": \"2024-01-01T03:00:00Z\", \"low\": 95.0, \"mitigated\": false },\n { \"date\": \"2024-01-01T13:00:00Z\", \"low\": 97.0, \"mitigated\": false }]\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Lookback | number | 5 | Velas de confirmación hacia adelante -- más chico = más sensible (más pivotes, más ruido), más grande = más conservador. Un valor vacío o no positivo cae al default (5), nunca crashea. |",
+        "description": "Detecta swing lows (mínimos locales confirmados) usando el mismo algoritmo de \"leg\" que popularizó el indicador público de LuxAlgo Smart Money Concepts: en la vela i, se confirma un pivote Lookback velas atrás si su mínimo fue menor que TODAS las Lookback velas que le siguieron. La confirmación es real, no una suposición -- se derivó y verificó matemáticamente contra un fixture con posiciones/niveles calculados a mano en esta revisión.\n\nUn pivote se excluye del resultado (por default) si algún cierre POSTERIOR ya volvió a cerrar por debajo de su nivel -- eso lo marca como \"mitigado\" (mitigated=true), y la mitigación se recalcula contra TODO el histórico disponible en la ventana actual, no solo contra la confirmación inicial -- un pivote que hoy no está mitigado puede pasar a estarlo mañana si el precio vuelve a superarlo.\n\nNecesita al menos Lookback*2+1 velas para poder calcular algo -- con menos, o sin ninguna vela disponible (ej. un \"Execute\" standalone sin trigger conectado), devuelve una lista vacía en vez de fallar."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 85
     }
@@ -1896,19 +1896,19 @@
     "pk": 88,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T10:59:33.524Z",
       "node_type": "hh",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Campo date, no time (mismo fix que Swing High/Swing Low). HL/LH (Higher Low/Lower High) quedan deliberadamente fuera de esta revisión -- no es simetría incompleta, es alcance explícito.",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar. |",
+        "outputs": "Una lista de velas (registros OHLCV) en las posiciones donde se confirmó un pivote:\n\n| Campo | Tipo | Descripción |\n|---|---|---|\n| date | timestamp | Fecha/hora de la vela DONDE ocurrió el pivote (no donde se confirmó -- la confirmación necesita `Lookback` velas más de historia). |\n| open/high/low/close/volume | number | OHLCV de esa vela. |\n| mitigated | boolean | `true` si algún cierre posterior ya cruzó ese nivel (para un swing high, un cierre por encima; para un swing low, un cierre por debajo). Por default, las mitigadas NO se incluyen en la lista. |",
+        "examples": "**Ejemplo -- tres swing highs, el tercero genuinamente más alto (Lookback=3):**\n\nConfig: { \"lookback\": 3 }\n\nCon swing highs en 110.0, 109.95 (mitigado por precio posterior, ya excluido por Swing High mismo) y 115.0, HH devuelve SOLO el de 115.0 (el de 110.0 se excluye por ser el primero de la ventana filtrada, sin un anterior con qué compararse):\n```json\n[{ \"date\": \"...\", \"high\": 115.0, \"mitigated\": false }]\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Lookback | number | 5 | Velas de confirmación hacia adelante -- más chico = más sensible (más pivotes, más ruido), más grande = más conservador. Un valor vacío o no positivo cae al default (5), nunca crashea. |",
+        "description": "Filtra los swing highs (mismo algoritmo que Swing High) a solo los que forman una Higher High real -- es decir, cuyo nivel es MAYOR que el del swing high anterior en la misma ventana. El primer swing high de la ventana siempre se excluye (no tiene un anterior con qué compararse), y dos niveles exactamente iguales tampoco cuentan como \"higher\" (comparación estricta, mayor-que, no mayor-o-igual).\n\nComparte los mismos 3 blindajes que Swing High: Lookback vacío/no positivo cae al default, sin datos disponibles devuelve lista vacía, e historia insuficiente también devuelve lista vacía -- ninguno de los tres crashea."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 86
     }
@@ -1918,19 +1918,19 @@
     "pk": 89,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T11:08:28.692Z",
       "node_type": "hl",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Junto con LH, activado en esta revisión -- antes era Preview Only por una decisión de alcance del momento, no por falta de un algoritmo que lo respalde (ya existía en HH/LL).",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar. |",
+        "outputs": "Una lista de velas (registros OHLCV) en las posiciones donde se confirmó un pivote:\n\n| Campo | Tipo | Descripción |\n|---|---|---|\n| date | timestamp | Fecha/hora de la vela DONDE ocurrió el pivote. |\n| open/high/low/close/volume | number | OHLCV de esa vela. |\n| mitigated | boolean | Siempre false -- las mitigadas no llegan hasta acá (excluidas por Swing High/Low antes de clasificar). |",
+        "examples": "**Ejemplo -- tres swing lows, el segundo genuinamente más alto (Lookback=3):**\n\nConfig: { \"lookback\": 3 }\n\nCon swing lows en 95.0, 97.0 y 90.0, HL devuelve SOLO el de 97.0 (97 > 95, es un valle más alto; 90 no es más alto que 97, se excluye):\n```json\n[{ \"date\": \"...\", \"low\": 97.0, \"mitigated\": false }]\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Lookback | number | 5 | Velas de confirmación hacia adelante -- mismo concepto que en Swing High/Swing Low/HH/LL. Un valor vacío o no positivo cae al default (5), nunca crashea. |",
+        "description": "Filtra los swing lows (mismo algoritmo que Swing Low) a solo los que forman una Higher Low real -- es decir, cuyo nivel es MAYOR que el del swing low anterior en la misma ventana (el valle subió, no bajó). El primer swing low de la ventana siempre se excluye (no tiene un anterior con qué compararse).\n\nActivado en esta revisión -- mismo patrón exacto que HH/LL, cero código algorítmico nuevo. Comparte los mismos 3 blindajes: Lookback vacío/no positivo cae al default, sin datos disponibles devuelve lista vacía, e historia insuficiente también devuelve lista vacía."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 87
     }
@@ -1940,19 +1940,19 @@
     "pk": 90,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T11:08:28.874Z",
       "node_type": "lh",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Junto con HL, activado en esta revisión -- antes era Preview Only por una decisión de alcance del momento, no por falta de un algoritmo que lo respalde (ya existía en HH/LL).",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar. |",
+        "outputs": "Una lista de velas (registros OHLCV) en las posiciones donde se confirmó un pivote:\n\n| Campo | Tipo | Descripción |\n|---|---|---|\n| date | timestamp | Fecha/hora de la vela DONDE ocurrió el pivote. |\n| open/high/low/close/volume | number | OHLCV de esa vela. |\n| mitigated | boolean | Siempre false -- las mitigadas no llegan hasta acá (excluidas por Swing High/Low antes de clasificar). |",
+        "examples": "**Ejemplo -- dos swing highs, el segundo genuinamente más bajo (Lookback=3):**\n\nConfig: { \"lookback\": 3 }\n\nCon swing highs en 110.0 y 109.95, LH devuelve SOLO el de 109.95 (109.95 < 110.0, es un tope más bajo):\n```json\n[{ \"date\": \"...\", \"high\": 109.95, \"mitigated\": false }]\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Lookback | number | 5 | Velas de confirmación hacia adelante -- mismo concepto que en Swing High/Swing Low/HH/LL. Un valor vacío o no positivo cae al default (5), nunca crashea. |",
+        "description": "Filtra los swing highs (mismo algoritmo que Swing High) a solo los que forman una Lower High real -- es decir, cuyo nivel es MENOR que el del swing high anterior en la misma ventana (el tope bajó, no subió). El primer swing high de la ventana siempre se excluye (no tiene un anterior con qué compararse).\n\nActivado en esta revisión -- mismo patrón exacto que HH/LL, cero código algorítmico nuevo. Comparte los mismos 3 blindajes: Lookback vacío/no positivo cae al default, sin datos disponibles devuelve lista vacía, e historia insuficiente también devuelve lista vacía."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 88
     }
@@ -1962,19 +1962,19 @@
     "pk": 91,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T10:59:33.679Z",
       "node_type": "ll",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Campo date, no time (mismo fix que Swing High/Swing Low).",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar. |",
+        "outputs": "Una lista de velas (registros OHLCV) en las posiciones donde se confirmó un pivote:\n\n| Campo | Tipo | Descripción |\n|---|---|---|\n| date | timestamp | Fecha/hora de la vela DONDE ocurrió el pivote (no donde se confirmó -- la confirmación necesita `Lookback` velas más de historia). |\n| open/high/low/close/volume | number | OHLCV de esa vela. |\n| mitigated | boolean | `true` si algún cierre posterior ya cruzó ese nivel (para un swing high, un cierre por encima; para un swing low, un cierre por debajo). Por default, las mitigadas NO se incluyen en la lista. |",
+        "examples": "**Ejemplo -- tres swing lows, el tercero genuinamente más bajo (Lookback=3):**\n\nConfig: { \"lookback\": 3 }\n\nCon swing lows en 95.0, 97.0 y 90.0, LL devuelve SOLO el de 90.0 (97.0 no es más bajo que 95.0, se excluye; 95.0 es el primero, sin anterior):\n```json\n[{ \"date\": \"...\", \"low\": 90.0, \"mitigated\": false }]\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Lookback | number | 5 | Velas de confirmación hacia adelante -- más chico = más sensible (más pivotes, más ruido), más grande = más conservador. Un valor vacío o no positivo cae al default (5), nunca crashea. |",
+        "description": "Filtra los swing lows (mismo algoritmo que Swing Low) a solo los que forman una Lower Low real -- es decir, cuyo nivel es MENOR que el del swing low anterior en la misma ventana. El primer swing low de la ventana siempre se excluye (no tiene un anterior con qué compararse), y dos niveles exactamente iguales tampoco cuentan como \"lower\" (comparación estricta, menor-que, no menor-o-igual).\n\nComparte los mismos 3 blindajes que Swing Low: Lookback vacío/no positivo cae al default, sin datos disponibles devuelve lista vacía, e historia insuficiente también devuelve lista vacía -- ninguno de los tres crashea."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 89
     }
@@ -2050,19 +2050,19 @@
     "pk": 95,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T10:59:33.848Z",
       "node_type": "structure-trend",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Antes de esta revisión, este nodo no tenía ningún param y crasheaba sin capturar tanto sin datos disponibles como con historia insuficiente -- ambos casos ahora caen limpiamente a ranging.",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar. |",
+        "outputs": "| Campo | Tipo | Descripción |\n|---|---|---|\n| direction | string | \"bullish\", \"bearish\", o \"ranging\" (sin eventos). |\n| structure_type | string o null | \"BOS\" o \"CHOCH\" del último evento, null si ranging. |\n| time | timestamp o null | Cuándo ocurrió ese último evento, null si ranging. |",
+        "examples": "**Ejemplo -- primer breakout de la serie (Length=3):**\n\nCon un pivote alto confirmado en 110.0 y un cierre posterior que cruza de 103.5 a 110.0, output:\n```json\n{ \"direction\": \"bullish\", \"structure_type\": \"BOS\", \"time\": \"2024-01-01T12:00:00Z\" }\n```\n(BOS, no CHOCH, porque es el primer evento de la serie -- no hay tendencia previa que cambiar.)",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Length | number | 50 | Lookback de pivotes para BOS/CHOCH -- mismo concepto que Lookback en Swing High/Low. Antes de esta revisión, este nodo no tenía NINGÚN param configurable (siempre 50, hardcodeado). Un valor vacío o no positivo cae al default. |",
+        "description": "Reporta la dirección estructural ACTUAL del mercado (bullish/bearish/ranging) según el último evento de BOS (Break of Structure) o CHOCH (Change of Character) detectado.\n\nUn BOS ocurre cuando el precio cierra más allá del pivote (alto o bajo) más reciente en la MISMA dirección de la tendencia vigente (o si todavía no hay tendencia establecida). Un CHOCH ocurre cuando ese cruce va CONTRA la tendencia vigente -- señala un cambio de carácter, no solo una continuación. Ambos se derivaron y verificaron matemáticamente en esta revisión contra un fixture con un breakout calculado a mano.\n\nSin ningún evento detectado (mercado en rango, o sin datos/historia suficiente), devuelve direction=ranging, structure_type=null, time=null -- nunca falla."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 93
     }
@@ -2094,19 +2094,19 @@
     "pk": 97,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T11:24:24.855Z",
       "node_type": "consolidation",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Activado en esta revisión -- concepto complementario de Expansion, mismo ATR, mismo diseño aprobado explícitamente antes de implementar.",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar. |",
+        "outputs": "Una lista de velas (registros OHLCV) que cumplen el criterio:\n\n| Campo | Tipo | Descripción |\n|---|---|---|\n| date | timestamp | Fecha/hora de la vela. |\n| open/high/low/close/volume | number | OHLCV de esa vela. |",
+        "examples": "**Ejemplo -- tramo contenido antes de un breakout (Window=5, ATR Period=5, Multiplier=1.0):**\n\nCon 10 velas de rango angosto (2 puntos cada una, ATR estable en 2.0), output (una fila por cada posición donde la ventana de 5 velas anteriores se mantuvo contenida):\n```json\n[{ \"date\": \"...\", ... }, { \"date\": \"...\", ... }, ...]  // 6 velas, posiciones 4-9\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Window | number | 10 | Cantidad de velas sobre las que se mide el rango total contenido. |\n| ATR Period | number | 200 | Período del ATR de Wilder usado como referencia. |\n| Multiplier | number | 1.0 | El rango total de la ventana debe ser menor o igual a esta cantidad de veces el ATR para contar como consolidación. |",
+        "description": "Detecta ventanas de velas donde el precio se mantuvo CONTENIDO, sin recorrer distancia real -- el concepto complementario de Expansion, con la misma base matemática.\n\nConcretamente: una vela cuenta si el rango TOTAL de las últimas Window velas (el máximo de los máximos menos el mínimo de los mínimos de esa ventana) es menor o igual a Multiplier veces el ATR de ATR Period velas -- el mismo ATR que usa Expansion, medido sobre una ventana en vez de una sola vela.\n\nNecesita al menos max(Window, ATR Period)+1 velas -- con menos, o sin ninguna vela disponible, devuelve una lista vacía en vez de fallar."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 95
     }
@@ -2116,19 +2116,19 @@
     "pk": 98,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-30T11:24:24.676Z",
       "node_type": "expansion",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Activado en esta revisión -- diseño matemático propio (aprobado explícitamente antes de implementar), reusa el ATR de Wilder ya implementado en pandas_luarix. Antes no existía ningún nodo ni función que respaldara este concepto.",
+        "inputs": "| Puerto | Tipo | Requerido | Descripción |\n|---|---|---|---|\n| Input | `candles` | Sí | Ventana de velas a analizar. |",
+        "outputs": "Una lista de velas (registros OHLCV) que cumplen el criterio:\n\n| Campo | Tipo | Descripción |\n|---|---|---|\n| date | timestamp | Fecha/hora de la vela. |\n| open/high/low/close/volume | number | OHLCV de esa vela. |",
+        "examples": "**Ejemplo -- una vela de rango anómalo tras un tramo tranquilo (ATR Period=5, Multiplier=2.0):**\n\nCon 10 velas de rango angosto (ATR estable en 2.0) seguidas de una vela con rango 60, output:\n```json\n[{ \"date\": \"...\", \"open\": 100.0, \"high\": 130.0, \"low\": 70.0, \"close\": 100.0 }]\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| ATR Period | number | 200 | Período del ATR de Wilder usado como referencia de volatilidad normal. Un valor vacío o no positivo cae al default. |\n| Multiplier | number | 2.0 | Cuántas veces el ATR debe superar el rango de una vela para contar como expansión. |",
+        "description": "Detecta velas cuyo rango (high-low) rompió muy por encima de la volatilidad normal del mercado -- una vela de \"expansión\" real, no solo ruido.\n\nConcretamente: una vela cuenta si su rango es mayor o igual a Multiplier veces el ATR (Average True Range, suavizado de Wilder) de ATR Period velas. Reusa exactamente el mismo ATR ya implementado y verificado en pandas_luarix (el mismo que ya usan internamente los Order Blocks para filtrar velas de alta volatilidad) -- no es un indicador nuevo inventado desde cero, y su valor se verificó con un fixture calculado a mano antes de cerrar esta revisión.\n\nNecesita al menos ATR Period+1 velas para poder calcular el ATR -- con menos, o sin ninguna vela disponible, devuelve una lista vacía en vez de fallar."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 96
     }
@@ -3433,28 +3433,6 @@
   },
   {
     "model": "workflows.nodedocumentation",
-    "pk": 158,
-    "fields": {
-      "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
-      "node_type": "tranche-entry",
-      "sections": {
-        "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
-      },
-      "tags": [],
-      "version": "0",
-      "media": "",
-      "order": 156
-    }
-  },
-  {
-    "model": "workflows.nodedocumentation",
     "pk": 159,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
@@ -3810,19 +3788,19 @@
     "pk": 175,
     "fields": {
       "created_at": "2026-07-23T00:00:00Z",
-      "updated_at": "2026-07-23T00:00:00Z",
+      "updated_at": "2026-07-29T21:12:47.904Z",
       "node_type": "get-variable",
       "sections": {
         "ai": "",
-        "notes": "",
-        "inputs": "",
-        "outputs": "",
-        "examples": "",
-        "parameters": "",
-        "description": ""
+        "notes": "Ver la sección Inputs -- este nodo necesita al menos una arista entrante para que el motor lo considere parte del sub-grafo alcanzable de una pasada real, aunque su lógica no dependa de ningún dato de un padre (verificado con un repro real en la revisión nodo-a-nodo del grupo Data: sin arista, el nodo ni siquiera aparece en los logs de la corrida).",
+        "inputs": "| Puerto | Tipo | Requerido (para que el nodo se ejecute) | Descripción |\n|---|---|---|---|\n| Input | `any` | Sí (al menos una arista, ver nota arriba) | El valor que trae no se usa directamente -- las filas leen del contexto o de un nodo específico vía token, no de \"el\" Input genérico. La arista solo hace falta para que el motor considere este nodo alcanzable. |",
+        "outputs": "Un único puerto `Output` (`any`): un objeto con el valor de cada fila (`{nombre: valor, ...}`). Un nombre que no existe en el contexto resuelve a `null` (no es un error).",
+        "examples": "**Ejemplo 1 -- leer del contexto:**\n\nConfig:\n```json\n{ \"variables\": \"[{\\\"name\\\":\\\"score\\\",\\\"value\\\":\\\"\\\"}]\" }\n```\n\nCon `context_data.variables.score = 87`, output:\n```json\n{ \"score\": 87 }\n```\n\n**Ejemplo 2 -- leer un campo puntual de un nodo conectado específico:**\n\nConfig:\n```json\n{ \"variables\": \"[{\\\"name\\\":\\\"top\\\",\\\"value\\\":\\\"{{ $node[\\\\\\\"ob1\\\\\\\"].json.top }}\\\"}]\" }\n```\n\nCon `ob1` habiendo producido `{ \"top\": 45000.0, \"bottom\": 44800.0 }`, output:\n```json\n{ \"top\": 45000.0 }\n```",
+        "parameters": "| Parámetro | Tipo | Default | Descripción |\n|---|---|---|---|\n| Variables | variable-list | (vacío) | Filas `name`/`value`. `Value` en blanco = lee `name` del contexto. Un token `{{ $node[...] }}` lee ese campo de ESE nodo conectado puntual. |",
+        "description": "Lee el valor de una o más variables desde el contexto compartido de la estrategia, o desde un campo específico de un nodo conectado.\n\nCada fila define `name` (la clave a leer) y opcionalmente `value` -- en blanco, lee `context_data.variables[name]`; con un token de expresión `{{ $node[\"id-del-nodo\"].json.campo }}`, lee ese campo puntual de ESE nodo conectado en específico (no \"el primer input\", el nodo exacto que se eligió al arrastrar/tipear el token). Varias filas se combinan en un solo objeto de salida.\n\n**Importante para que corra en un despliegue real:** el motor solo ejecuta el sub-grafo alcanzable por aristas desde el trigger de cada pasada -- un `Get Variable` sin NINGUNA arista entrante nunca llega a ejecutarse (ni se loguea), aunque no dependa de ningún dato real de un padre. Conectá al menos una arista a su `Input` (por ejemplo, desde el propio trigger) para que el nodo entre al sub-grafo de la pasada -- el valor que traiga esa arista no importa si todas tus filas leen del contexto."
       },
       "tags": [],
-      "version": "0",
+      "version": "1",
       "media": "",
       "order": 173
     }

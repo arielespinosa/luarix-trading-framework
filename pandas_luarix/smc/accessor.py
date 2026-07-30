@@ -23,7 +23,7 @@ from pandas_luarix._core.equal_levels import detect_equal_levels_atr_pivot, dete
 from pandas_luarix._core.order_blocks import build_order_blocks, mitigate_order_blocks
 from pandas_luarix._core.pivots import find_pivots
 from pandas_luarix._core.trend import track_structure_events
-from pandas_luarix._core.volatility import parsed_high_low
+from pandas_luarix._core.volatility import consolidation_windows, expansion_bars, parsed_high_low
 from pandas_luarix._core.zones import build_zone
 
 
@@ -241,6 +241,37 @@ class SMCAccessor:
     def swing_low(self, length: int = 50, include_mitigated: bool = False) -> pd.DataFrame:
         """Rows at confirmed pivot lows; `mitigated`=True once price later closes below the level."""
         return self._swing_side(length, False, include_mitigated)
+
+    # ---- Volatility regime (expansion / consolidation) ----
+
+    def expansion(self, atr_period: int = 200, multiplier: float = 2.0) -> pd.DataFrame:
+        """Rows where THIS bar's range (high-low) spiked >= `multiplier` times
+        the Wilder ATR of `atr_period` -- a genuine volatility/range
+        expansion bar. Same comparison already used internally by Order
+        Block filtering, exposed here as its own standalone concept."""
+        check_positive_int("atr_period", atr_period)
+        check_positive_float("multiplier", multiplier)
+        df = self._df
+        require_min_rows(df, atr_period + 1, context=f"expansion(atr_period={atr_period})")
+        mask = expansion_bars(df["high"], df["low"], df["close"], atr_period=atr_period, multiplier=multiplier)
+        return df[mask]
+
+    def consolidation(self, window: int = 10, atr_period: int = 200, multiplier: float = 1.0) -> pd.DataFrame:
+        """Rows where the last `window` bars stayed within a total range <=
+        `multiplier` times the Wilder ATR of `atr_period` -- price contained,
+        not trending. Same ATR baseline as `expansion`, measured over a
+        window instead of a single bar."""
+        check_positive_int("window", window)
+        check_positive_int("atr_period", atr_period)
+        check_positive_float("multiplier", multiplier)
+        df = self._df
+        require_min_rows(
+            df, max(window, atr_period) + 1, context=f"consolidation(window={window}, atr_period={atr_period})"
+        )
+        mask = consolidation_windows(
+            df["high"], df["low"], df["close"], window=window, atr_period=atr_period, multiplier=multiplier
+        )
+        return df[mask]
 
     # ---- Fibonacci Expansion ----
 
