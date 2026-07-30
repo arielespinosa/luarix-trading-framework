@@ -25,8 +25,15 @@ from app.core.models.orders import OrderType as CoreOrderType
 from app.core.models.signals import Side
 
 
-def _candle(low=0.0, high=999999.0, open_time=None):
-    return SimpleNamespace(low=low, high=high, open_time=open_time or datetime(2024, 1, 1, tzinfo=timezone.utc))
+def _candle(low=0.0, high=999999.0, open_time=None, symbol="BTCUSDT"):
+    """`symbol` incluido desde que `_filled` comprueba que la vela y la orden
+    sean del MISMO par (una límite de LTC a 63 se llenaba con la primera vela
+    de BTC). El helper acepta velas sin símbolo, pero pasarlo aquí es lo que
+    hace que estos tests ejerciten el camino real y no el permisivo."""
+    return SimpleNamespace(
+        symbol=symbol, low=low, high=high,
+        open_time=open_time or datetime(2024, 1, 1, tzinfo=timezone.utc),
+    )
 
 
 class PaperBrokerPlaceOrderStopLossTests(TestCase):

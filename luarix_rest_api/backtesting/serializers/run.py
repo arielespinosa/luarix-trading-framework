@@ -73,4 +73,25 @@ class BacktestRunCreateSerializer(serializers.ModelSerializer):
                     f"(encontrados: {found})."
                 )
             })
+
+        # Mismo espíritu que el chequeo de timeframe de arriba, y por un
+        # incidente real: se lanzó un backtest de BTCUSDT sobre una estrategia
+        # de LTCUSDT. El resultado no fue un error sino algo peor -- las velas
+        # eran de BTC, pero las órdenes llevaban el símbolo de la ESTRATEGIA
+        # (`resolve_symbol` lee `strategy.symbol_id`), y `PaperBroker` no
+        # comprueba el símbolo al llenar: rellenó órdenes de LTC con velas de
+        # BTC. Encima, al precio del BTC la cantidad se redondeaba a cero, así
+        # que el backtest "funcionó" sin operar nada.
+        #
+        # Un backtest opera el par de su estrategia. Que el campo exista es una
+        # comodidad del formulario, no una elección real.
+        symbol = attrs.get("symbol")
+        if symbol is not None and strategy.symbol_id != getattr(symbol, "pk", symbol):
+            raise serializers.ValidationError({
+                "symbol": (
+                    f"\"{getattr(symbol, 'pk', symbol)}\" no es el par de esta estrategia "
+                    f"({strategy.symbol_id}). Un backtest solo puede correr sobre el par de su "
+                    "estrategia -- cámbialo en los ajustes de la estrategia si quieres otro."
+                )
+            })
         return attrs

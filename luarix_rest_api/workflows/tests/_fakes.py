@@ -60,10 +60,14 @@ class FakeNode:
     criterio antiguo de mirar TODAS las aristas -- lo que mantiene válidos los
     tests que no se ocupan de puertos. Los que sí, la pasan."""
 
-    def __init__(self, config=None, incoming_edges=None, inputs=None):
+    def __init__(self, config=None, incoming_edges=None, inputs=None, client_id="fake_node"):
         self.config = config or {}
         self.incoming_edges = FakeEdgeQuerySet(incoming_edges or [])
         self.type = FakeNodeType(inputs=inputs)
+        # Los executors lo usan en sus mensajes de log ("el nodo X no colocó
+        # nada porque..."), así que un doble sin `client_id` reventaba en el
+        # camino de aviso -- justo el que se quiere poder testear.
+        self.client_id = client_id
 
 
 class FakeNodeQuerySet:

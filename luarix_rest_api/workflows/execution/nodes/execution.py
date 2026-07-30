@@ -11,6 +11,7 @@ from workflows.execution.nodes._shared import (
     find_entry_order_ids,
     gate_triggered,
     latest_record,
+    resolve_capital,
     resolve_order_percent,
     resolve_order_side,
     resolve_symbol,
@@ -145,11 +146,12 @@ class MarketOrderExecutor(NodeExecutor):
         if not _upstream_triggered(node, state):
             return NodeExecutionResult(output=None)
 
-        strategy = state.run.graph.strategy
         symbol = resolve_symbol(node, state)
         side = resolve_order_side(node, state)
         price = float(state.tick.close)
-        quantity = calc_quantity(price, strategy.capital, resolve_order_percent(node))
+        quantity = _sized_quantity(node, state, price, symbol)
+        if quantity is None:
+            return NodeExecutionResult(output=None)
         # PaperBroker.place_order() siempre crea una orden LIMIT internamente
         # (ver app/brokers/paper.py) — hay que pasar price explícito o
         # _filled() rompe con order.price=None.
@@ -229,11 +231,12 @@ class LimitOrderExecutor(NodeExecutor):
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
 
-        strategy = state.run.graph.strategy
         symbol = resolve_symbol(node, state)
         side = resolve_order_side(node, state)
         price = _resolve_price(node, state)
-        quantity = calc_quantity(price, strategy.capital, resolve_order_percent(node))
+        quantity = _sized_quantity(node, state, price, symbol)
+        if quantity is None:
+            return NodeExecutionResult(output=None)
         # El broker Y el mercado salen del sub-nodo de conexión, igual que
         # en Balance / Open Orders: si el grafo dice Bitunix futuros, la orden
         # va a Bitunix futuros -- no al simulador.
@@ -249,6 +252,37 @@ class LimitOrderExecutor(NodeExecutor):
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price, "market": market, "symbol": symbol,
         })
+
+
+def _sized_quantity(node, state: ExecutionState, price: float, symbol: str) -> float | None:
+    """La cantidad a operar, o `None` si no da para una orden real.
+
+    `calc_quantity` redondea el resultado a 4/3/2 decimales según el precio
+    (`app/strategy_conditions.py`), y para un activo caro eso puede dar
+    exactamente CERO: al 2% de 100 USD, con el BTC a 63.487, sale
+    `round(0.0000315, 4) = 0.0`.
+
+    Antes esa orden se colocaba igual. El `PaperBroker` la aceptaba, la llenaba,
+    le disparaba el take-profit y la contaba como operación ganadora -- todo
+    con cantidad 0, así que el balance no se movía ni un céntimo. El log del
+    usuario tenía cinco entradas y cinco TP seguidos con `qty=0.0000` y
+    `balance=1000.00` invariable: un backtest que parecía funcionar y no
+    estaba operando nada.
+
+    Devolver `None` y no colocar es lo correcto: una orden de cantidad cero no
+    es una orden. Se explica en el log con los tres números que hacen falta
+    para arreglarlo (capital, porcentaje y precio)."""
+    capital = resolve_capital(state)
+    percent = resolve_order_percent(node)
+    quantity = calc_quantity(price, capital, percent)
+    if quantity > 0:
+        return quantity
+    logger.warning(
+        "%s (%s): la cantidad calculada es 0 y no se coloca nada. Capital %.2f x %.2f%% = %.2f USD, "
+        "que al precio %.2f queda por debajo de la precisión mínima. Sube el capital o el tamaño (size_pct).",
+        node.client_id, symbol, capital, percent * 100, capital * percent, price,
+    )
+    return None
 
 
 def _record_entry(node, state: ExecutionState, *, symbol: str, side: str, quantity: float,

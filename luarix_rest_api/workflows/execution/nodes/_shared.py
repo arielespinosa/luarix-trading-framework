@@ -510,6 +510,37 @@ def resolve_symbol(node, state: ExecutionState) -> str:
     return configured or state.run.graph.strategy.symbol_id
 
 
+def resolve_capital(state: ExecutionState) -> float:
+    """El capital sobre el que se dimensiona una orden en ESTA corrida.
+
+    En un BACKTEST es el `initial_capital` del `BacktestRun` -- el número que
+    el usuario escribió al lanzarlo. En cualquier otro modo, el
+    `Strategy.capital`.
+
+    Antes se usaba SIEMPRE `strategy.capital`, y eso hacía que un backtest
+    mintiera de dos formas a la vez: `PaperBacktestRunner` arranca el
+    `PaperBroker` y las estadísticas con `run.initial_capital`
+    (`paper_runner.py`), pero las órdenes se dimensionaban con el de la
+    estrategia. Dos números distintos para la misma cosa.
+
+    El caso real que lo destapó: estrategia con capital 100, backtest lanzado
+    con 1000. Cada orden se dimensionaba al 2% de 100 = 2 USD y, al precio del
+    BTC, `calc_quantity` redondeaba eso a CERO -- órdenes fantasma que llenaban
+    y "ganaban" sin mover el balance ni un céntimo.
+
+    Import local, mismo motivo que `resolve_data_provider` unas líneas arriba:
+    `state.run.backtest_runs` es la relación inversa y no hace falta importar
+    nada, pero el acceso puede no existir en los dobles de test."""
+    backtest_run = None
+    try:
+        backtest_run = state.run.backtest_runs.first()
+    except Exception:
+        backtest_run = None
+    if backtest_run is not None and backtest_run.initial_capital:
+        return float(backtest_run.initial_capital)
+    return float(state.run.graph.strategy.capital)
+
+
 # `calc_quantity` exige 0 < percent < 1 ESTRICTO, así que "todo el capital"
 # no es representable: 0.99 es la aproximación que se usaba hardcodeada.
 MAX_SIZE_PERCENT = 0.99
