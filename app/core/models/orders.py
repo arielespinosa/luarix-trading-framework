@@ -139,6 +139,23 @@ class OrderRequest:
     client_order_id: str = field(default_factory=lambda: f"tb-{uuid4().hex}")
     strategy_name: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    # ── Protección adjunta a la propia entrada ──────────────────────────
+    # Take-profit / stop-loss que el exchange debe asociar a ESTA orden en el
+    # momento de colocarla, en vez de mandarse después como dos órdenes
+    # sueltas. Bitunix futuros lo soporta nativamente (`tpPrice`/`slPrice`) y
+    # es la única forma de que la posición no exista nunca sin stop.
+    #
+    # No es un capricho de eficiencia: mandar la salida como una orden normal
+    # del lado opuesto ABRIÓ UN CORTO REAL en una cuenta en modo HEDGE (ver
+    # `docs/plans/bugs.md`). Un broker que no las soporte debe ignorarlas, no
+    # inventarse una orden con ellas.
+    tp_price: float | None = None
+    sl_price: float | None = None
+    # ¿Esta orden CIERRA una posición existente en vez de abrir una? En un
+    # exchange con modo cobertura (HEDGE) la diferencia no es cosmética: una
+    # venta marcada como apertura no reduce el largo abierto, abre un corto
+    # independiente que convive con él.
+    reduce_only: bool = False
 
 
 @dataclass(frozen=True)

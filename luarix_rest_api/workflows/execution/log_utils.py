@@ -42,7 +42,26 @@ def summarize_log_entry(node_type_id: str, output) -> str:
     if output is None:
         return f"{node_type_id}: no disparó (sin salida)"
     if node_type_id in ("market-order", "limit-order"):
-        return f"Orden {node_type_id.replace('-', ' ')} colocada"
+        # REGLA: un log dice QUÉ pasó, con los números. "Orden limit order
+        # colocada" -- lo que había acá antes -- no dice ni el par, ni el
+        # lado, ni la cantidad, ni el precio, ni el id que devolvió el
+        # broker... teniendo los seis campos delante, en `output`
+        # (`{exchange_order_id, quantity, side, price, market, symbol}`, ver
+        # `MarketOrderExecutor`/`LimitOrderExecutor`). Era imposible saber si
+        # la orden había salido al exchange o al simulador, ni con qué
+        # tamaño. Ver `docs/plans/bugs.md`.
+        if isinstance(output, dict):
+            kind = node_type_id.replace("-", " ")
+            side = str(output.get("side", "?")).upper()
+            price = output.get("price")
+            price_text = f"{price:.6g}" if isinstance(price, (int, float)) else str(price)
+            order_id = output.get("exchange_order_id") or "sin id"
+            return (
+                f"{kind}: {output.get('symbol', '?')} {side} "
+                f"qty={output.get('quantity', '?')} @ {price_text} "
+                f"({output.get('market', '?')}) — id={order_id}"
+            )
+        return f"{node_type_id}: {_compact(output)}"
     if node_type_id in ("stop-loss", "take-profit"):
         label = node_type_id.replace("-", " ").capitalize()
         # Desde que estos nodos guardan un PLAN en vez de un precio (ver

@@ -57,6 +57,8 @@ def create_pending_trade(
     entry_order_type: str = "LIMIT",
     node: "WorkflowNode | None" = None,
     market: str = "spot",
+    tp_price: float | None = None,
+    sl_price: float | None = None,
 ) -> Trade:
     """Crea el `Trade` en PENDING + su `Order(role=ENTRY)` asociado, en el
     momento en que se coloca la orden de entrada -- todavía no hay TP/SL.
@@ -96,12 +98,24 @@ def create_pending_trade(
         entry_price=entry_price,
         entry_node=node,
         signal_time=timezone.now(),
+        # Niveles YA adjuntos a la orden en el exchange (Bitunix futuros los
+        # acepta dentro del propio `place_order`). Se guardan al COLOCAR, no
+        # al llenar, porque a partir de ahora el exchange es quien los
+        # gestiona -- ver `exits_attached` en metadata, abajo.
+        tp_price=tp_price,
+        sl_price=sl_price,
         # `market` en metadata y no como columna: lo necesita `cancel_order`
         # (en Bitunix, spot y futuros son APIs distintas -- cancelar el TP de
         # una posición de futuros por la vía de spot no encuentra nada y
         # devuelve un OK falso), y no justifica una migración de esquema para
         # un dato que solo se lee al cancelar.
-        metadata={"market": market},
+        # `exits_attached`: el TP/SL viajaron DENTRO de la orden de entrada y
+        # los gestiona el exchange. Es lo que le dice a
+        # `execution_report_bridge._handle_entry_fill` que NO coloque un TP y
+        # un SL por su cuenta cuando esta entrada llene. Sin esta marca se
+        # colocarían dos veces -- y en modo HEDGE la segunda tanda abre
+        # posiciones contrarias en vez de cerrar (el bug de `docs/plans/bugs.md`).
+        metadata={"market": market, "exits_attached": tp_price is not None or sl_price is not None},
     )
     Order.objects.create(
         trade=trade,
@@ -163,9 +177,16 @@ def open_independent_trade(run: "WorkflowRun", broker: Broker, trade: Trade, tp_
     quantity = trade.quantity or 0.0
     market = trade_market(trade)
 
+    # `reduce_only=True` en AMBAS patas: esto es una SALIDA de una posición ya
+    # abierta, no una entrada nueva. En un exchange con modo cobertura (HEDGE)
+    # la distinción no es cosmética -- sin ella, el take-profit de un largo
+    # (un SELL) abre un corto independiente en vez de cerrar el largo. Pasó de
+    # verdad, con dinero real; ver `docs/plans/bugs.md`. Los brokers que no
+    # tienen el concepto simplemente ignoran el campo.
     tp_request = OrderRequest(
         symbol=trade.symbol, side=exit_side, quantity=quantity,
         order_type=CoreOrderType.LIMIT, price=tp_price, market=market,
+        reduce_only=True,
     )
     tp_ack, _ = broker.place_order(tp_request)
     Order.objects.create(
@@ -177,7 +198,7 @@ def open_independent_trade(run: "WorkflowRun", broker: Broker, trade: Trade, tp_
     sl_request = OrderRequest(
         symbol=trade.symbol, side=exit_side, quantity=quantity,
         order_type=CoreOrderType.STOP_LOSS_LIMIT, price=sl_price, stop_price=sl_price,
-        market=market,
+        market=market, reduce_only=True,
     )
     sl_ack, _ = broker.place_order(sl_request)
     Order.objects.create(

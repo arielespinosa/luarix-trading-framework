@@ -17,7 +17,7 @@ from workflows.execution.nodes._shared import (
     resolve_trade_side,
     upstream_output_by_type,
 )
-from workflows.execution.exit_levels import normalize_kind, resolve_exit_level
+from workflows.execution.exit_levels import normalize_kind, resolve_exit_level, resolve_exit_pair
 from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.operations_snapshot import (
     _pair_entries_with_ocos,
@@ -125,6 +125,62 @@ def _build_exit_plan(node, state: ExecutionState, direction: int, cfg: dict | No
     return plan
 
 
+def _downstream_exit_nodes(node):
+    """Los nodos `stop-loss`/`take-profit` colgados de ESTE nodo de orden.
+
+    Se recorren las aristas salientes en anchura (un TP/SL puede estar a más
+    de un salto: `limit-order -> take-profit -> stop-loss` es un cableado
+    normal). Devuelve `(nodo_sl, nodo_tp)`, cualquiera de los dos `None`."""
+    sl_node = tp_node = None
+    seen = set()
+    frontier = [node]
+    while frontier:
+        current = frontier.pop(0)
+        for edge in current.outgoing_edges.select_related("target_node").all():
+            target = edge.target_node
+            if target.pk in seen:
+                continue
+            seen.add(target.pk)
+            if target.type_id == "stop-loss" and sl_node is None:
+                sl_node = target
+            elif target.type_id == "take-profit" and tp_node is None:
+                tp_node = target
+            frontier.append(target)
+    return sl_node, tp_node
+
+
+def _attached_exit_levels(node, state: ExecutionState, entry_price: float, is_buy: bool):
+    """`(sl_price, tp_price)` para adjuntar a la orden de entrada, o
+    `(None, None)` si el grafo no tiene TP/SL colgados de este nodo.
+
+    Se pueden calcular ACÁ, antes de que los nodos `stop-loss`/`take-profit`
+    corran, porque `_build_exit_plan` es una función pura de `(nodo, state)`:
+    lee `node.config` y captura las referencias de estructura de las aristas
+    de ENTRADA de ese nodo, que en el orden topológico ya se ejecutaron. No
+    hace falta reordenar el motor ni diferir la colocación.
+
+    El nivel se ancla a `entry_price` -- el precio límite de la entrada, que
+    es el precio al que ESTA orden va a llenar -- y no al cierre de la vela.
+    Es exactamente la corrección que documenta `exit_levels.py`, aplicada un
+    paso antes: acá el fill todavía no ocurrió, pero para una LIMIT su precio
+    ya lo conocemos."""
+    sl_node, tp_node = _downstream_exit_nodes(node)
+    if sl_node is None and tp_node is None:
+        return None, None
+    sl_plan = _build_exit_plan(sl_node, state, direction=-1) if sl_node is not None else None
+    tp_plan = _build_exit_plan(tp_node, state, direction=1) if tp_node is not None else None
+    return resolve_exit_pair(sl_plan, tp_plan, is_buy=is_buy, fill_price=entry_price)
+
+
+def _supports_attached_exits(broker, market: str) -> bool:
+    """¿Este destino acepta TP/SL adjuntos a la orden de entrada?
+
+    Hoy solo Bitunix futuros. El PaperBroker no (su flujo de OCO/órdenes
+    independientes ya está probado y no hay motivo para tocarlo), y Binance
+    futuros tampoco por ahora -- ver la auditoría en `docs/plans/bugs.md`."""
+    return market == "futures" and type(broker).__name__ == "BitunixBroker"
+
+
 @register_executor
 class MarketOrderExecutor(NodeExecutor):
     """Orden a mercado.
@@ -155,16 +211,23 @@ class MarketOrderExecutor(NodeExecutor):
         # (ver app/brokers/paper.py) — hay que pasar price explícito o
         # _filled() rompe con order.price=None.
         broker, market = _execution_broker(node, state)
+        sl_price = tp_price = None
+        if _supports_attached_exits(broker, market):
+            sl_price, tp_price = _attached_exit_levels(
+                node, state, entry_price=price, is_buy=side == Side.BUY.value)
         order = OrderRequest(
             symbol=symbol, side=Side(side), quantity=quantity,
             order_type=OrderType.MARKET, price=price, market=market,
+            tp_price=tp_price, sl_price=sl_price,
         )
         ack, _ = broker.place_order(order)
         _record_entry(node, state, symbol=symbol, side=side, quantity=quantity, price=price,
-                      order_id=ack.exchange_order_id, market=market, order_type="MARKET")
+                      order_id=ack.exchange_order_id, market=market, order_type="MARKET",
+                      tp_price=tp_price, sl_price=sl_price)
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price, "market": market, "symbol": symbol,
+            "tp_price": tp_price, "sl_price": sl_price,
         })
 
 
@@ -240,16 +303,23 @@ class LimitOrderExecutor(NodeExecutor):
         # en Balance / Open Orders: si el grafo dice Bitunix futuros, la orden
         # va a Bitunix futuros -- no al simulador.
         broker, market = _execution_broker(node, state)
+        sl_price = tp_price = None
+        if _supports_attached_exits(broker, market):
+            sl_price, tp_price = _attached_exit_levels(
+                node, state, entry_price=price, is_buy=side == Side.BUY.value)
         order = OrderRequest(
             symbol=symbol, side=Side(side), quantity=quantity,
             order_type=OrderType.LIMIT, price=price, market=market,
+            tp_price=tp_price, sl_price=sl_price,
         )
         ack, _ = broker.place_order(order)
         _record_entry(node, state, symbol=symbol, side=side, quantity=quantity, price=price,
-                      order_id=ack.exchange_order_id, market=market, order_type="LIMIT")
+                      order_id=ack.exchange_order_id, market=market, order_type="LIMIT",
+                      tp_price=tp_price, sl_price=sl_price)
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price, "market": market, "symbol": symbol,
+            "tp_price": tp_price, "sl_price": sl_price,
         })
 
 
@@ -285,7 +355,8 @@ def _sized_quantity(node, state: ExecutionState, price: float, symbol: str) -> f
 
 
 def _record_entry(node, state: ExecutionState, *, symbol: str, side: str, quantity: float,
-                  price: float, order_id, market: str, order_type: str) -> None:
+                  price: float, order_id, market: str, order_type: str,
+                  tp_price: float | None = None, sl_price: float | None = None) -> None:
     """Registra en la BD la orden de entrada que se acaba de colocar.
 
     Antes esto solo pasaba con `order_mode="independent"`, y lo llamaban
@@ -316,6 +387,7 @@ def _record_entry(node, state: ExecutionState, *, symbol: str, side: str, quanti
             state.run, symbol=symbol, side=side, quantity=quantity, entry_price=price,
             entry_client_order_id=str(order_id), entry_exchange_order_id=str(order_id),
             entry_order_type=order_type, node=node, market=market,
+            tp_price=tp_price, sl_price=sl_price,
         )
     except Exception:
         logger.exception(

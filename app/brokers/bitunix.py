@@ -120,6 +120,13 @@ class BitunixBroker(Broker):
             quantity=order.quantity,
             price=order.price,
             order_type=order.order_type.value,
+            # TP/SL adjuntos a la propia entrada, y `reduce_only` para que una
+            # salida se marque `tradeSide="CLOSE"` en modo HEDGE. Sin lo
+            # segundo, el take-profit de un largo abría un corto real -- ver
+            # `BitunixFuturesClient.place_order` y `docs/plans/bugs.md`.
+            tp_price=order.tp_price,
+            sl_price=order.sl_price,
+            reduce_only=order.reduce_only,
         )
         order_id = str(data.get("orderId", "")) if isinstance(data, dict) else ""
         if not order_id:

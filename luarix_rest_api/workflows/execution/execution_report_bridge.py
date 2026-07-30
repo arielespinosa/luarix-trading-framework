@@ -223,6 +223,16 @@ def _handle_entry_fill(
     if filled_trade is not None:
         outcome.trade = filled_trade
 
+    # El TP/SL ya viajó DENTRO de la orden de entrada y lo gestiona el
+    # exchange (Bitunix futuros) -- no hay nada que colocar acá, y hacerlo
+    # sería activamente dañino: en modo HEDGE una orden del lado contrario NO
+    # cierra la posición, ABRE una contraria que convive con ella. Ese fue el
+    # bug que abrió un corto real de LTC con una estrategia LONG; los ids de
+    # las dos órdenes están en `docs/plans/bugs.md`.
+    if filled_trade is not None and (filled_trade.metadata or {}).get("exits_attached"):
+        run.save(update_fields=["context_data"])
+        return outcome
+
     if sl_level is None or tp_level is None:
         run.save(update_fields=["context_data"])
         return outcome  # nada pendiente que colocar -- ej. market-order suelto sin stop-loss/take-profit conectado
