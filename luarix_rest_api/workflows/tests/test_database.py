@@ -7,7 +7,7 @@ import pandas as pd
 from workflows.execution.nodes._shared import resolve_data_provider
 from workflows.execution.nodes.database import GetCandlesExecutor, SaveCandleExecutor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
-from workflows.tests._fakes import FakeNode
+from workflows.tests._fakes import FakeEdge, FakeNode
 
 UTC = timezone.utc
 
@@ -399,6 +399,74 @@ class GetCandlesExecutorTests(TestCase):
         self.assertEqual(result.output["status"], "error")
         self.assertIn("symbol", result.output["message"].lower())
         self.assertEqual(result.output["candles"], [])
+
+    def test_symbol_as_expression_resolves_from_another_node(self):
+        """`symbol` ahora es `expression_toggle` -- un token
+        `{{ $node[...] }}` puede traer el símbolo desde otro nodo (ej. un
+        Get Variable), no solo un valor fijo tipeado."""
+        run = _FakeRun()
+        node = FakeNode(
+            config={"symbol": '{{ $node["sym"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="sym")],
+        )
+        state = _state(run=run, node_outputs={1: NodeExecutionResult(output="ETHUSDT")})
+        with patch("workflows.execution.nodes.database.get_recent_history", return_value=_sample_history_df()) as mock_history:
+            result = GetCandlesExecutor().execute(node, state)
+
+        self.assertEqual(mock_history.call_args.args[0], "ETHUSDT")
+        self.assertEqual(result.output["symbol"], "ETHUSDT")
+
+    def test_limit_as_expression_resolves_from_another_node(self):
+        """Cubre también el caso de un valor real (no-string) llegando a
+        `_resolve_template` sin token -- el modo Fixed del widget tipado
+        (`<Input type="number">`) escribe un número Python real, y
+        `resolve_node_template` crashearía si se lo pasara sin el guard de
+        tipo (mismo fix aplicado en `strategy_logic.py`)."""
+        run = _FakeRun()
+        node = FakeNode(
+            config={"limit": '{{ $node["lim"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lim")],
+        )
+        state = _state(run=run, node_outputs={1: NodeExecutionResult(output=50)})
+        with patch("workflows.execution.nodes.database.get_recent_history", return_value=_sample_history_df()) as mock_history:
+            GetCandlesExecutor().execute(node, state)
+
+        self.assertEqual(mock_history.call_args.kwargs.get("limit"), 50)
+
+    def test_limit_fixed_mode_real_number_does_not_crash(self):
+        run = _FakeRun()
+        with patch("workflows.execution.nodes.database.get_recent_history", return_value=_sample_history_df()) as mock_history:
+            result = GetCandlesExecutor().execute(FakeNode(config={"limit": 50}), _state(run=run))
+
+        self.assertEqual(result.output["status"], "success")
+        self.assertEqual(mock_history.call_args.kwargs.get("limit"), 50)
+
+    def test_start_date_as_expression_resolves_from_another_node(self):
+        run = _FakeRun()
+        node = FakeNode(
+            config={"start_date": '{{ $node["start"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="start")],
+        )
+        state = _state(run=run, node_outputs={1: NodeExecutionResult(output="2023-06-01")})
+        with patch("workflows.execution.nodes.database.get_history", return_value=_sample_history_df()) as mock_history, \
+             patch("workflows.execution.nodes.database.get_recent_history") as mock_recent:
+            GetCandlesExecutor().execute(node, state)
+
+        mock_recent.assert_not_called()
+        self.assertEqual(mock_history.call_args.args[2], datetime(2023, 6, 1, tzinfo=UTC))
+
+    def test_end_date_unresolved_expression_falls_back_to_no_configured_end(self):
+        """Un token sin resolver (nodo desconectado) para `end_date` no debe
+        mostrarse crudo ni crashear -- `_resolve_template` degrada a `None`,
+        equivalente a no haber configurado `end_date` en absoluto (el clamp
+        al tick actual sigue aplicando igual, por otra vía)."""
+        run = _FakeRun()
+        node = FakeNode(config={"end_date": '{{ $node["missing"].json.value }}'})
+        with patch("workflows.execution.nodes.database.get_recent_history", return_value=_sample_history_df()) as mock_history:
+            result = GetCandlesExecutor().execute(node, _state(run=run))
+
+        self.assertEqual(result.output["status"], "success")
+        self.assertEqual(mock_history.call_args.kwargs.get("upto"), _FakeTick().open_time)
 
     def test_no_tick_end_date_still_clamps_to_real_now(self):
         """Without a tick, "now" for the look-ahead clamp becomes real

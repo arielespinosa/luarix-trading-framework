@@ -14,9 +14,23 @@ completo)."""
 import pandas as pd
 
 from workflows.execution.base import NodeExecutor
+from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.nodes._shared import upstream_value
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
+
+
+def _resolve_template(raw, node, state):
+    """Resuelve un token `{{ $node[...] }}` si `raw` es un string que lo
+    contiene -- `index` es `expression_toggle`, y en modo Fixed el widget
+    tipado escribe un número Python real (no un string), que debe pasar sin
+    tocar. Un token sin resolver degrada a `None`."""
+    if not isinstance(raw, str) or "{{" not in raw:
+        return raw
+    resolved = resolve_node_template(raw, node, state)
+    if isinstance(resolved, str) and "{{" in resolved:
+        return None
+    return resolved
 
 
 @register_executor
@@ -39,7 +53,15 @@ class ItemAtIndexExecutor(NodeExecutor):
                 "message": f"Expected a list/array upstream, got {type(upstream).__name__}",
             })
 
-        index = int(node.config.get("index", -1))
+        raw_index = _resolve_template(node.config.get("index", -1), node, state)
+        try:
+            index = int(raw_index)
+        except (TypeError, ValueError):
+            return NodeExecutionResult(output={
+                "status": "error",
+                "message": f"`index` ({raw_index!r}) is not a valid integer.",
+            })
+
         try:
             value = seq[index]
         except IndexError:

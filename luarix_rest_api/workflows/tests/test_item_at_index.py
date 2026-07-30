@@ -62,3 +62,40 @@ class ItemAtIndexExecutorTests(TestCase):
         result = ItemAtIndexExecutor().execute(FakeNode(), make_state())
         self.assertEqual(result.output["status"], "error")
         self.assertIn("NoneType", result.output["message"])
+
+    def test_index_as_expression_resolves_from_another_node(self):
+        """`index` ahora es `expression_toggle` -- un token
+        `{{ $node[...] }}` puede traer el índice desde otro nodo (ej. un
+        contador en `context_data` vía Get Variable)."""
+        node = FakeNode(
+            config={"index": '{{ $node["idx"].json.value }}'},
+            incoming_edges=[
+                FakeEdge(source_node_id=1, client_id="src"),
+                FakeEdge(source_node_id=2, client_id="idx"),
+            ],
+        )
+        state = make_state(node_outputs={
+            1: NodeExecutionResult(output=[10, 20, 30]),
+            2: NodeExecutionResult(output=1),
+        })
+
+        result = ItemAtIndexExecutor().execute(node, state)
+
+        self.assertEqual(result.output, {"status": "success", "value": 20, "index": 1, "length": 3})
+
+    def test_index_fixed_mode_real_number_does_not_crash(self):
+        node, state = _node_and_state([10, 20, 30], index=1)
+        result = ItemAtIndexExecutor().execute(node, state)
+        self.assertEqual(result.output["value"], 20)
+
+    def test_index_unresolved_expression_returns_curated_error_not_crash(self):
+        node = FakeNode(
+            config={"index": '{{ $node["missing"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="src")],
+        )
+        state = make_state(node_outputs={1: NodeExecutionResult(output=[10, 20, 30])})
+
+        result = ItemAtIndexExecutor().execute(node, state)
+
+        self.assertEqual(result.output["status"], "error")
+        self.assertIn("not a valid integer", result.output["message"])

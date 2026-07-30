@@ -19,7 +19,7 @@ from pandas_luarix._core.validation import (
     require_min_rows,
     validate_ohlc_columns,
 )
-from pandas_luarix._core.equal_levels import detect_equal_levels_atr_pivot, detect_equal_levels_pct_range
+from pandas_luarix._core.equal_levels import detect_equal_levels_atr_pivot, detect_equal_levels_price_proximity
 from pandas_luarix._core.order_blocks import build_order_blocks, mitigate_order_blocks
 from pandas_luarix._core.pivots import find_pivots
 from pandas_luarix._core.trend import track_structure_events
@@ -108,11 +108,22 @@ class SMCAccessor:
                 )
                 table = self._levels_table_from_groups(groups, price_col)
                 if not table.empty:
-                    sweep_offset = length if method is EqualLevelMethod.ATR_PIVOT else 0
+                    # `_levels_table_from_groups` guarda la posición de ORIGEN
+                    # del último miembro del grupo (no su confirmación) para
+                    # AMBOS métodos -- antes del rediseño de equal_high/low,
+                    # el método pct_range comparaba velas crudas sin retraso
+                    # de confirmación, así que `start_offset=0` tenía sentido
+                    # para ese caso. Ahora Price Proximity (mismo enum
+                    # pct_range) también opera sobre pivotes, con el mismo
+                    # retraso `length` que ATR Pivot -- este offset condicional
+                    # quedó desactualizado y generaba look-ahead bias: un
+                    # sweep podía reportarse usando un nivel que el propio
+                    # algoritmo todavía no había confirmado en ese momento.
+                    # Verificado con un caso aislado antes de este fix.
                     sweeps = detect_liquidity_sweeps(
                         df, table, level_price_col="level_price", origin_pos_col="origin_pos",
                         level_type="equal_high" if is_high else "equal_low",
-                        is_high=is_high, start_offset=sweep_offset,
+                        is_high=is_high, start_offset=length,
                         max_confirmation_bars=max_confirmation_bars,
                     )
                     if not sweeps.empty:
@@ -311,6 +322,7 @@ class SMCAccessor:
         tolerance_pct: float,
         include_mitigated: bool,
         is_high: bool,
+        search_window: int | None = None,
     ) -> list[pd.DataFrame]:
         method = EqualLevelMethod(method)
         check_positive_int("length", length)
@@ -319,23 +331,36 @@ class SMCAccessor:
         check_positive_float("tolerance_pct", tolerance_pct)
         df = self._df
         side = "high" if is_high else "low"
+        pivot_high, pivot_low = find_pivots(df["high"], df["low"], length)
+        pivot = pivot_high if is_high else pivot_low
 
         if method is EqualLevelMethod.ATR_PIVOT:
             require_min_rows(
                 df, max(length * 2 + 1, atr_period + 1), context=f"equal_{side}(method=atr_pivot)"
             )
-            pivot_high, pivot_low = find_pivots(df["high"], df["low"], length)
-            pivot = pivot_high if is_high else pivot_low
             groups = detect_equal_levels_atr_pivot(
                 df, pivot, length, atr_period=atr_period, equal_threshold=equal_threshold, is_high=is_high
             )
         else:
-            require_min_rows(df, 2, context=f"equal_{side}(method=pct_range)")
-            price = df["high"] if is_high else df["low"]
-            groups = detect_equal_levels_pct_range(df, price, tolerance_pct=tolerance_pct, is_high=is_high)
+            # El nombre histórico del enum (PCT_RANGE) quedó desactualizado --
+            # ya no compara velas crudas por pares, agrupa pivotes por
+            # cercanía de precio (ver `detect_equal_levels_price_proximity`).
+            require_min_rows(df, length * 2 + 1, context=f"equal_{side}(method=price_proximity)")
+            groups = detect_equal_levels_price_proximity(
+                df, pivot, length, tolerance_pct=tolerance_pct, search_window=search_window, is_high=is_high
+            )
 
         if not include_mitigated:
-            groups = [g for g in groups if not bool(g["mitigated"].iloc[0])]
+            # Se recorta por MIEMBRO, no por grupo entero: si de 3 niveles
+            # iguales el primero ya fue mitigado antes de que se formara el
+            # segundo, el grupo que sigue vigente es el de los otros dos, no
+            # "nada" -- ver `detect_equal_levels_price_proximity`.
+            trimmed = []
+            for g in groups:
+                kept = g[~g["mitigated"]]
+                if len(kept) >= 2:
+                    trimmed.append(kept)
+            groups = trimmed
         return groups
 
     def _groups_to_records(
@@ -367,13 +392,19 @@ class SMCAccessor:
         tolerance_pct: float = 0.003,
         include_mitigated: bool = False,
         as_records: bool = False,
+        search_window: int | None = None,
     ) -> list[pd.DataFrame] | list[dict]:
         """
         One DataFrame per matched equal-high group, or (if `as_records=True`)
         a list of dicts with keys: first_index, second_index, price, bullish,
-        first_time, second_time, c1, c2.
+        first_time, second_time, c1, c2. `search_window` only applies to
+        `method="pct_range"` (see `detect_equal_levels_price_proximity`) --
+        `None` (default) searches the entire available history.
         """
-        groups = self._equal_side(length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated, True)
+        groups = self._equal_side(
+            length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated, True,
+            search_window=search_window,
+        )
         return self._groups_to_records(groups, True) if as_records else groups
 
     def equal_low(
@@ -385,9 +416,13 @@ class SMCAccessor:
         tolerance_pct: float = 0.003,
         include_mitigated: bool = False,
         as_records: bool = False,
+        search_window: int | None = None,
     ) -> list[pd.DataFrame] | list[dict]:
         """Symmetric to `equal_high`, bearish tolerance direction."""
-        groups = self._equal_side(length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated, False)
+        groups = self._equal_side(
+            length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated, False,
+            search_window=search_window,
+        )
         return self._groups_to_records(groups, False) if as_records else groups
 
     def equal_high_low(
@@ -398,10 +433,17 @@ class SMCAccessor:
         atr_period: int = 200,
         tolerance_pct: float = 0.003,
         include_mitigated: bool = False,
+        search_window: int | None = None,
     ) -> tuple[list[pd.DataFrame], list[pd.DataFrame]]:
         return (
-            self.equal_high(length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated),
-            self.equal_low(length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated),
+            self.equal_high(
+                length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated,
+                search_window=search_window,
+            ),
+            self.equal_low(
+                length, method, equal_threshold, atr_period, tolerance_pct, include_mitigated,
+                search_window=search_window,
+            ),
         )
 
     # ---- BOS / CHoCH ----

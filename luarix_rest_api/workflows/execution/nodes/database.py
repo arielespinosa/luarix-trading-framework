@@ -17,6 +17,7 @@ import pandas as pd
 
 from marketdata.services import bulk_upsert_candles, get_history, get_recent_history
 from workflows.execution.base import NodeExecutor
+from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.nodes._shared import (
     dataframe_from_candle_records,
     records,
@@ -25,6 +26,21 @@ from workflows.execution.nodes._shared import (
 )
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
+
+
+def _resolve_template(raw, node, state):
+    """Resuelve un token `{{ $node[...] }}` si `raw` es un string que lo
+    contiene -- usado por todo param `expression_toggle` de este módulo. Un
+    valor NO-string (ej. `limit` como número real, escrito por el widget
+    tipado en modo Fixed) pasa sin tocar. Un token que no resuelve (nodo
+    desconectado) degrada a `None` en vez de devolver el texto crudo
+    `{{ ... }}` (mismo criterio que `flow_control.py`/`strategy_logic.py`)."""
+    if not isinstance(raw, str) or "{{" not in raw:
+        return raw
+    resolved = resolve_node_template(raw, node, state)
+    if isinstance(resolved, str) and "{{" in resolved:
+        return None
+    return resolved
 
 # Único tipo que alimenta el modo de guardado en bloque de `SaveCandleExecutor`
 # -- deliberadamente NO incluye "on-candle": su unidad natural para guardar ya
@@ -124,7 +140,7 @@ class GetCandlesExecutor(NodeExecutor):
             # del grupo Database Operations. `"4h"` no es arbitrario: es el
             # mismo default que `node_execution.py::_resolve_trigger_market_data`
             # ya usa para el mismo tipo de hueco.
-            symbol = node.config.get("symbol") or (tick.symbol if tick else None)
+            symbol = _resolve_template(node.config.get("symbol"), node, state) or (tick.symbol if tick else None)
             if not symbol:
                 raise ValueError(
                     "No symbol configured and no trigger tick available in this pass -- "
@@ -135,10 +151,10 @@ class GetCandlesExecutor(NodeExecutor):
             # `limit` presente pero vacío (`""`, ej. un campo de número
             # vaciado en el frontend) también caiga al default, en vez de
             # que `int("")` explote.
-            limit = int(node.config.get("limit") or 500)
+            limit = int(_resolve_template(node.config.get("limit"), node, state) or 500)
             broker_override = node.config.get("broker")
-            start_date_str = node.config.get("start_date")
-            end_date_str = node.config.get("end_date")
+            start_date_str = _resolve_template(node.config.get("start_date"), node, state)
+            end_date_str = _resolve_template(node.config.get("end_date"), node, state)
             provider = broker_override.lower() if broker_override else resolve_data_provider(state)
 
             # `end_date` NUNCA puede superar la vela actual, sin importar lo

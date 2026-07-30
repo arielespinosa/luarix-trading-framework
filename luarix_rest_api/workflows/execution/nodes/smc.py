@@ -1,11 +1,92 @@
 import pandas_luarix  # noqa: F401  (import registra el accessor df.smc)
 
+from pandas_luarix._core.enums import EqualLevelMethod
 from workflows.execution.base import NodeExecutor
 from workflows.execution.nodes._shared import filter_recent, groups_near_price, recent_cutoff
 from workflows.execution.nodes._shared import records as _records
 from workflows.execution.nodes._shared import resolve_df
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
+
+# Sub-nodo "Algorithm" conectado (n8n-style, requerido, mismo patrón que
+# Demand Zone -> "Origin") -> qué método del accessor corre. Extensibilidad
+# a futuro: un tercer/cuarto tipo de sub-nodo se agrega acá + un nuevo
+# método/branch en pandas_luarix, sin tocar el executor de equal-high/low.
+_ALGORITHM_TYPE_TO_METHOD = {
+    "equal-level-atr-pivot": EqualLevelMethod.ATR_PIVOT,
+    # El nombre del enum (PCT_RANGE) quedó desactualizado -- el algoritmo de
+    # atrás ya no es un rango porcentual ingenuo, ver
+    # pandas_luarix/_core/equal_levels.py::detect_equal_levels_price_proximity.
+    "equal-level-price-proximity": EqualLevelMethod.PCT_RANGE,
+}
+
+
+def _connected_algorithm_subnode(node):
+    edge = node.incoming_edges.filter(target_port="algorithm").select_related("source_node__type").first()
+    if edge is None or edge.source_node.type.node_kind != "subnode":
+        return None
+    return edge.source_node
+
+
+def _safe_int(raw, default: int | None) -> int | None:
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(raw, default: float) -> float:
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def _equal_side_groups(node, state: ExecutionState, is_high: bool) -> list:
+    """Corre el algoritmo de equal-high/low que decida el sub-nodo
+    "Algorithm" conectado -- cada tipo trae sus propios parámetros en su
+    propio `.config`, leídos acá directamente (mismo patrón que
+    `zones.py::DemandZoneExecutor` lee su sub-nodo "Origin").
+
+    Lista vacía (nunca crashea) para: sin sub-nodo conectado o de tipo no
+    reconocido (el validador ya exige uno antes de LIVE -- `is_subnode_slot`
+    + `required` en el catálogo -- esto es solo la guarda de un draft/
+    Execute sin desplegar), sin velas disponibles (`resolve_df` -> `None`),
+    o historia insuficiente para el `lookback`/`atr_period` pedidos
+    (`ValueError` de la librería)."""
+    subnode = _connected_algorithm_subnode(node)
+    if subnode is None:
+        return []
+    method = _ALGORITHM_TYPE_TO_METHOD.get(subnode.type_id)
+    if method is None:
+        return []
+
+    df = resolve_df(node, state)
+    if df is None:
+        return []
+
+    cfg = subnode.config
+    default_lookback = 3 if method is EqualLevelMethod.ATR_PIVOT else 5
+    lookback = max(1, _safe_int(cfg.get("lookback") or default_lookback, default_lookback))
+    include_mitigated = bool(node.config.get("include_mitigated", False))
+
+    kwargs = {"length": lookback, "method": method, "include_mitigated": include_mitigated}
+    if method is EqualLevelMethod.ATR_PIVOT:
+        kwargs["atr_period"] = max(1, _safe_int(cfg.get("atr_period") or 200, 200))
+        kwargs["equal_threshold"] = max(1e-9, _safe_float(cfg.get("equal_threshold") or 0.1, 0.1))
+    else:
+        tolerance_pct = max(1e-9, _safe_float(cfg.get("tolerance_pct") or 0.3, 0.3))
+        kwargs["tolerance_pct"] = tolerance_pct / 100
+        raw_window = cfg.get("search_window")
+        # Vacío (o no numérico) = sin ventana = busca en todo el histórico
+        # disponible, no un default arbitrario -- ver el param en el catálogo.
+        kwargs["search_window"] = None if raw_window in (None, "") else _safe_int(raw_window, None)
+
+    method_fn = df.smc.equal_high if is_high else df.smc.equal_low
+    try:
+        return method_fn(**kwargs)
+    except ValueError:
+        return []
 
 
 @register_executor
@@ -18,10 +99,9 @@ class EqualHighExecutor(NodeExecutor):
         # máximos iguales es liquidez que sigue ahí hasta que alguien la
         # barre, no un evento que caduca -- y cuanto más antiguo sin barrer,
         # más liquidez acumulada, o sea MÁS relevante. Lo que sí lo invalida
-        # es la mitigación, y de eso ya se encarga `include_mitigated=False`
-        # (default del accessor): descarta los grupos cuyo nivel ya fue
-        # perforado por un cierre posterior (`_is_mitigated_after`).
-        groups = resolve_df(node, state).smc.equal_high()
+        # es la mitigación (`include_mitigated`, ahora un param real del
+        # nodo -- ver `_equal_side_groups`).
+        groups = _equal_side_groups(node, state, is_high=True)
         # `groups` entero -> el chart (vía indicator_persistence), para que se
         # sigan dibujando todos los niveles. Solo el `output` -- lo que puntúa
         # en el Weighted Score -- se recorta a la liquidez cercana al precio.
@@ -41,7 +121,7 @@ class EqualLowExecutor(NodeExecutor):
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         # Sin filtro de recencia y con filtro de cercanía al precio — mismo
         # criterio que EqualHighExecutor, sobre la columna `low`.
-        groups = resolve_df(node, state).smc.equal_low()
+        groups = _equal_side_groups(node, state, is_high=False)
         output = [
             record
             for group in groups_near_price(groups, "low", state, node)
@@ -65,22 +145,52 @@ def _with_mid(recs: list[dict]) -> list[dict]:
     return recs
 
 
+def _order_block_df(node, state: ExecutionState, is_bullish: bool):
+    """Corre `smc.bullish_order_block`/`bearish_order_block` con los 7
+    parámetros reales del algoritmo (antes 2 los leía el executor sin que
+    el catálogo los declarara, y los otros 5 ni siquiera se pasaban) --
+    mismo patrón de guarda de crash que el resto del grupo: sin velas
+    disponibles o historia insuficiente, ninguna zona detectada es la
+    respuesta correcta, no un error."""
+    df = resolve_df(node, state)
+    if df is None:
+        return None
+    cfg = node.config
+    length = max(1, _safe_int(cfg.get("lookback") or 50, 50))
+    atr_period = max(1, _safe_int(cfg.get("atr_period") or 200, 200))
+    high_vol_multiplier = max(1e-9, _safe_float(cfg.get("high_vol_multiplier") or 2.0, 2.0))
+    volatility_method = cfg.get("volatility_method") or "atr"
+    ob_mitigation = cfg.get("ob_mitigation") or "high_low"
+    confluence_filter = bool(cfg.get("confluence_filter", False))
+    include_mitigated = bool(cfg.get("include_mitigated", False))
+
+    method_fn = df.smc.bullish_order_block if is_bullish else df.smc.bearish_order_block
+    try:
+        return method_fn(
+            length=length, atr_period=atr_period, high_vol_multiplier=high_vol_multiplier,
+            volatility_method=volatility_method, ob_mitigation=ob_mitigation,
+            confluence_filter=confluence_filter, include_mitigated=include_mitigated,
+        )
+    except ValueError:
+        return None
+
+
 @register_executor
 class BullishOrderBlockExecutor(NodeExecutor):
     type_key = "bullish-ob"
     context_key = "order_blocks"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = int(node.config.get("lookback", 50))
-        atr_period = int(node.config.get("atr_period", 200))
         # SIN filtro de recencia, a diferencia de los detectores de eventos
         # (divergencias / liquidity sweep): un Order Block no es un evento que
         # caduca, es una zona que sigue vigente hasta que el precio la mitiga.
         # Preguntar "¿se formó en las últimas N velas?" descartaría zonas
         # perfectamente operables solo por ser antiguas. El criterio correcto
-        # es "¿sigue activa?", y de eso ya se encarga `include_mitigated=False`
-        # (default del accessor): los mitigados nunca llegan acá.
-        df = resolve_df(node, state).smc.bullish_order_block(length=length, atr_period=atr_period)
+        # es "¿sigue activa?", y de eso ya se encarga `Include Mitigated`
+        # (default false, ver `_order_block_df`): los mitigados no llegan acá.
+        df = _order_block_df(node, state, is_bullish=True)
+        if df is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
         return NodeExecutionResult(output=_with_mid(_records(df)), context_key=self.context_key)
 
 
@@ -90,10 +200,10 @@ class BearishOrderBlockExecutor(NodeExecutor):
     context_key = "order_blocks"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = int(node.config.get("lookback", 50))
-        atr_period = int(node.config.get("atr_period", 200))
         # Sin filtro de recencia — mismo motivo que en BullishOrderBlockExecutor.
-        df = resolve_df(node, state).smc.bearish_order_block(length=length, atr_period=atr_period)
+        df = _order_block_df(node, state, is_bullish=False)
+        if df is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
         return NodeExecutionResult(output=_with_mid(_records(df)), context_key=self.context_key)
 
 
@@ -152,14 +262,35 @@ class SwingLowExecutor(NodeExecutor):
         return NodeExecutionResult(output=_records(df), context_key=self.context_key)
 
 
+def _bos_choch_df(node, state: ExecutionState):
+    """Corre `smc.bos_choch` una vez, compartido por `BosExecutor`/
+    `ChochExecutor` -- cada uno filtra por su propio `structure_type` sobre
+    el mismo resultado.
+
+    Guarda de crash (mismo patrón que swing-high/low/equal-high/low): sin
+    velas disponibles (`resolve_df` -> `None`) o historia insuficiente para
+    el `lookback` pedido (`ValueError` de `require_min_rows`), "ningún
+    evento" es la respuesta correcta, no un error."""
+    df = resolve_df(node, state)
+    if df is None:
+        return None
+    length = max(1, _safe_int(node.config.get("lookback") or 50, 50))
+    confluence_filter = bool(node.config.get("confluence_filter", False))
+    try:
+        return df.smc.bos_choch(length=length, confluence_filter=confluence_filter)
+    except ValueError:
+        return None
+
+
 @register_executor
 class BosExecutor(NodeExecutor):
     type_key = "bos"
     context_key = "structure_events"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = int(node.config.get("lookback", 50))
-        df = resolve_df(node, state).smc.bos_choch(length=length)
+        df = _bos_choch_df(node, state)
+        if df is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
         return NodeExecutionResult(output=_records(df[df["structure_type"] == "BOS"]), context_key=self.context_key)
 
 
@@ -169,8 +300,9 @@ class ChochExecutor(NodeExecutor):
     context_key = "structure_events"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = int(node.config.get("lookback", 50))
-        df = resolve_df(node, state).smc.bos_choch(length=length)
+        df = _bos_choch_df(node, state)
+        if df is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
         return NodeExecutionResult(output=_records(df[df["structure_type"] == "CHOCH"]), context_key=self.context_key)
 
 
@@ -181,11 +313,49 @@ class LiquiditySweepExecutor(NodeExecutor):
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         source = resolve_df(node, state)
-        df = source.smc.liquidity_sweep()
+        if source is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
+
+        cfg = node.config
+        length = max(1, _safe_int(cfg.get("lookback") or 50, 50))
+        levels = cfg.get("levels") or "swings"
+        method = cfg.get("method") or "atr_pivot"
+        equal_threshold = max(1e-9, _safe_float(cfg.get("equal_threshold") or 0.1, 0.1))
+        atr_period = max(1, _safe_int(cfg.get("atr_period") or 200, 200))
+        tolerance_pct = max(1e-9, _safe_float(cfg.get("tolerance_pct") or 0.3, 0.3)) / 100
+        max_confirmation_bars = max(1, _safe_int(cfg.get("max_confirmation_bars") or 50, 50))
+
+        try:
+            df = source.smc.liquidity_sweep(
+                length=length, levels=levels, method=method, equal_threshold=equal_threshold,
+                atr_period=atr_period, tolerance_pct=tolerance_pct, max_confirmation_bars=max_confirmation_bars,
+            )
+        except ValueError:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
+
         return NodeExecutionResult(
             output=_records(filter_recent(df, recent_cutoff(source, node))),
             context_key=self.context_key,
         )
+
+
+def _fair_value_gaps_df(node, state: ExecutionState):
+    """Corre `smc.fair_value_gaps` con los 3 parámetros reales (antes
+    ninguno se pasaba -- 100% hardcodeados/invisibles) y el mismo guard de
+    crash que el resto del grupo."""
+    df = resolve_df(node, state)
+    if df is None:
+        return None
+    cfg = node.config
+    min_gap_atr_multiple = max(0.0, _safe_float(cfg.get("min_gap_atr_multiple") or 0.0, 0.0))
+    atr_period = max(1, _safe_int(cfg.get("atr_period") or 200, 200))
+    include_filled = bool(cfg.get("include_filled", False))
+    try:
+        return df.smc.fair_value_gaps(
+            min_gap_atr_multiple=min_gap_atr_multiple, atr_period=atr_period, include_filled=include_filled,
+        )
+    except ValueError:
+        return None
 
 
 @register_executor
@@ -194,7 +364,9 @@ class FvgBullishExecutor(NodeExecutor):
     context_key = "fair_value_gaps"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = resolve_df(node, state).smc.fair_value_gaps()
+        df = _fair_value_gaps_df(node, state)
+        if df is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
         return NodeExecutionResult(output=_records(df[df["direction"] == 1]), context_key=self.context_key)
 
 
@@ -204,5 +376,7 @@ class FvgBearishExecutor(NodeExecutor):
     context_key = "fair_value_gaps"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        df = resolve_df(node, state).smc.fair_value_gaps()
+        df = _fair_value_gaps_df(node, state)
+        if df is None:
+            return NodeExecutionResult(output=[], context_key=self.context_key)
         return NodeExecutionResult(output=_records(df[df["direction"] == -1]), context_key=self.context_key)

@@ -57,6 +57,23 @@ def resolve_row_value(raw_value, node, state: ExecutionState):
     return upstream_value(node, state)
 
 
+def _resolve_bool(raw, node, state, default: bool) -> bool:
+    """Para `write_context` (`switch` + `expression_toggle`) -- en modo Fixed
+    el widget escribe un booleano real (pasa sin tocar), en modo Expression
+    un token `{{ $node[...] }}`. Un token sin resolver degrada al default,
+    mismo criterio que `flow_control.py::_resolve_bool`."""
+    if isinstance(raw, str) and "{{" in raw:
+        resolved = resolve_node_template(raw, node, state)
+        if isinstance(resolved, bool):
+            return resolved
+        if isinstance(resolved, str):
+            return resolved.strip().lower() == "true" if "{{" not in resolved else default
+        return default
+    if isinstance(raw, bool):
+        return raw
+    return default
+
+
 def coerce_value(value, vartype: str | None):
     """Cast a resolved row value to the declared vartype (string/int/float/bool).
     No-op (returns value as-is) when vartype is None, empty, or "string".
@@ -123,7 +140,7 @@ class SetVariableExecutor(NodeExecutor):
     type_key = "set-variable"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        write_context = node.config.get("write_context", True)
+        write_context = _resolve_bool(node.config.get("write_context", True), node, state, default=True)
 
         if rows_configured(node, "variables"):
             rows = parse_rows(node.config.get("variables"))

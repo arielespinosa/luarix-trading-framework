@@ -151,7 +151,20 @@ class StopWorkflowExecutor(NodeExecutor):
     type_key = "stop-workflow"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        reason = (node.config or {}).get("reason") or "Workflow halted by Stop Workflow node."
+        raw_reason = (node.config or {}).get("reason") or ""
+        # `expression_toggle` param -- puede traer un token
+        # `{{ $node["id"].json.key }}` referenciando el output de otro nodo
+        # (ej. el motivo de un Numeric Threshold), no solo texto fijo. Un
+        # token que no resuelve (nodo desconectado/removido) degrada al
+        # mensaje default en vez de mostrar el texto crudo `{{ ... }}` en el
+        # log -- ningún otro campo `expression_toggle` del catálogo expone su
+        # token sin resolver al usuario final tampoco (`numeric-threshold`
+        # cae a 0.0 vía `_safe_float`, acá no hay coerción numérica que haga
+        # ese trabajo gratis, así que se chequea a mano).
+        if isinstance(raw_reason, str) and "{{" in raw_reason:
+            resolved = resolve_node_template(raw_reason, node, state)
+            raw_reason = "" if isinstance(resolved, str) and "{{" in resolved else resolved
+        reason = str(raw_reason) if raw_reason else "Workflow halted by Stop Workflow node."
         raise WorkflowHalt(reason)
 
 
@@ -166,6 +179,16 @@ def _config_bool(value, default: bool = False) -> bool:
     if isinstance(value, str):
         return value.strip().lower() == "true"
     return default
+
+
+def _resolve_bool(raw, node, state, default: bool = False) -> bool:
+    """Igual que `_config_bool`, pero primero resuelve un token
+    `{{ $node["id"].json.key }}` si lo hay -- para params `switch` con
+    `expression_toggle` (ej. `merge.include_stale`), que en modo Expresión
+    guardan el token como string en vez del booleano real."""
+    if isinstance(raw, str) and "{{" in raw:
+        raw = resolve_node_template(raw, node, state)
+    return _config_bool(raw, default)
 
 
 @register_executor
@@ -191,7 +214,7 @@ class MergeExecutor(NodeExecutor):
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         config = node.config or {}
-        include_stale = _config_bool(config.get("include_stale"), default=False)
+        include_stale = _resolve_bool(config.get("include_stale"), node, state, default=False)
 
         values = []
         # Orden estable A -> B -> C por `target_port`, no el orden de

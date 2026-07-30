@@ -218,6 +218,32 @@ class StopWorkflowExecutorTests(TestCase):
 
         self.assertEqual(str(ctx.exception), "Max daily drawdown reached")
 
+    def test_reason_as_expression_resolves_from_another_node(self):
+        """`reason` ahora es `expression_toggle` -- confirma que un token
+        `{{ $node[...] }}` referenciando el output de otro nodo (ej. un
+        Numeric Threshold que arma el mensaje) se resuelve de verdad."""
+        node = FakeNode(
+            config={"reason": '{{ $node["risk_gate"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="risk_gate")],
+        )
+        state = _state_with_upstream(1, "Max drawdown reached upstream")
+
+        with self.assertRaises(WorkflowHalt) as ctx:
+            StopWorkflowExecutor().execute(node, state)
+
+        self.assertEqual(str(ctx.exception), "Max drawdown reached upstream")
+
+    def test_reason_unresolved_expression_falls_back_to_default_message(self):
+        """Un token que no resuelve (nodo desconectado) no debe mostrar el
+        texto crudo `{{ ... }}` como motivo del halt -- cae al mensaje
+        default, igual que `reason` vacío."""
+        node = FakeNode(config={"reason": '{{ $node["missing"].json.value }}'})
+
+        with self.assertRaises(WorkflowHalt) as ctx:
+            StopWorkflowExecutor().execute(node, make_state())
+
+        self.assertEqual(str(ctx.exception), "Workflow halted by Stop Workflow node.")
+
 
 class StopWorkflowEngineIntegrationTests(DjangoTestCase):
     """`django.test.TestCase` con DB real -- `WorkflowEngine.execute()` hace
@@ -364,6 +390,41 @@ class MergeExecutorTests(TestCase):
         result = MergeExecutor().execute(node, state)
 
         self.assertEqual(result.output, [])
+
+    def test_include_stale_as_expression_resolves_from_another_node(self):
+        """`include_stale` ahora es `expression_toggle` -- un token
+        `{{ $node[...] }}` que resuelve a un booleano real (no un string
+        "true"/"false") debe seguir funcionando vía `_config_bool`. La
+        referencia ("flag") necesariamente es TAMBIÉN una arista de entrada
+        (la resolución de tokens está scoped a las aristas del propio nodo),
+        así que su valor fresco entra al merge igual que cualquier otra rama
+        -- de ahí que el resultado tenga ambos valores, no solo el de "a"."""
+        node = FakeNode(
+            config={"include_stale": '{{ $node["flag"].json.value }}'},
+            incoming_edges=[
+                FakeEdge(source_node_id=1, client_id="flag", target_port="flag"),
+                FakeEdge(source_node_id=2, client_id="a", target_port="a"),
+            ],
+        )
+        state = self._state({
+            1: NodeExecutionResult(output=True, produced_at=self.PASS_TIME),
+            2: NodeExecutionResult(output="stale", produced_at=self.OLD_TIME),
+        })
+
+        result = MergeExecutor().execute(node, state)
+
+        self.assertEqual(result.output, ["stale", True])  # "a" < "flag": stale (opted back in) then the fresh flag
+
+    def test_include_stale_unresolved_expression_falls_back_to_false_not_crash(self):
+        node = FakeNode(
+            config={"include_stale": '{{ $node["missing"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="a", target_port="a")],
+        )
+        state = self._state({1: NodeExecutionResult(output="stale", produced_at=self.OLD_TIME)})
+
+        result = MergeExecutor().execute(node, state)
+
+        self.assertEqual(result.output, [])  # unresolved token -> include_stale falls back to False
 
     def test_output_order_follows_target_port_not_edge_insertion_order(self):
         """Edges are added C, then A, then B -- output must still be

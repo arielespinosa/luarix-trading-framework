@@ -34,6 +34,39 @@ class SetVariableExecutorTests(TestCase):
         self.assertEqual(result.output, 73)
         self.assertNotIn("variables", state.run.context_data)
 
+    def test_write_context_as_expression_resolves_from_another_node(self):
+        """`write_context` ahora es `expression_toggle` -- un token
+        `{{ $node[...] }}` que resuelve a un booleano real (no un string
+        "true"/"false") debe interpretarse correctamente."""
+        node = FakeNode(
+            config={"name": "score", "write_context": '{{ $node["flag"].json.value }}'},
+            incoming_edges=[
+                FakeEdge(source_node_id=1, client_id="upstream"),
+                FakeEdge(source_node_id=2, client_id="flag"),
+            ],
+        )
+        state = make_state(node_outputs={
+            1: NodeExecutionResult(output=73),
+            2: NodeExecutionResult(output=False),
+        })
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, 73)
+        self.assertNotIn("variables", state.run.context_data)
+
+    def test_write_context_unresolved_expression_falls_back_to_default_true(self):
+        node = FakeNode(
+            config={"name": "score", "write_context": '{{ $node["missing"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="upstream")],
+        )
+        state = make_state(node_outputs={1: NodeExecutionResult(output=73)})
+
+        result = SetVariableExecutor().execute(node, state)
+
+        self.assertEqual(result.output, 73)
+        self.assertEqual(state.run.context_data["variables"]["score"], 73)  # default True -- unresolved
+
     def test_blank_value_falls_back_to_upstream_passthrough(self):
         node = FakeNode(
             config={"name": "myOb", "value": ""},

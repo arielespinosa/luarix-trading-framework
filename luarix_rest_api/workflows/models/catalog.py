@@ -94,7 +94,15 @@ class NodeDefinition(models.Model):
     # (schema-first branch) and the Strategy Context tab's schema-preview
     # rows for a not-yet-run `set-variable`.
     outputs = models.JSONField(default=list, blank=True)
-    params = models.JSONField(default=list, blank=True)  # [{key, label, type, default, options?, hint?, unit?}]
+    params = models.JSONField(default=list, blank=True)  # [{key, label, type, default, options?, hint?, unit?, expression_toggle?}]
+    # `expression_toggle: true` -- this param's frontend widget (picked from
+    # `type` as usual: switch/date/datetime/number/text) gets wrapped with a
+    # Fixed/Expression toggle (see `ParamField` in
+    # `node-properties-dialog.tsx`, frontend repo). The corresponding
+    # executor must resolve the value via `resolve_node_template` before
+    # coercing it (same pattern as `numeric-threshold.threshold`) -- never
+    # set on a `"select"` param (predefined/closed choice, no "reference
+    # another node" escape hatch makes sense there).
     dynamic_inputs = models.BooleanField(null=True, blank=True)  # override de canAddInputs(); None = sin override
     is_executable = models.BooleanField(default=False)  # True solo si hay un NodeExecutor real registrado (ver
     # workflows/execution/registry.py y management command check_node_catalog_consistency) — el resto del catálogo
