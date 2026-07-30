@@ -150,6 +150,8 @@ class BinanceBroker(Broker):
                   quedó en estado NEW (pendiente de ejecución, como una LIMIT no ejecutada).
         """
         self._validate_pre_trade(order)
+        if order.market == "futures":
+            return self._place_futures_order(order)
         filters = self._get_symbol_filters(order.symbol)
         payload = self._build_order_payload(order, filters)
 
@@ -546,6 +548,114 @@ class BinanceBroker(Broker):
             payload["timeInForce"] = order.time_in_force.value if order.time_in_force else "GTC"
 
         return payload
+
+    # ─────────────────────────────────────────────
+    # Futuros (USDT-M)
+    # ─────────────────────────────────────────────
+    #
+    # Hasta ahora este broker NO tenía camino de futuros en absoluto:
+    # `place_order` llamaba siempre a `create_order` (el endpoint de SPOT de
+    # python-binance) y `_build_order_payload` ni miraba `order.market`. O sea
+    # que un grafo con el sub-nodo Binance puesto en "futures" colocaba en
+    # SPOT, en silencio -- el mismo activo, otro mercado, otro apalancamiento
+    # y otro saldo. Ver `docs/plans/bugs.md`.
+    #
+    # ⚠ NO PROBADO CONTRA LA API REAL: la cuenta disponible tiene restricción
+    # geográfica sobre los endpoints de futuros de Binance. La forma de las
+    # llamadas sale de la documentación de USDT-M Futures y de la firma de
+    # `python-binance`; hay que validarla contra la API antes de operar con
+    # dinero. Los nombres son deliberadamente los de la API (`futures_*`,
+    # `reduceOnly`, `closePosition`) para que el contraste sea directo.
+
+    def _futures_symbol_filters(self, symbol: str) -> SymbolFilters:
+        """Precisión del símbolo en el mercado de FUTUROS.
+
+        No se puede reusar `_get_symbol_filters`: lee de `get_exchange_info()`
+        (spot), y un mismo par tiene `stepSize`/`tickSize` distintos en
+        futuros. Usar los de spot es exactamente el tipo de error que Binance
+        rechaza con un -1111 (precisión) y que sería un misterio en el log."""
+        info = self._client().futures_exchange_info()
+        for entry in info.get("symbols", []):
+            if entry.get("symbol") != symbol:
+                continue
+            filters = SymbolFilters()
+            for f in entry.get("filters", []):
+                filter_type = f.get("filterType", "")
+                if filter_type == "LOT_SIZE":
+                    # Como STRING, igual que el camino de spot: `_round_to_step`
+                    # hace aritmética con `Decimal` para no arrastrar el error
+                    # de punto flotante, y un float acá lo tiraría por tierra.
+                    filters.step_size = f.get("stepSize", "1")
+                elif filter_type == "PRICE_FILTER":
+                    filters.tick_size = f.get("tickSize", "0.01")
+                elif filter_type in ("MIN_NOTIONAL", "NOTIONAL"):
+                    filters.min_notional = float(f.get("notional") or f.get("minNotional") or 0)
+            return filters
+        raise ValueError(f"'{symbol}' no existe en el mercado de futuros de Binance.")
+
+    def _place_futures_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        """Entrada en USDT-M Futures, con su TP y su SL si vienen pedidos.
+
+        A diferencia de Bitunix, Binance **no** admite adjuntar el TP/SL
+        dentro de la orden de entrada: son órdenes propias
+        (`TAKE_PROFIT_MARKET` / `STOP_MARKET`) que se mandan después. Se
+        colocan con `closePosition=true`, que cierra la posición ENTERA al
+        dispararse y hace innecesario repetir la cantidad -- y, sobre todo,
+        no puede abrir nada por sí misma, que es la garantía que faltaba en
+        el equivalente de Bitunix.
+
+        Si el TP/SL fallan, la entrada YA está colocada: se propaga el error
+        (quien llama tiene que enterarse de que la posición quedó sin
+        proteger) pero el `OrderAck` de la entrada no se pierde en el camino
+        -- va en el mensaje de la excepción."""
+        filters = self._futures_symbol_filters(order.symbol)
+        quantity = _round_to_step(order.quantity, filters.step_size)
+        if quantity <= 0:
+            raise ValueError(f"Rounded quantity is 0 for {order.symbol} (step_size={filters.step_size})")
+
+        payload = {
+            "symbol": order.symbol,
+            "side": order.side.value,
+            "type": order.order_type.value,
+            "quantity": quantity,
+            "newClientOrderId": order.client_order_id,
+        }
+        if order.order_type == OrderType.LIMIT:
+            if order.price is None:
+                raise ValueError("Limit orders require price")
+            payload["price"] = _round_to_step(order.price, filters.tick_size)
+            payload["timeInForce"] = order.time_in_force.value if order.time_in_force else "GTC"
+        if order.reduce_only:
+            # Una SALIDA nunca debe poder abrir posición. En modo cobertura
+            # Binance exige `positionSide` en vez de `reduceOnly`; se deja
+            # anotado porque este broker todavía no lee el modo de la cuenta.
+            payload["reduceOnly"] = "true"
+
+        raw = self._client().futures_create_order(**payload)
+        entry_id = str(raw.get("orderId", ""))
+        ack = OrderAck(
+            exchange_order_id=entry_id,
+            client_order_id=order.client_order_id,
+            symbol=order.symbol,
+            side=order.side,
+            status=OrderStatus.NEW,
+            raw=raw if isinstance(raw, dict) else {},
+        )
+
+        exit_side = Side.SELL if order.side == Side.BUY else Side.BUY
+        for level, order_type in ((order.tp_price, "TAKE_PROFIT_MARKET"),
+                                  (order.sl_price, "STOP_MARKET")):
+            if level is None:
+                continue
+            self._client().futures_create_order(
+                symbol=order.symbol,
+                side=exit_side.value,
+                type=order_type,
+                stopPrice=_round_to_step(level, filters.tick_size),
+                closePosition="true",
+                timeInForce="GTE_GTC",
+            )
+        return ack, []
 
     def _build_oco_payload(
         self,

@@ -82,7 +82,54 @@ def _capture_structure_refs(node, state: ExecutionState, is_buy: bool) -> dict:
     return refs
 
 
-def _build_exit_plan(node, state: ExecutionState, direction: int, cfg: dict | None = None) -> dict:
+_ORDER_NODE_TYPES = ("limit-order", "market-order")
+
+
+def _upstream_order_side(node, state: ExecutionState) -> str | None:
+    """El lado ("BUY"/"SELL") de la orden a la que protege este TP/SL, leído
+    de la orden que REALMENTE se colocó en esta pasada.
+
+    Existe porque `resolve_trade_side(state)` responde a nivel de PASADA, no
+    de rama: sin ningún `entry-condition` en el grafo cae a `strategy.side`,
+    que es estático. En un grafo con dos ramas mutuamente excluyentes armadas
+    con nodos `if` -- el patrón normal -- eso significa que el TP/SL de la
+    rama CORTA se calculaba como si fuera larga: con la estrategia en BUY y
+    una entrada SELL a 45.30, el take-profit salía a 45.53 (POR ENCIMA de la
+    entrada, o sea en pérdida) y el stop-loss a 44.85 (por debajo, donde
+    debería estar el objetivo). Los dos exactamente al revés. Ver
+    `docs/plans/bugs.md`.
+
+    Se recorren las aristas de ENTRADA en anchura porque el cableado normal
+    encadena `limit-order -> take-profit -> stop-loss`: el stop-loss llega a
+    su orden a dos saltos, pasando por el take-profit.
+
+    `None` = no hay ningún nodo de orden corriente arriba (un TP/SL suelto,
+    o colgado de algo que no es una orden); quien llama decide el fallback."""
+    seen = set()
+    frontier = [node]
+    while frontier:
+        current = frontier.pop(0)
+        for edge in current.incoming_edges.select_related("source_node").all():
+            source = edge.source_node
+            if source.pk in seen:
+                continue
+            seen.add(source.pk)
+            if source.type_id in _ORDER_NODE_TYPES:
+                result = state.node_outputs.get(source.pk)
+                # Solo sirve una orden que de verdad se colocó en ESTA pasada:
+                # su `output` es el dict con el `side` resuelto. Una rama
+                # podada por un `if` deja `output=None` y no dice nada del
+                # lado -- se sigue buscando por si hay otra orden conectada.
+                if result is not None and isinstance(result.output, dict):
+                    side = result.output.get("side")
+                    if side:
+                        return str(side).upper()
+            frontier.append(source)
+    return None
+
+
+def _build_exit_plan(node, state: ExecutionState, direction: int, cfg: dict | None = None,
+                     is_buy: bool | None = None) -> dict:
     """La RECETA de un TP/SL, no su precio. `direction=-1` stop-loss,
     `+1` take-profit.
 
@@ -107,7 +154,17 @@ def _build_exit_plan(node, state: ExecutionState, direction: int, cfg: dict | No
     `preview` es SOLO para enseñar: el nivel que saldría si la entrada
     llenara al cierre de esta misma vela. Nada lo usa para colocar."""
     cfg = cfg if cfg is not None else node.config
-    is_buy = resolve_trade_side(state) == Side.BUY.value
+    # El lado de la ORDEN que este TP/SL protege manda sobre el lado de la
+    # pasada: en un grafo con ramas long/short hechas con `if`, `resolve_
+    # trade_side` devuelve el mismo valor para las dos (ver
+    # `_upstream_order_side`), y el TP/SL de la rama corta salía invertido.
+    # `is_buy` explícito: lo pasa `_attached_exit_levels`, que construye estos
+    # planes DESDE el nodo de orden y por tanto antes de que esa orden haya
+    # guardado su `output` -- ahí `_upstream_order_side` no encontraría nada y
+    # caería al lado estático de la estrategia, que es justo el bug.
+    if is_buy is None:
+        order_side = _upstream_order_side(node, state)
+        is_buy = (order_side or resolve_trade_side(state)) == Side.BUY.value
     kind = normalize_kind(cfg.get("type"))
     default_value = 2 if direction == -1 else 4
     plan = {
@@ -167,18 +224,46 @@ def _attached_exit_levels(node, state: ExecutionState, entry_price: float, is_bu
     sl_node, tp_node = _downstream_exit_nodes(node)
     if sl_node is None and tp_node is None:
         return None, None
-    sl_plan = _build_exit_plan(sl_node, state, direction=-1) if sl_node is not None else None
-    tp_plan = _build_exit_plan(tp_node, state, direction=1) if tp_node is not None else None
+    sl_plan = _build_exit_plan(sl_node, state, direction=-1, is_buy=is_buy) if sl_node is not None else None
+    tp_plan = _build_exit_plan(tp_node, state, direction=1, is_buy=is_buy) if tp_node is not None else None
     return resolve_exit_pair(sl_plan, tp_plan, is_buy=is_buy, fill_price=entry_price)
 
 
-def _supports_attached_exits(broker, market: str) -> bool:
-    """¿Este destino acepta TP/SL adjuntos a la orden de entrada?
+#-- Brokers que hablan con un exchange DE VERDAD. La lista es explícita (y no
+#-- "todo lo que no sea PaperBroker") a propósito: esta marca decide si el
+#-- `order_tracker` le va a preguntar al exchange por una orden, así que lo
+#-- desconocido tiene que caer del lado seguro. Un broker nuevo que no se
+#-- agregue acá se tratará como simulado -- no operará de menos, solo no se
+#-- reconciliará, que es el fallo barato de los dos.
+_REAL_BROKER_TYPES = ("BitunixBroker", "BinanceBroker", "MT5Broker")
 
-    Hoy solo Bitunix futuros. El PaperBroker no (su flujo de OCO/órdenes
-    independientes ya está probado y no hay motivo para tocarlo), y Binance
-    futuros tampoco por ahora -- ver la auditoría en `docs/plans/bugs.md`."""
-    return market == "futures" and type(broker).__name__ == "BitunixBroker"
+
+def _venue_of(broker) -> str:
+    """`"real"` si esta orden sale al exchange, `"paper"` si la recibe el
+    simulador. Se decide por el TIPO del broker que `_execution_broker`
+    devolvió -- la única fuente fiable, porque el `exchange_order_id` de los
+    dos mundos es indistinguible a simple vista (el del PaperBroker es un
+    contador que arranca en 1). Ver `create_pending_trade`."""
+    return "real" if type(broker).__name__ in _REAL_BROKER_TYPES else "paper"
+
+
+#-- Brokers cuyo `place_order` sabe dejar la posición protegida en el mismo
+#-- acto de abrirla, leyendo `OrderRequest.tp_price`/`sl_price`. CÓMO lo hagan
+#-- es asunto suyo y no es igual en los dos: Bitunix los manda dentro del
+#-- cuerpo de la entrada (`tpPrice`/`slPrice`), y Binance -- que no admite
+#-- adjuntarlos -- coloca acto seguido un `TAKE_PROFIT_MARKET` y un
+#-- `STOP_MARKET` con `closePosition`. Para el motor los dos son lo mismo:
+#-- "esta orden ya sale protegida, no le cuelgues nada al llenar".
+_ATTACHED_EXIT_BROKERS = ("BitunixBroker", "BinanceBroker")
+
+
+def _supports_attached_exits(broker, market: str) -> bool:
+    """¿Este destino deja la posición protegida al colocar la entrada?
+
+    Solo en futuros. El PaperBroker queda fuera a propósito: su flujo de
+    OCO/órdenes independientes ya está probado y no hay motivo para tocarlo.
+    En spot tampoco -- ahí el OCO nativo sigue siendo el camino."""
+    return market == "futures" and type(broker).__name__ in _ATTACHED_EXIT_BROKERS
 
 
 @register_executor
@@ -223,7 +308,7 @@ class MarketOrderExecutor(NodeExecutor):
         ack, _ = broker.place_order(order)
         _record_entry(node, state, symbol=symbol, side=side, quantity=quantity, price=price,
                       order_id=ack.exchange_order_id, market=market, order_type="MARKET",
-                      tp_price=tp_price, sl_price=sl_price)
+                      tp_price=tp_price, sl_price=sl_price, venue=_venue_of(broker))
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price, "market": market, "symbol": symbol,
@@ -315,7 +400,7 @@ class LimitOrderExecutor(NodeExecutor):
         ack, _ = broker.place_order(order)
         _record_entry(node, state, symbol=symbol, side=side, quantity=quantity, price=price,
                       order_id=ack.exchange_order_id, market=market, order_type="LIMIT",
-                      tp_price=tp_price, sl_price=sl_price)
+                      tp_price=tp_price, sl_price=sl_price, venue=_venue_of(broker))
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price, "market": market, "symbol": symbol,
@@ -356,7 +441,8 @@ def _sized_quantity(node, state: ExecutionState, price: float, symbol: str) -> f
 
 def _record_entry(node, state: ExecutionState, *, symbol: str, side: str, quantity: float,
                   price: float, order_id, market: str, order_type: str,
-                  tp_price: float | None = None, sl_price: float | None = None) -> None:
+                  tp_price: float | None = None, sl_price: float | None = None,
+                  venue: str = "paper") -> None:
     """Registra en la BD la orden de entrada que se acaba de colocar.
 
     Antes esto solo pasaba con `order_mode="independent"`, y lo llamaban
@@ -387,7 +473,7 @@ def _record_entry(node, state: ExecutionState, *, symbol: str, side: str, quanti
             state.run, symbol=symbol, side=side, quantity=quantity, entry_price=price,
             entry_client_order_id=str(order_id), entry_exchange_order_id=str(order_id),
             entry_order_type=order_type, node=node, market=market,
-            tp_price=tp_price, sl_price=sl_price,
+            tp_price=tp_price, sl_price=sl_price, venue=venue,
         )
     except Exception:
         logger.exception(

@@ -59,6 +59,7 @@ def create_pending_trade(
     market: str = "spot",
     tp_price: float | None = None,
     sl_price: float | None = None,
+    venue: str = "paper",
 ) -> Trade:
     """Crea el `Trade` en PENDING + su `Order(role=ENTRY)` asociado, en el
     momento en que se coloca la orden de entrada -- todavía no hay TP/SL.
@@ -115,7 +116,22 @@ def create_pending_trade(
         # un SL por su cuenta cuando esta entrada llene. Sin esta marca se
         # colocarían dos veces -- y en modo HEDGE la segunda tanda abre
         # posiciones contrarias en vez de cerrar (el bug de `docs/plans/bugs.md`).
-        metadata={"market": market, "exits_attached": tp_price is not None or sl_price is not None},
+        # `venue`: "real" si esta orden salió DE VERDAD al exchange, "paper" si
+        # la recibió el simulador. Sin esto, un `exchange_order_id` no dice de
+        # cuál de los dos mundos viene -- el del PaperBroker es un contador que
+        # arranca en 1 (`app/brokers/paper.py`).
+        #
+        # ⚠ Lo necesita `order_tracker.poll_graph`: reconcilia contra el broker
+        # REAL todas las órdenes vivas del run, y a una orden de papel ("1")
+        # Bitunix responde "no la encuentro", que el tracker interpreta como
+        # LLENADA -- y acto seguido intenta colocar TP/SL reales contra una
+        # posición que no existe. Eso es lo que producía el `10002 Parameter
+        # error`. Ver `docs/plans/bugs.md`.
+        metadata={
+            "market": market,
+            "exits_attached": tp_price is not None or sl_price is not None,
+            "venue": venue,
+        },
     )
     Order.objects.create(
         trade=trade,

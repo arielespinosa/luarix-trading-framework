@@ -183,3 +183,123 @@ Solo afecta al camino de broker REAL en futuros. PaperBroker, backtest y spot, i
 con un sub-nodo Binance en "futures" coloca la orden en **SPOT**, en silencio. No es el mismo
 bug que el de Bitunix, pero es de la misma familia (el selector `market` no llega a la
 colocación) y hay que arreglarlo antes de operar futuros en Binance. **Pendiente.**
+
+### Secuela — `10002 Parameter error`: el tracker reconciliaba órdenes de PAPEL contra el exchange
+
+Tras el arreglo anterior apareció un error distinto en `run_live_market_feeds`. No era una
+regresión: era un **segundo bug independiente** que el primero tapaba.
+
+Cadena completa, reconstruida sobre datos reales (Trade 1974, run 233, grafo 40):
+
+1. `dispatch_manual` (el botón "Run" del builder) **reutiliza el `active_run` del grafo LIVE**
+   (`run = graph.active_run or engine.start_run(MANUAL)`) y llama a `engine.execute(...)`
+   **sin `allow_real_broker=True`** — a diferencia de `dispatch_candle`, que sí lo pasa.
+   Resultado: la orden va al `PaperBroker`, pero la fila `Trade`/`Order` queda dentro del run
+   EN VIVO, con `exchange_order_id="1"` (el contador del simulador).
+2. `order_tracker.poll_graph` reconcilia contra el broker REAL **todas** las órdenes vivas del
+   run, sin distinguir de dónde salieron.
+3. Bitunix responde "no encuentro la orden 1". El tracker interpreta eso como **LLENADA** —
+   correcto para una orden real (los endpoints de pendientes solo listan vivas), catastrófico
+   para una de papel.
+4. `handle_execution_report` intenta colocar el TP/SL **reales** de una posición que no existe.
+   Con `reduce_only=True` eso es un `tradeSide="CLOSE"` sin posición que cerrar → `10002`.
+
+Verificado además que la ruta en vivo SÍ es real: para `node_11`, `_execution_broker` con
+`allow_real_broker=True` devuelve `BitunixBroker/futures`. O sea que un grafo en vivo mezcla
+los dos mundos en el mismo `WorkflowRun` según qué lo dispare.
+
+**Nota sobre el sondeo de la API**: la sonda con símbolo inválido NO detectó que un
+`tradeSide="CLOSE"` necesita `positionId` — el rechazo por símbolo (`300105`) ocurre antes.
+Esa técnica valida la FORMA del cuerpo, no las precondiciones de negocio. Tenerlo en cuenta
+al usarla.
+
+**Arreglo:** `create_pending_trade` ahora graba `metadata["venue"]` (`"real"`/`"paper"`),
+resuelto por `nodes/execution.py::_venue_of()` a partir del TIPO del broker que recibió la
+orden (lista blanca explícita `_REAL_BROKER_TYPES`; lo desconocido cae a `"paper"`, que es el
+lado seguro). `order_tracker.poll_graph` filtra con `venue == "real"` — los Trades anteriores
+a esta marca no lo tienen y quedan excluidos, que es justo lo que se quiere.
+
+**Pendiente (no arreglado):** `dispatch_manual` y `dispatch_on_start` siguen colocando contra
+el simulador aunque el grafo esté LIVE. Ya no rompe nada, pero es confuso: darle a "Run" en un
+grafo en vivo no opera de verdad. Decidir si deben heredar `allow_real_broker` del estado del
+grafo o si deben crear su propio run separado en vez de reutilizar el `active_run`.
+
+---
+
+## GRAVE — TP y SL invertidos en la rama SHORT de un grafo (2026-07-30) — ARREGLADO
+
+Un grafo con dos ramas long/short hechas con nodos `if` (el patrón normal) calculaba el
+TP/SL de la rama CORTA como si fuera larga. Caso real: entrada `SELL` a 45.30 →
+take-profit en **45.53** (por encima de la entrada, o sea en pérdida garantizada) y
+stop-loss en **44.85** (por debajo, donde debería estar el objetivo). Los dos al revés.
+
+**Causa raíz.** `_build_exit_plan` decidía la dirección con
+`is_buy = resolve_trade_side(state) == "BUY"`. `resolve_trade_side` responde a nivel de
+PASADA, no de rama: solo mira nodos `entry-condition`, y sin ninguno (el caso de este grafo,
+que usa `if`) cae a `strategy.side`, que es estático. Las dos ramas recibían el mismo `BUY`.
+
+**Arreglo.** `_upstream_order_side(node, state)` recorre las aristas de ENTRADA en anchura
+hasta el `limit-order`/`market-order` que este TP/SL protege y lee el `side` REAL de su
+output en esta pasada. `_build_exit_plan` lo prefiere sobre `resolve_trade_side`, que queda
+solo como fallback. Se recorre en anchura porque el cableado normal encadena
+`limit-order -> take-profit -> stop-loss`: el SL llega a su orden a dos saltos.
+
+`_build_exit_plan` acepta además `is_buy` explícito, que le pasa `_attached_exit_levels`:
+esa ruta construye los planes DESDE el nodo de orden, antes de que la orden haya guardado su
+`output`, así que ahí `_upstream_order_side` no encontraría nada y caería al lado estático.
+
+Verificado sobre el grafo 40: `node_21`/`node_22` detectan `SELL` desde `node_20`, y una
+entrada short a 45.30 da **TP 45.0735 / SL 45.7530** (`TP < entrada < SL`).
+
+---
+
+## Binance USDT-M Futures — camino implementado, SIN PROBAR contra la API
+
+`BinanceBroker` no tenía camino de futuros: `place_order` llamaba siempre a `create_order`
+(endpoint de SPOT de python-binance) y `_build_order_payload` no miraba `order.market`. Un
+grafo con el sub-nodo Binance en "futures" colocaba en **spot**, en silencio.
+
+Implementado:
+
+- `place_order` enruta a `_place_futures_order` cuando `order.market == "futures"`.
+- `_futures_symbol_filters` lee `futures_exchange_info()` — **no** se puede reusar el de spot:
+  el mismo par tiene `stepSize`/`tickSize` distintos en cada mercado, y usar los de spot da un
+  `-1111` de precisión imposible de diagnosticar desde el log. Se guardan como STRING, igual
+  que en spot, porque `_round_to_step` usa `Decimal`.
+- TP/SL: Binance **no** admite adjuntarlos a la entrada (a diferencia de Bitunix). Se colocan
+  acto seguido como `TAKE_PROFIT_MARKET` y `STOP_MARKET` del lado contrario, con
+  `closePosition="true"` — cierran la posición entera al dispararse y, por construcción, no
+  pueden abrir nada. `reduce_only` se mapea a `reduceOnly`.
+- `_supports_attached_exits` incluye ahora `BinanceBroker`: para el motor los dos brokers son
+  "esta orden sale protegida", aunque por dentro lo resuelvan distinto.
+
+Probado con un cliente falso — entrada SELL LIMIT 45.30 produce:
+```
+LIMIT               SELL qty=0.083 price=45.30 timeInForce=GTC
+TAKE_PROFIT_MARKET  BUY  stopPrice=45.07 closePosition=true
+STOP_MARKET         BUY  stopPrice=45.75 closePosition=true
+```
+
+⚠ **PENDIENTE DE VALIDAR CONTRA LA API REAL** (restricción geográfica en la cuenta
+disponible). La forma de las llamadas sale de la documentación de USDT-M Futures y de la
+firma de `python-binance`, no de una respuesta real. Además, en modo COBERTURA Binance exige
+`positionSide` en vez de `reduceOnly`, y este broker todavía no lee el modo de la cuenta —
+hay que resolverlo antes de operar en hedge.
+
+---
+
+## Aclaración del usuario sobre los modos de ejecución (2026-07-30)
+
+Regla de producto, no un bug:
+
+- **"Run"** (`dispatch_manual`) es una verificación del grafo completo y **siempre es
+  simulado**. Que coloque contra el `PaperBroker` es lo correcto y NO hay que cambiarlo.
+  Queda anulado el "pendiente" que esta misma sesión había anotado sobre hacerle heredar
+  `allow_real_broker`.
+- **"Execute Up To"** es lo único que puede tirar contra el broker real, y solo con su
+  interruptor "Use real broker" encendido. Sin él, también va simulado.
+- **El despliegue en vivo** (`dispatch_candle`) siempre opera real.
+
+Corolario: que un run en vivo contenga órdenes de papel es NORMAL y esperado. Por eso el
+filtro `metadata["venue"] == "real"` de `order_tracker.poll_graph` no es un parche, es la
+pieza que hace que los dos mundos puedan convivir en el mismo `WorkflowRun`.

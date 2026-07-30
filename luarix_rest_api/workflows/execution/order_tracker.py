@@ -199,6 +199,23 @@ def poll_graph(graph: WorkflowGraph) -> list[str]:
     # todavía y se perdería la vuelta.
     ordenes.sort(key=lambda o: (0 if o.role == OrderRole.ENTRY else 1, o.pk))
 
+    # Solo se le pregunta al exchange por órdenes que SALIERON al exchange.
+    # Una entrada que recibió el `PaperBroker` tiene un `exchange_order_id`
+    # que es un contador local ("1"), indistinguible a simple vista de uno
+    # real -- y preguntarle a Bitunix por la orden "1" devuelve "no la
+    # encuentro", que este módulo interpreta (correctamente, para una orden
+    # real) como LLENADA. A partir de ahí el bridge intentaba colocar un TP/SL
+    # REAL contra una posición que nunca existió: ese era el `10002 Parameter
+    # error`. Un grafo en vivo mezcla los dos mundos con más facilidad de la
+    # que parece -- `dispatch_manual` reutiliza el `active_run` del grafo LIVE
+    # y coloca contra el simulador, así que un "Run" manual deja órdenes de
+    # papel dentro del run en vivo. Ver `docs/plans/bugs.md`.
+    #
+    # `!= "real"` y no `== "paper"` a propósito: los Trades creados antes de
+    # que existiera esta marca no tienen `venue`, y para ésos lo seguro es NO
+    # mandarlos al exchange.
+    ordenes = [o for o in ordenes if (o.trade.metadata or {}).get("venue") == "real"]
+
     novedades = []
     for order in ordenes:
         # Se re-lee el trade en cada iteración porque la iteración anterior
