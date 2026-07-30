@@ -9,9 +9,12 @@ que hoy resuelven esto cada uno a su manera, ninguno completo (ver el plan).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable
+
+from django.db.models import Count, Max, Min
 
 from marketdata.coverage import ensure_full_coverage, has_complete_coverage
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
@@ -26,6 +29,8 @@ from workflows.models import WorkflowRunMode
 if TYPE_CHECKING:
     from brokers.models import BrokerAccount
     from workflows.models import WorkflowGraph
+
+logger = logging.getLogger(__name__)
 
 # (step_key, status: "running"|"ok"|"error", message)
 ProgressCallback = Callable[[str, str, "str | None"], None]
@@ -151,6 +156,48 @@ def _candle_step_label(need: CandleNeed) -> str:
     return f"Verificando velas {need.symbol} {need.timeframe}{provider_suffix}"
 
 
+def _coverage_error(need: CandleNeed, start: datetime, end: datetime) -> str:
+    """El mensaje de "faltan velas", con NÚMEROS.
+
+    El texto anterior era "El broker no devolvió todas las velas esperadas de
+    BTCUSDT 1h para el rango solicitado" y no permitía distinguir tres cosas
+    muy distintas: que el broker no tenga histórico tan atrás, que devuelva
+    solo una ventana reciente (el caso real de Bitunix, cuyo endpoint de kline
+    no acotaba por tiempo), o que falten unas pocas velas sueltas por un hueco
+    del proveedor. Con "1.2 de 4.383 velas, cubiertas del X al Y" se ve de un
+    golpe cuál de las tres es."""
+    base = f"Faltan velas de {need.symbol} {need.timeframe} para el rango solicitado"
+    consejo = (
+        " Prueba un rango más corto y reciente, o un timeframe mayor; si el proveedor no tiene "
+        "ese histórico, cambia la cuenta de datos del backtest."
+    )
+    try:
+        from marketdata.coverage import expected_candle_count
+        from marketdata.models import Candle
+        from marketdata.partition_utils import partition_key
+
+        esperadas = expected_candle_count(need.timeframe, start, end)
+        filtros: dict = {"interval_code": need.timeframe, "time__range": (start, end)}
+        if need.provider:
+            filtros["provider_symbol"] = partition_key(need.provider, need.symbol)
+        else:
+            filtros["symbol"] = need.symbol
+        rango = Candle.objects.filter(**filtros).aggregate(
+            n=Count("time"), desde=Min("time"), hasta=Max("time"),
+        )
+        detalle = f"hay {rango['n']} de {esperadas} esperadas"
+        if rango["n"]:
+            detalle += f", cubriendo de {rango['desde']:%Y-%m-%d %H:%M} a {rango['hasta']:%Y-%m-%d %H:%M} UTC"
+        return f"{base}: {detalle}.{consejo}"
+    except Exception:
+        # El detalle es un DIAGNÓSTICO. Que falle calcularlo (fechas en un
+        # formato inesperado, la partición del símbolo sin crear todavía) no
+        # puede tapar el error real que se está reportando, que es "faltan
+        # velas".
+        logger.exception("No se pudo calcular el detalle de cobertura de %s %s", need.symbol, need.timeframe)
+        return f"{base}.{consejo}"
+
+
 def compile_strategy(
     graph: "WorkflowGraph",
     mode: str,
@@ -218,11 +265,7 @@ def compile_strategy(
         if has_complete_coverage(need.provider, need.symbol, need.timeframe, start, end):
             _report(on_progress, step_key, "ok")
         else:
-            message = (
-                f"El broker no devolvió todas las velas esperadas de {need.symbol} "
-                f"{need.timeframe} para el rango solicitado."
-            )
-            errors.append(message)
-            _report(on_progress, step_key, "error", message)
+            errors.append(_coverage_error(need, start, end))
+            _report(on_progress, step_key, "error", errors[-1])
 
     return CompileResult(errors=errors)

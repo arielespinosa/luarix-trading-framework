@@ -273,17 +273,72 @@ def gate_edge_is_open(edge, state: ExecutionState) -> bool | None:
     return bool(gate_result) is (edge.source_port == "true")
 
 
+# `data_type` de un puerto de entrada que recibe DATOS, no una señal de
+# disparo: la estructura de un Order Block, la serie de un ATR, las velas de un
+# trigger, o un sub-nodo de configuración. Un cable que llega a uno de estos
+# NUNCA es la compuerta del nodo.
+_NON_GATE_DATA_TYPES = ("structure", "series", "candles", "chart", "broker")
+
+
+def gate_port_ids(node) -> set[str] | None:
+    """Qué puertos de entrada de `node` cuentan como COMPUERTA, según su propia
+    definición de catálogo. `None` = no se pudo determinar (nodo falso en un
+    test, puertos dinámicos sin declarar), y entonces quien llama se queda con
+    el criterio de antes: mirar todas las aristas.
+
+    Existe por un bug real y grave: `gate_triggered`/`_upstream_triggered`
+    ignoraban `edge.target_port` por completo y hacían un OR sobre TODAS las
+    aristas entrantes. Un `limit-order` con esto cableado --
+
+        node_9(if).true       -> node_11.in          (la compuerta)
+        node_1(on-candle).out -> node_11.structure   (datos)
+
+    -- colocaba una orden EN CADA VELA aunque el IF diera False, porque la
+    vela que entra por `structure` es un dict no vacío, o sea truthy, y el OR
+    la tomaba por señal de disparo. El usuario lo vio en sus logs: tres velas
+    seguidas con `if: {"result": false}` y, debajo, "Orden limit order
+    colocada". Un backtest entero invalidado sin un solo error.
+
+    El catálogo ya distinguía los dos tipos de puerto (`data_type: "any"`/
+    `"signal"` para las compuertas; `"structure"`/`"series"`/`"candles"` para
+    los datos; `is_subnode_slot` para la configuración) -- solo faltaba que el
+    motor lo honrara."""
+    inputs = getattr(getattr(node, "type", None), "inputs", None)
+    if not inputs:
+        return None
+    gates = {
+        port["id"]
+        for port in inputs
+        if not port.get("is_subnode_slot") and port.get("data_type") not in _NON_GATE_DATA_TYPES
+    }
+    return gates or None
+
+
+def _is_gate_edge(edge, gate_ports: set[str] | None) -> bool:
+    """¿Esta arista llega al puerto de compuerta del nodo? Sin puertos
+    conocidos (`None`), todas cuentan -- el comportamiento anterior."""
+    return gate_ports is None or edge.target_port in gate_ports
+
+
 def _upstream_triggered(node, state: ExecutionState) -> bool:
     """El motor no poda el sub-grafo según resultados condicionales (sin
     if/switch reales) — los nodos de ejecución/gate se auto-gatillan mirando
     si el nodo conectado a su entrada produjo algo accionable (ver plan,
     sección "Alcance explícito"). OR, no AND: dispara si CUALQUIER upstream
-    fue truthy — por eso un gate de riesgo debe ir EN SERIE, no en paralelo.
+    conectado a su COMPUERTA fue truthy — por eso un gate de riesgo debe ir EN
+    SERIE, no en paralelo.
+
+    "Conectado a su compuerta" y no "cualquier upstream": las aristas que
+    llegan a un puerto de datos (`structure`, `reference`, y los sub-nodos) se
+    ignoran, ver `gate_port_ids`.
 
     Las aristas que vienen de un gate booleano (IF, Max Filled Operations) se
-    juzgan por su PUERTO, no por la truthiness del resultado -- ver
+    juzgan por su PUERTO de salida, no por la truthiness del resultado -- ver
     `gate_edge_is_open`."""
+    gate_ports = gate_port_ids(node)
     for edge in node.incoming_edges.all():
+        if not _is_gate_edge(edge, gate_ports):
+            continue
         por_puerto = gate_edge_is_open(edge, state)
         if por_puerto is not None:
             if por_puerto:
@@ -302,20 +357,27 @@ _STRUCTURE_DATA_TYPES = ("bullish-ob", "bearish-ob", "swing-high", "swing-low", 
 
 
 def gate_triggered(node, state: ExecutionState) -> bool:
-    """Como `_upstream_triggered`, pero ignora los edges cuyo upstream es un
-    nodo de referencia de estructura (`_STRUCTURE_DATA_TYPES`). Necesario en
-    nodos que ADEMÁS de su gate de disparo reciben edges de estructura (ej.
-    `tranche-entry`/`stop-loss` con `type="structure_atr"` leen un
-    `bullish-ob`/`swing-low`/`atr` corriente arriba para la fórmula real de
-    SL) -- esos outputs son casi siempre truthy (lista/dict no vacío) sin
-    relación con si la señal de entrada disparó, y `_upstream_triggered`
-    (OR ciego) los confundiría con el gate real.
+    """Como `_upstream_triggered`, con un segundo filtro por TIPO DE NODO
+    corriente arriba (`_STRUCTURE_DATA_TYPES`) además del filtro por puerto.
+
+    Los dos filtros atacan el mismo problema desde lados distintos, y hacen
+    falta los dos:
+
+    · Por PUERTO (`gate_port_ids`, en `_upstream_triggered`): descarta lo que
+      llega a `structure`/`reference`/sub-nodos. Es el filtro fuerte -- lo
+      dice la topología, no el tipo del vecino.
+    · Por TIPO de upstream: red de seguridad para un Order Block cableado por
+      error al puerto `in` en vez de a `structure`. Su output es una lista no
+      vacía casi siempre, así que sin esto se leería como disparo permanente.
 
     Igual que `_upstream_triggered`, una arista que viene de un gate booleano
-    se juzga por su PUERTO (`gate_edge_is_open`): colgar del puerto `false`
-    de un IF significa "dispara cuando dé False", no "dispara si su
+    se juzga por su PUERTO de salida (`gate_edge_is_open`): colgar del puerto
+    `false` de un IF significa "dispara cuando dé False", no "dispara si su
     resultado es truthy"."""
+    gate_ports = gate_port_ids(node)
     for edge in node.incoming_edges.all():
+        if not _is_gate_edge(edge, gate_ports):
+            continue
         source_node = state.executed_nodes.get(edge.source_node_id)
         if source_node is not None and source_node.type_id in _STRUCTURE_DATA_TYPES:
             continue

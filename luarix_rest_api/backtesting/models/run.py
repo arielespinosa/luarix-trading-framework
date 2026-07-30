@@ -34,6 +34,13 @@ class BacktestRun(OwnedModel, TimestampedModel):
     start_time = models.DateTimeField()
     end_time = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=10, choices=BacktestRunStatus.choices, default=BacktestRunStatus.PENDING)
+    # Avance 0-100 mientras `status=RUNNING`. Existe porque el progreso solo
+    # viajaba por WebSocket (`PaperBacktestRunner._send_progress`) y no se
+    # guardaba en ningún sitio: al salir de la vista Live no había forma de
+    # volver a saber cómo iba la corrida, y la tabla History enseñaba una
+    # corrida "Running" con todo en cero durante minutos -- indistinguible de
+    # una colgada.
+    progress_pct = models.FloatField(null=True, blank=True)
     processing_time_seconds = models.FloatField(null=True, blank=True)
     config_snapshot = models.JSONField(default=dict, blank=True)
     equity_curve = models.JSONField(default=list, blank=True)  # lista de [timestamp, capital]

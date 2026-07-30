@@ -262,6 +262,7 @@ class PaperBacktestRunner:
                 if real_i % progress_every == 0:
                     progress_pct = round(real_i / real_total_ticks * 100, 2)
                     self._send_progress(tick, progress_pct)
+                    self._persist_progress(progress_pct)
                     decile = int(progress_pct // 10)
                     if decile > self._last_progress_decile:
                         self._last_progress_decile = decile
@@ -507,6 +508,53 @@ class PaperBacktestRunner:
                     "time": tick.open_time.isoformat(),
                 },
             })
+
+    # Cada cuánto, como MÍNIMO, se escribe el progreso en la BD. El bucle
+    # llama a `_persist_progress` ~100 veces por corrida (una por cada 1% de
+    # avance), y sobre una base remota eso serían ~100 escrituras seguidas
+    # compitiendo con el propio backtest. 2 segundos da una barra que se mueve
+    # de forma fluida a ojo humano sin castigar la corrida.
+    PROGRESS_PERSIST_SECONDS = 2.0
+
+    def _persist_progress(self, progress_pct: float) -> None:
+        """Guarda el avance y las métricas de cabecera MIENTRAS la corrida va.
+
+        Antes, `BacktestRun` no recibía ni una escritura entre "RUNNING" y el
+        bloque final: todas las métricas se calculaban en `stats.finish()` y se
+        persistían de golpe al terminar (está documentado en el docstring del
+        modelo: "son null/blank hasta status=COMPLETED"). Consecuencia real
+        reportada: la tabla History mostraba una corrida "Running" con
+        +0% / 0.0% / 0 trades durante minutos, aunque el worker ya llevara
+        decenas de operaciones cerradas -- indistinguible de una corrida
+        colgada. Y si el usuario salía de la vista Live, no había forma de
+        volver a saber cómo iba: el progreso solo existía en el WebSocket.
+
+        Se guardan las tres métricas de la tabla (`n_trades`, `total_pnl_pct`,
+        `win_rate`) más `progress_pct`, no las 30 -- son las que se enseñan, y
+        las demás dependen de `stats.finish()` para tener sentido.
+
+        `update_fields` explícito: escribir el `run` completo pisaría el
+        `equity_curve`/`logs` que otros caminos actualizan, y son las columnas
+        más grandes de la fila.
+
+        No propaga: un fallo al guardar el progreso no puede tumbar un backtest
+        que por lo demás va bien."""
+        ahora = time.monotonic()
+        ultimo = getattr(self, "_last_progress_persist", None)
+        if ultimo is not None and ahora - ultimo < self.PROGRESS_PERSIST_SECONDS:
+            return
+        self._last_progress_persist = ahora
+
+        stats = self.stats
+        try:
+            BacktestRun.objects.filter(pk=self.backtest_run.pk).update(
+                progress_pct=progress_pct,
+                n_trades=stats.n_trades,
+                total_pnl_pct=_r(stats.total_pnl_pct),
+                win_rate=_r(stats.win_rate),
+            )
+        except Exception:
+            logger.exception("No se pudo persistir el progreso del backtest %s", self.backtest_run.pk)
 
     def _send_progress(self, tick, progress_pct: float) -> None:
         if not self.channel_layer:
