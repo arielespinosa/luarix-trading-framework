@@ -9,9 +9,12 @@ que hoy resuelven esto cada uno a su manera, ninguno completo (ver el plan).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable
+
+from django.db.models import Count, Max, Min
 
 from marketdata.coverage import ensure_full_coverage, has_complete_coverage
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
@@ -27,6 +30,8 @@ if TYPE_CHECKING:
     from brokers.models import BrokerAccount
     from workflows.models import WorkflowGraph
 
+logger = logging.getLogger(__name__)
+
 # (step_key, status: "running"|"ok"|"error", message)
 ProgressCallback = Callable[[str, str, "str | None"], None]
 
@@ -40,6 +45,10 @@ class CompileStep:
 @dataclass
 class CompileResult:
     errors: list[str] = field(default_factory=list)
+    # Problemas que NO bloquean. Hoy solo uno: cobertura de velas incompleta
+    # en un DEPLOY (ver `_coverage_is_blocking`). Un backtest sigue fallando
+    # por lo mismo -- ahí las velas que faltan son el objeto del ejercicio.
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -151,6 +160,50 @@ def _candle_step_label(need: CandleNeed) -> str:
     return f"Verificando velas {need.symbol} {need.timeframe}{provider_suffix}"
 
 
+def _coverage_error(need: CandleNeed, start: datetime, end: datetime) -> str:
+    """El mensaje de "faltan velas", con NÚMEROS.
+
+    El texto anterior era "El broker no devolvió todas las velas esperadas de
+    BTCUSDT 1h para el rango solicitado" y no permitía distinguir tres cosas
+    muy distintas: que el broker no tenga histórico tan atrás, que devuelva
+    solo una ventana reciente (el caso real de Bitunix, cuyo endpoint de kline
+    no acotaba por tiempo), o que falten unas pocas velas sueltas por un hueco
+    del proveedor. Con "1.2 de 4.383 velas, cubiertas del X al Y" se ve de un
+    golpe cuál de las tres es."""
+    base = f"Faltan velas de {need.symbol} {need.timeframe} para el rango solicitado"
+    consejo = (
+        " Prueba un rango más corto y reciente, o un timeframe mayor; si el proveedor no tiene "
+        "ese histórico, cambia la cuenta de datos. En un despliegue en vivo esto es solo un "
+        "aviso: los indicadores arrancan con menos historia de la ideal y se calientan con las "
+        "velas nuevas."
+    )
+    try:
+        from marketdata.coverage import expected_candle_count
+        from marketdata.models import Candle
+        from marketdata.partition_utils import partition_key
+
+        esperadas = expected_candle_count(need.timeframe, start, end)
+        filtros: dict = {"interval_code": need.timeframe, "time__range": (start, end)}
+        if need.provider:
+            filtros["provider_symbol"] = partition_key(need.provider, need.symbol)
+        else:
+            filtros["symbol"] = need.symbol
+        rango = Candle.objects.filter(**filtros).aggregate(
+            n=Count("time"), desde=Min("time"), hasta=Max("time"),
+        )
+        detalle = f"hay {rango['n']} de {esperadas} esperadas"
+        if rango["n"]:
+            detalle += f", cubriendo de {rango['desde']:%Y-%m-%d %H:%M} a {rango['hasta']:%Y-%m-%d %H:%M} UTC"
+        return f"{base}: {detalle}.{consejo}"
+    except Exception:
+        # El detalle es un DIAGNÓSTICO. Que falle calcularlo (fechas en un
+        # formato inesperado, la partición del símbolo sin crear todavía) no
+        # puede tapar el error real que se está reportando, que es "faltan
+        # velas".
+        logger.exception("No se pudo calcular el detalle de cobertura de %s %s", need.symbol, need.timeframe)
+        return f"{base}.{consejo}"
+
+
 def compile_strategy(
     graph: "WorkflowGraph",
     mode: str,
@@ -180,6 +233,33 @@ def compile_strategy(
         on_progress("__plan__", "plan", [{"key": s.key, "label": s.label} for s in steps])
 
     errors: list[str] = []
+    warnings: list[str] = []
+    # Un DEPLOY es el ÚNICO modo donde la ventana de velas es puro
+    # CALENTAMIENTO: sirve para que EMA/RSI/estocástico tengan historia y no
+    # devuelvan basura en el primer tick en vivo, pero la corrida opera sobre
+    # velas FUTURAS. Que falten velas de hace 8 horas no invalida nada -- el
+    # motor va acumulando con cada vela nueva. Así que ahí se avisa, no se
+    # bloquea.
+    #
+    # Backtest y "Execute" manual operan sobre la ventana HISTÓRICA misma: si
+    # faltan velas, el resultado parece válido y no lo es. Ahí sigue siendo un
+    # error bloqueante.
+    #
+    # Antes todos los modos se trataban igual, y el efecto era que no se podía
+    # desplegar en 1m contra un broker que solo sirve ~200 velas por consulta:
+    # el deploy se rechazaba exigiendo 501 velas de calentamiento que ese
+    # proveedor no da (caso real, LTCUSDT 1m en Bitunix).
+    coverage_blocks = mode != WorkflowRunMode.ON_CANDLE
+
+    def _coverage_problem(step_key: str, message: str) -> None:
+        if coverage_blocks:
+            errors.append(message)
+            _report(on_progress, step_key, "error", message)
+        else:
+            warnings.append(message)
+            # "ok" y no "error": el paso no falló, el deploy sigue. El aviso
+            # viaja en `warnings` y en el mensaje del paso.
+            _report(on_progress, step_key, "ok", f"Aviso: {message}")
 
     _report(on_progress, "validate_structure", "running")
     structure_errors = validate_for_deploy(graph)
@@ -206,23 +286,17 @@ def compile_strategy(
             continue
 
         if need.broker_account is None or need.broker_account.broker_id == "PAPER":
-            message = (
+            _coverage_problem(
+                step_key,
                 f"Faltan velas de {need.symbol} {need.timeframe} y no hay un broker real "
-                "conectado que pueda completarlas."
+                "conectado que pueda completarlas.",
             )
-            errors.append(message)
-            _report(on_progress, step_key, "error", message)
             continue
 
         ensure_full_coverage(need.broker_account, need.symbol, need.timeframe, start, end)
         if has_complete_coverage(need.provider, need.symbol, need.timeframe, start, end):
             _report(on_progress, step_key, "ok")
         else:
-            message = (
-                f"El broker no devolvió todas las velas esperadas de {need.symbol} "
-                f"{need.timeframe} para el rango solicitado."
-            )
-            errors.append(message)
-            _report(on_progress, step_key, "error", message)
+            _coverage_problem(step_key, _coverage_error(need, start, end))
 
-    return CompileResult(errors=errors)
+    return CompileResult(errors=errors, warnings=warnings)

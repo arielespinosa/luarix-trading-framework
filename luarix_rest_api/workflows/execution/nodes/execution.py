@@ -8,15 +8,16 @@ from workflows.execution.base import NodeExecutor
 from workflows.execution.context_ns import internal_ns
 from workflows.execution.nodes._shared import (
     _upstream_triggered,
-    find_entry_order_ids,
     gate_triggered,
     latest_record,
+    resolve_capital,
     resolve_order_percent,
     resolve_order_side,
     resolve_symbol,
     resolve_trade_side,
     upstream_output_by_type,
 )
+from workflows.execution.exit_levels import normalize_kind, resolve_exit_level
 from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.operations_snapshot import (
     _pair_entries_with_ocos,
@@ -29,7 +30,7 @@ from workflows.execution.types import ExecutionState, NodeExecutionResult
 logger = logging.getLogger(__name__)
 
 # calc_quantity exige 0 < percent < 1 estricto — 0.99 es la aproximación a
-# "toda la posición" que permite reusarla tal cual en _ensure_pending_trade.
+# "toda la posición".
 FULL_POSITION_PERCENT = 0.99
 
 # Tipos de nodo cuyo output puede aportar estructura (top/bottom de Order
@@ -41,53 +42,87 @@ _ATR_TYPES = ("atr",)
 _BB50_TYPES = ("bollinger-bands",)
 
 
-def _compute_exit_level(node, state: ExecutionState, direction: int) -> float:
-    """direction=-1 (stop-loss, en contra) / +1 (take-profit, a favor).
+def _capture_structure_refs(node, state: ExecutionState, is_buy: bool) -> dict:
+    """Los números de estructura que hay corriente arriba de ESTE nodo, ahora.
 
-    `type="structure_atr"` (direction=-1): fórmula real de
-    docs/Estrategia Luis.md -- buy: `min(ob.bottom, last_swing_low) -
-    0.5*ATR`, sell: `max(ob.top, last_swing_high) + 0.5*ATR`. Antes esto
-    (junto con "rr") era un placeholder que caía al mismo % que "percent"
-    (ya documentado en Fase 3/5) -- reemplazado acá. Necesita un
-    `bullish-ob`/`bearish-ob`, un `swing-low`/`swing-high`, y un `atr`
-    conectados corriente arriba (mismo grafo que ya calcula esa estructura
-    para el score); si falta alguno, cae al cálculo por `%` (mismo
-    fallback que ya existía).
+    Se leen durante la pasada porque es el único momento en que se pueden
+    leer: el nodo tiene los cables al Order Block / swing / ATR / Bollinger,
+    y `execution_report_bridge` -- que corre en el instante del fill, fuera
+    del grafo y quizá muchas velas después -- no tiene ninguno. Así que la
+    pasada captura los valores y el fill los combina con el precio real de
+    entrada (ver `workflows/execution/exit_levels.py`).
 
-    `type="bb50_target"` (direction=+1): `min(price*(1+value%), bb50.middle)`
-    para compra / `max(...)` para venta -- mismo criterio que
-    `calc_take_proffit` del framework legacy, necesita un `bollinger-bands`
-    corriente arriba."""
-    cfg = node.config
-    kind = cfg.get("type", "percent")
+    Solo se guarda lo que de verdad esté conectado: las claves ausentes son
+    la señal de "esta variante no se puede calcular, cae al porcentaje"."""
+    refs: dict[str, float] = {}
+
+    ob = latest_record(upstream_output_by_type(node, state, _OB_TYPES))
+    if ob:
+        if ob.get("top") is not None:
+            refs["ob_top"] = float(ob["top"])
+        if ob.get("bottom") is not None:
+            refs["ob_bottom"] = float(ob["bottom"])
+
+    swing_types = _SWING_LOW_TYPES if is_buy else _SWING_HIGH_TYPES
+    swing = latest_record(upstream_output_by_type(node, state, swing_types))
+    if swing:
+        if is_buy and swing.get("low") is not None:
+            refs["swing_low"] = float(swing["low"])
+        if not is_buy and swing.get("high") is not None:
+            refs["swing_high"] = float(swing["high"])
+
+    atr_snapshot = upstream_output_by_type(node, state, _ATR_TYPES)
+    if atr_snapshot and atr_snapshot.get("atr") is not None:
+        refs["atr"] = float(atr_snapshot["atr"])
+
+    bb50 = upstream_output_by_type(node, state, _BB50_TYPES)
+    if bb50 and bb50.get("middle") is not None:
+        refs["bb50_middle"] = float(bb50["middle"])
+
+    return refs
+
+
+def _build_exit_plan(node, state: ExecutionState, direction: int, cfg: dict | None = None) -> dict:
+    """La RECETA de un TP/SL, no su precio. `direction=-1` stop-loss,
+    `+1` take-profit.
+
+    Antes esta función se llamaba `_compute_exit_level` y devolvía un precio
+    calculado sobre `state.tick.close` -- el cierre de la vela que estaba
+    corriendo. Con una entrada a mercado daba igual (entrada ≈ cierre), pero
+    con un `limit-order` dejado en un Order Block al que el precio llega dos
+    velas después, el TP/SL quedaban anclados a una vela que no tiene nada
+    que ver con el precio al que se entró: un stop-loss de un largo podía
+    acabar POR ENCIMA de la entrada. `exit_levels.py` documenta el caso real
+    con números.
+
+    Ahora se guarda qué hay que calcular y con qué referencias, y el precio
+    sale en `execution_report_bridge` cuando el broker informa el fill.
+
+    `cfg` opcional -- por defecto `node.config`. El parámetro existe para que
+    un llamador pueda construir el plan a partir de otro sub-config (lo usaba
+    el desaparecido `tranche-entry` con sus `sl_type`/`sl_value`); se conserva
+    porque no cuesta nada y mantiene la función utilizable desde fuera del
+    nodo.
+
+    `preview` es SOLO para enseñar: el nivel que saldría si la entrada
+    llenara al cierre de esta misma vela. Nada lo usa para colocar."""
+    cfg = cfg if cfg is not None else node.config
     is_buy = resolve_trade_side(state) == Side.BUY.value
-    price = float(state.tick.close)
-
-    if kind == "price":
-        return float(cfg.get("value", price))
-
-    if kind == "structure_atr" and direction == -1:
-        ob = latest_record(upstream_output_by_type(node, state, _OB_TYPES))
-        swing_types = _SWING_LOW_TYPES if is_buy else _SWING_HIGH_TYPES
-        swing = latest_record(upstream_output_by_type(node, state, swing_types))
-        atr_snapshot = upstream_output_by_type(node, state, _ATR_TYPES)
-        if ob and swing and atr_snapshot:
-            atr = atr_snapshot["atr"]
-            if is_buy:
-                return min(ob["bottom"], swing["low"]) - 0.5 * atr
-            return max(ob["top"], swing["high"]) + 0.5 * atr
-
-    if kind == "bb50_target" and direction == 1:
-        bb50 = upstream_output_by_type(node, state, _BB50_TYPES)
-        if bb50:
-            value = float(cfg.get("value", 6))
-            pct_target = price * (1 + value / 100)
-            return min(pct_target, bb50["middle"]) if is_buy else max(pct_target, bb50["middle"])
-
-    value = float(cfg.get("value", 2))
-    pct = value / 100
-    sign = 1 if is_buy else -1
-    return price * (1 + sign * direction * pct)
+    kind = normalize_kind(cfg.get("type"))
+    default_value = 2 if direction == -1 else 4
+    plan = {
+        "kind": kind,
+        "value": float(cfg.get("value", default_value) or default_value),
+        "atr_mult": float(cfg.get("atrMultiplier", 0.5) or 0.5),
+        "refs": _capture_structure_refs(node, state, is_buy),
+    }
+    # El preview usa el cierre actual como si fuera el precio de entrada --
+    # es exactamente lo que el nodo hacía ANTES para todo, aquí degradado a
+    # lo único para lo que servía: que el log diga un número.
+    plan["preview"] = resolve_exit_level(
+        plan, direction=direction, is_buy=is_buy, fill_price=float(state.tick.close)
+    )
+    return plan
 
 
 @register_executor
@@ -110,11 +145,12 @@ class MarketOrderExecutor(NodeExecutor):
         if not _upstream_triggered(node, state):
             return NodeExecutionResult(output=None)
 
-        strategy = state.run.graph.strategy
         symbol = resolve_symbol(node, state)
         side = resolve_order_side(node, state)
         price = float(state.tick.close)
-        quantity = calc_quantity(price, strategy.capital, resolve_order_percent(node))
+        quantity = _sized_quantity(node, state, price, symbol)
+        if quantity is None:
+            return NodeExecutionResult(output=None)
         # PaperBroker.place_order() siempre crea una orden LIMIT internamente
         # (ver app/brokers/paper.py) — hay que pasar price explícito o
         # _filled() rompe con order.price=None.
@@ -124,6 +160,8 @@ class MarketOrderExecutor(NodeExecutor):
             order_type=OrderType.MARKET, price=price, market=market,
         )
         ack, _ = broker.place_order(order)
+        _record_entry(node, state, symbol=symbol, side=side, quantity=quantity, price=price,
+                      order_id=ack.exchange_order_id, market=market, order_type="MARKET")
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price, "market": market, "symbol": symbol,
@@ -192,11 +230,12 @@ class LimitOrderExecutor(NodeExecutor):
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
 
-        strategy = state.run.graph.strategy
         symbol = resolve_symbol(node, state)
         side = resolve_order_side(node, state)
         price = _resolve_price(node, state)
-        quantity = calc_quantity(price, strategy.capital, resolve_order_percent(node))
+        quantity = _sized_quantity(node, state, price, symbol)
+        if quantity is None:
+            return NodeExecutionResult(output=None)
         # El broker Y el mercado salen del sub-nodo de conexión, igual que
         # en Balance / Open Orders: si el grafo dice Bitunix futuros, la orden
         # va a Bitunix futuros -- no al simulador.
@@ -206,95 +245,132 @@ class LimitOrderExecutor(NodeExecutor):
             order_type=OrderType.LIMIT, price=price, market=market,
         )
         ack, _ = broker.place_order(order)
+        _record_entry(node, state, symbol=symbol, side=side, quantity=quantity, price=price,
+                      order_id=ack.exchange_order_id, market=market, order_type="LIMIT")
         return NodeExecutionResult(output={
             "exchange_order_id": ack.exchange_order_id, "quantity": quantity, "side": side,
             "price": price, "market": market, "symbol": symbol,
         })
 
 
-def _entry_symbol(state: ExecutionState, entry_order_id: str) -> str:
-    """El par de la orden de entrada `entry_order_id`, leído del output del
-    nodo que la colocó.
+def _sized_quantity(node, state: ExecutionState, price: float, symbol: str) -> float | None:
+    """La cantidad a operar, o `None` si no da para una orden real.
 
-    stop-loss/take-profit NO tienen `symbol` propio a propósito: no eligen
-    par, protegen la entrada que ya se colocó -- y desde que market-order/
-    limit-order pueden operar un par distinto al de la estrategia, el par de
-    esa entrada ya no es necesariamente `strategy.symbol_id`. Sin esto, la
-    fila `Trade` de una entrada en ETHUSDT (con la estrategia en BTCUSDT)
-    quedaría registrada como BTCUSDT.
+    `calc_quantity` redondea el resultado a 4/3/2 decimales según el precio
+    (`app/strategy_conditions.py`), y para un activo caro eso puede dar
+    exactamente CERO: al 2% de 100 USD, con el BTC a 63.487, sale
+    `round(0.0000315, 4) = 0.0`.
 
-    Cae a `strategy.symbol_id` si el output no dice nada -- grafos viejos,
-    outputs de nodos de orden anteriores a este cambio."""
-    for result in state.node_outputs.values():
-        if not isinstance(result.output, dict):
-            continue
-        exchange_order_id = result.output.get("exchange_order_id")
-        if exchange_order_id is not None and str(exchange_order_id) == entry_order_id and result.output.get("symbol"):
-            return str(result.output["symbol"])
-    return state.run.graph.strategy.symbol_id
+    Antes esa orden se colocaba igual. El `PaperBroker` la aceptaba, la llenaba,
+    le disparaba el take-profit y la contaba como operación ganadora -- todo
+    con cantidad 0, así que el balance no se movía ni un céntimo. El log del
+    usuario tenía cinco entradas y cinco TP seguidos con `qty=0.0000` y
+    `balance=1000.00` invariable: un backtest que parecía funcionar y no
+    estaba operando nada.
 
-
-def _ensure_pending_trade(node, state: ExecutionState) -> None:
-    """Crea la fila PENDING de `Trade` (modo `order_mode="independent"`)
-    apenas la entrada se COLOCA (no cuando llena) -- idempotente
-    (`create_pending_trade` no duplica si ya existe una para este
-    `exchange_order_id`), así que da igual si stop-loss Y take-profit lo
-    llaman ambos en la misma pasada. `entry_price` se aproxima con el close
-    del tick actual (mismo criterio que `_compute_exit_level` ya usa para
-    "precio de referencia") -- no hay un `price` real en el output de
-    Market/LimitOrderExecutor para leer directo."""
-    entry_order_ids = find_entry_order_ids(state)
-    if not entry_order_ids:
-        return
-    strategy = state.run.graph.strategy
-    price = float(state.tick.close)
-    quantity = calc_quantity(price, strategy.capital, FULL_POSITION_PERCENT)
-    entry_order_id = entry_order_ids[0]
-    position_manager.create_pending_trade(
-        state.run, symbol=_entry_symbol(state, entry_order_id), side=resolve_trade_side(state), quantity=quantity,
-        entry_price=price, entry_client_order_id=entry_order_id, entry_exchange_order_id=entry_order_id,
-        node=node,
+    Devolver `None` y no colocar es lo correcto: una orden de cantidad cero no
+    es una orden. Se explica en el log con los tres números que hacen falta
+    para arreglarlo (capital, porcentaje y precio)."""
+    capital = resolve_capital(state)
+    percent = resolve_order_percent(node)
+    quantity = calc_quantity(price, capital, percent)
+    if quantity > 0:
+        return quantity
+    logger.warning(
+        "%s (%s): la cantidad calculada es 0 y no se coloca nada. Capital %.2f x %.2f%% = %.2f USD, "
+        "que al precio %.2f queda por debajo de la precisión mínima. Sube el capital o el tamaño (size_pct).",
+        node.client_id, symbol, capital, percent * 100, capital * percent, price,
     )
+    return None
+
+
+def _record_entry(node, state: ExecutionState, *, symbol: str, side: str, quantity: float,
+                  price: float, order_id, market: str, order_type: str) -> None:
+    """Registra en la BD la orden de entrada que se acaba de colocar.
+
+    Antes esto solo pasaba con `order_mode="independent"`, y lo llamaban
+    stop-loss/take-profit adivinando los datos (`quantity` recalculada con
+    `FULL_POSITION_PERCENT`, `entry_price` aproximado con el cierre de la
+    vela). Ahora lo llama el NODO QUE COLOCÓ la orden, con los valores
+    reales, y en todos los modos. Tres cosas dependen de ello:
+
+    · El tracker de órdenes (`workflows/execution/order_tracker.py`) necesita
+      una lista de qué órdenes vigilar en el exchange. Sin fila en la BD, una
+      entrada colocada en Bitunix era invisible para el backend en cuanto
+      terminaba la pasada.
+    · El OCO gestionado por el backend necesita un `Trade` al que colgar el
+      TP y el SL como hermanos, para poder cancelar uno cuando el otro llena.
+    · `Cancel All Orders` puede reflejar la cancelación en la BD y no solo en
+      el exchange.
+
+    Idempotente por `exchange_order_id` (ver `create_pending_trade`), así que
+    un re-dispatch de la misma vela no duplica.
+
+    No propaga: que falle el registro en la BD no debe tumbar la pasada
+    cuando la orden YA está colocada en el exchange -- el log queda con el
+    motivo y el tracker reconciliará por lista de pendientes."""
+    if not order_id:
+        return
+    try:
+        position_manager.create_pending_trade(
+            state.run, symbol=symbol, side=side, quantity=quantity, entry_price=price,
+            entry_client_order_id=str(order_id), entry_exchange_order_id=str(order_id),
+            entry_order_type=order_type, node=node, market=market,
+        )
+    except Exception:
+        logger.exception(
+            "No se pudo registrar en la BD la entrada %s (%s %s) -- la orden SÍ está colocada en el broker.",
+            order_id, symbol, side,
+        )
 
 
 @register_executor
 class StopLossExecutor(NodeExecutor):
-    """Solo calcula y guarda el nivel en context_data — el OCO real (o, en
-    `order_mode="independent"`, la orden de SL independiente) se coloca
-    cuando la orden de entrada efectivamente llena (ver
-    `workflows/execution/execution_report_bridge.py`), no en este mismo
-    pase, para no dejar la salida activa antes de tener posición abierta."""
+    """No coloca nada: guarda el PLAN de la salida en context_data.
+
+    El SL real (el OCO, o la orden independiente) se coloca cuando la orden
+    de entrada efectivamente llena -- ver
+    `workflows/execution/execution_report_bridge.py` -- y no en este mismo
+    pase, para no dejar la salida activa antes de tener posición abierta.
+
+    Lo que cambió: antes se guardaba un PRECIO ya calculado sobre el cierre
+    de la vela; ahora se guarda la receta, y el precio se resuelve con el
+    `fill_price` real de la entrada. Ver `workflows/execution/exit_levels.py`
+    para el caso concreto que esto arregla (un stop-loss de un largo que
+    acababa por encima del precio de entrada)."""
 
     type_key = "stop-loss"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
-        level = _compute_exit_level(node, state, direction=-1)
+        plan = _build_exit_plan(node, state, direction=-1)
         order_mode = node.config.get("order_mode", "oco")
-        internal_ns(state.run.context_data)["_pending_stop_loss"] = level
+        internal_ns(state.run.context_data)["_pending_stop_loss"] = plan
         internal_ns(state.run.context_data)["_pending_stop_loss_mode"] = order_mode
-        if order_mode == "independent":
-            _ensure_pending_trade(node, state)
-        return NodeExecutionResult(output=level)
+        return NodeExecutionResult(output=plan)
 
 
 @register_executor
 class TakeProfitExecutor(NodeExecutor):
-    """Mismo esquema que StopLossExecutor — solo calcula y guarda el nivel."""
+    """Mismo esquema que StopLossExecutor — guarda el plan, no el precio.
+
+    Con `type="rr"` (Risk/Reward) el nivel depende de la distancia al
+    stop-loss, o sea del precio de entrada: es literalmente incalculable
+    durante la pasada. Por eso hasta ahora esa opción del catálogo se
+    comportaba igual que "percent" sin avisar. Ahora se resuelve en el fill,
+    después del stop-loss (ver `exit_levels.resolve_exit_pair`)."""
 
     type_key = "take-profit"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         if not gate_triggered(node, state):
             return NodeExecutionResult(output=None)
-        level = _compute_exit_level(node, state, direction=1)
+        plan = _build_exit_plan(node, state, direction=1)
         order_mode = node.config.get("order_mode", "oco")
-        internal_ns(state.run.context_data)["_pending_take_profit"] = level
+        internal_ns(state.run.context_data)["_pending_take_profit"] = plan
         internal_ns(state.run.context_data)["_pending_take_profit_mode"] = order_mode
-        if order_mode == "independent":
-            _ensure_pending_trade(node, state)
-        return NodeExecutionResult(output=level)
+        return NodeExecutionResult(output=plan)
 
 
 @register_executor
@@ -555,6 +631,12 @@ class CancelOrdersExecutor(NodeExecutor):
     una acción, no una consulta. Sin nada truthy en la entrada no hace nada y
     lo dice en su salida, para que se distinga de "no había nada que
     cancelar".
+
+    Cancela en el exchange Y en la base de datos: los `Trade`/`Order` que el
+    motor había registrado al colocar la orden pasan a CANCELLED. Sin eso, el
+    tracker de órdenes seguiría preguntando por órdenes que ya no existen y
+    -- peor -- al no encontrarlas en la lista de pendientes las interpretaría
+    como LLENADAS, colocando un TP/SL contra una posición inexistente.
     """
 
     type_key = "cancel-all-orders"
@@ -571,15 +653,61 @@ class CancelOrdersExecutor(NodeExecutor):
         if source == "paper":
             pendientes = _paper_pending_orders(broker, symbol)
             for order in pendientes:
-                broker.cancel_order(order["symbol"], order["order_id"])
+                broker.cancel_order(order["symbol"], order["order_id"], market)
             cancelled = [str(o["order_id"]) for o in pendientes]
         else:
             cancelled = broker.cancel_open_orders(market, symbol)
 
+        # No propaga: la cancelación en el exchange YA ocurrió, y hacer fallar
+        # el nodo por un problema al reflejarlo en la BD daría el mensaje
+        # equivocado ("no se canceló") sobre algo que sí se canceló. El
+        # tracker reconcilia después.
+        try:
+            db_cancelled = _mark_db_orders_cancelled(state, symbol)
+        except Exception:
+            logger.exception(
+                "Órdenes canceladas en el broker (%s) pero no se pudo reflejar en la BD.", symbol)
+            db_cancelled = None
+
         return NodeExecutionResult(output={
             "cancelled": cancelled,
             "count": len(cancelled),
+            "db_cancelled": db_cancelled,
             "symbol": symbol,
             "market": market,
             "source": source,
         })
+
+
+def _mark_db_orders_cancelled(state: ExecutionState, symbol: str) -> int:
+    """Refleja en la BD las cancelaciones que el exchange acaba de aceptar.
+
+    Se acota a las órdenes de ESTE `WorkflowRun` y a este símbolo, y solo a
+    las que seguían marcadas como vivas. No se filtra por los ids que devuelve
+    `cancel_open_orders` a propósito: algunos brokers devuelven la lista
+    incompleta (o vacía) aunque la cancelación masiva haya funcionado, y dejar
+    una fila viva en la BD hace que el tracker la lea después como un fill.
+    Marcar todo lo vivo de este par es lo consistente con lo que la llamada
+    acaba de hacer en el exchange.
+
+    Un `Trade` cuya ENTRADA se cancela pasa a CANCELLED. Uno cuyo TP/SL se
+    cancela NO se toca: la posición sigue abierta (solo se quedó sin
+    protección), y decidir qué hacer con ella es del grafo, no de este nodo."""
+    from workflows.models.trade import Order, OrderRole, Trade, TradeStatus
+    from brokers.models.order import OrderStatusChoices
+
+    vivas = Order.objects.filter(
+        trade__workflow_run=state.run,
+        symbol__iexact=symbol,
+        status__in=(OrderStatusChoices.NEW, OrderStatusChoices.PARTIALLY_FILLED),
+    ).select_related("trade")
+
+    afectadas = list(vivas)
+    if not afectadas:
+        return 0
+
+    Order.objects.filter(pk__in=[o.pk for o in afectadas]).update(status=OrderStatusChoices.CANCELED)
+    trade_ids = {o.trade_id for o in afectadas if o.role == OrderRole.ENTRY}
+    if trade_ids:
+        Trade.objects.filter(pk__in=trade_ids, status=TradeStatus.PENDING).update(status=TradeStatus.CANCELLED)
+    return len(afectadas)

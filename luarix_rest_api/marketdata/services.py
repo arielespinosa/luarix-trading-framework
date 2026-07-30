@@ -102,23 +102,80 @@ def _group_contiguous(missing_times: list[datetime], freq: str) -> list[tuple[da
 def bulk_upsert_candles(provider: str, symbol: str, timeframe: str, df: pd.DataFrame) -> None:
     """Inserta/actualiza velas en Candle a partir de un DataFrame con columnas
     date/open/high/low/close/volume/close_time (mismo formato que ya usan
-    PaperBroker/BinanceMarketDataProvider)."""
+    PaperBroker/BinanceMarketDataProvider).
+
+    ⚡ Antes esto hacía `update_or_create` FILA POR FILA, o sea 2 consultas
+    (SELECT + INSERT) por vela. Con la BD en Supabase (remota) eso son ~2
+    viajes de red por vela: un lote de 200 velas tardaba más de un minuto, y
+    era la causa real de que "Verificando velas BTCUSDT 1h" se quedara
+    aparentemente colgado durante minutos en `compile_strategy`. El nombre
+    decía "bulk" desde el principio; la implementación no lo era (está
+    anotado como pendiente en el docstring de `marketdata/coverage.py`).
+
+    Ahora son 2 consultas para TODO el lote:
+
+    1. Un SELECT de los `time` que ya existen para (provider, symbol,
+       timeframe) en el rango del DataFrame.
+    2. Un `bulk_create` de los que faltan.
+
+    Las que ya existen no se reescriben si sus valores coinciden -- una vela
+    CERRADA es un hecho inmutable, reescribirla con los mismos números es
+    tráfico gratis. Las que sí difieren (típicamente solo la última del lote,
+    que pudo bajarse sin cerrar) se actualizan una a una: son pocas o ninguna,
+    así que no vale la pena complicar esto por ellas.
+
+    No se usa `bulk_create(update_conflicts=True)` a propósito: `Candle` tiene
+    `CompositePrimaryKey` y es una tabla PARTICIONADA (`psql_partition`), y el
+    soporte de `ON CONFLICT` en esa combinación es justo el terreno donde un
+    fallo sería sutil. Dos consultas explícitas son igual de rápidas y no
+    dependen de eso."""
+    if df is None or df.empty:
+        return
+
     ensure_partition_exists(provider, symbol)
     key = partition_key(provider, symbol)
+
+    filas = {}
     for _, row in df.iterrows():
-        Candle.objects.update_or_create(
-            provider_symbol=key, interval_code=timeframe, time=row["date"],
-            defaults={
-                "provider": provider,
-                "symbol": symbol,
-                "open": float(row["open"]),
-                "high": float(row["high"]),
-                "low": float(row["low"]),
-                "close": float(row["close"]),
-                "volume": float(row["volume"]),
-                "close_time": row.get("close_time"),
-            },
+        filas[aware(row["date"])] = row
+
+    existentes = {
+        c.time: c
+        for c in Candle.objects.filter(
+            provider_symbol=key, interval_code=timeframe, time__in=list(filas.keys())
         )
+    }
+
+    def _valores(row):
+        return {
+            "open": float(row["open"]),
+            "high": float(row["high"]),
+            "low": float(row["low"]),
+            "close": float(row["close"]),
+            "volume": float(row["volume"]),
+            "close_time": row.get("close_time"),
+        }
+
+    nuevas = []
+    for time, row in filas.items():
+        valores = _valores(row)
+        actual = existentes.get(time)
+        if actual is None:
+            nuevas.append(Candle(
+                provider_symbol=key, interval_code=timeframe, time=time,
+                provider=provider, symbol=symbol, **valores,
+            ))
+            continue
+        if any(getattr(actual, campo) != valor for campo, valor in valores.items()):
+            for campo, valor in valores.items():
+                setattr(actual, campo, valor)
+            actual.save(update_fields=list(valores.keys()))
+
+    if nuevas:
+        # `ignore_conflicts` como red de seguridad: dos workers pidiendo el
+        # mismo rango a la vez (un backtest y el feed en vivo, caso real)
+        # pueden haber insertado la misma vela entre el SELECT y el INSERT.
+        Candle.objects.bulk_create(nuevas, batch_size=1000, ignore_conflicts=True)
 
 
 def ensure_coverage(broker_account: BrokerAccount, symbol: str, timeframe: str, start: datetime, end: datetime) -> None:

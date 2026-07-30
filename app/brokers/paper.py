@@ -268,6 +268,10 @@ class PaperBroker(Broker):
     """
     DATA_PATH = "backtests_data"
     supports_independent_orders = True
+    # El simulador implementa OCO de verdad (`place_oco_order` + la
+    # cancelación de la pierna hermana en `_cancel_other_leg`), así que se
+    # comporta como Binance y no como Bitunix.
+    supports_oco = True
 
     def __init__(
         self,
@@ -389,7 +393,18 @@ class PaperBroker(Broker):
             status=CoreOrderStatus.NEW,
         ), []
 
-    def cancel_order(self, symbol: str, order_id: str) -> OrderAck:
+    def get_order_status(self, symbol: str, order_id: str, market: str = "spot") -> CoreOrderStatus:
+        """El simulador tiene la verdad en memoria -- no hace falta derivarla
+        de la lista de pendientes como en `Broker.get_order_status`."""
+        for order in self.state.pending_orders:
+            if str(order.order_id) == str(order_id):
+                return CoreOrderStatus.NEW
+        for order in self.state.filled_orders:
+            if str(order.order_id) == str(order_id):
+                return CoreOrderStatus.FILLED
+        return CoreOrderStatus.CANCELED
+
+    def cancel_order(self, symbol: str, order_id: str, market: str = "spot") -> OrderAck:
         for order in self.state.pending_orders:
             if str(order.order_id) != order_id:
                 continue
@@ -568,6 +583,23 @@ class PaperBroker(Broker):
         return ack, [fill]
 
     def _filled(self, order: PaperOrder, candle) -> bool:
+        # Una vela solo puede llenar órdenes de SU MISMO par. Parece obvio y no
+        # se comprobaba: `on_candle` recorre TODAS las pendientes y las
+        # comparaba por precio a secas. Con una estrategia de LTCUSDT corriendo
+        # sobre velas de BTCUSDT (caso real de un backtest mal configurado), una
+        # orden límite de LTC a 63 dólares se llenaba en la primera vela de BTC
+        # -- cualquier precio de BTC está por encima. El resultado era un
+        # backtest lleno de operaciones que nunca podrían haber ocurrido.
+        #
+        # Comparación laxa en mayúsculas: los símbolos entran por varios
+        # caminos (config del nodo, `Instrument.pk`, el propio broker) y no
+        # todos garantizan el mismo casing. Una vela SIN símbolo no bloquea:
+        # este helper también se llama con objetos mínimos (tests, un
+        # `SimpleNamespace` con solo high/low), y reventar ahí sería peor que
+        # no poder comprobar el par.
+        candle_symbol = getattr(candle, "symbol", None)
+        if candle_symbol and str(order.symbol).upper() != str(candle_symbol).upper():
+            return False
         if order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price:
             trigger = float(order.stop_price)
             if order.side == OrderSide.SELL:

@@ -183,22 +183,6 @@ def latest_record(output) -> dict | None:
     return None
 
 
-def find_entry_order_ids(state: ExecutionState) -> list[str]:
-    """El `exchange_order_id` de cada nodo de entrada YA ejecutado en esta
-    pasada -- mismo patrón genérico (no hardcodeado por type_id) que
-    `PaperBacktestRunner._track_entry_nodes`, pero disponible DENTRO de la
-    misma pasada: le permite a stop-loss/take-profit crear la fila PENDING
-    de `Trade` (modo independiente) apenas la entrada se coloca, sin esperar
-    a que llene."""
-    order_ids: list[str] = []
-    for result in state.node_outputs.values():
-        if not isinstance(result.output, dict):
-            continue
-        if result.output.get("exchange_order_id"):
-            order_ids.append(str(result.output["exchange_order_id"]))
-    return order_ids
-
-
 def upstream_value(node, state: ExecutionState):
     """El valor conectado a la (primera) entrada de `node` -- el motor ya
     ejecutó ese nodo antes (orden topológico), su resultado está en
@@ -271,26 +255,138 @@ def gate_edge_is_open(edge, state: ExecutionState) -> bool | None:
     return bool(gate_result) is (edge.source_port == "true")
 
 
-def _upstream_triggered(node, state: ExecutionState) -> bool:
-    """El motor no poda el sub-grafo según resultados condicionales (sin
-    if/switch reales) — los nodos de ejecución/gate se auto-gatillan mirando
-    si el nodo conectado a su entrada produjo algo accionable (ver plan,
-    sección "Alcance explícito"). OR, no AND: dispara si CUALQUIER upstream
-    fue truthy — por eso un gate de riesgo debe ir EN SERIE, no en paralelo.
+# `data_type` de un puerto de entrada que recibe DATOS, no una señal de
+# disparo: la estructura de un Order Block, la serie de un ATR, las velas de un
+# trigger, o un sub-nodo de configuración. Un cable que llega a uno de estos
+# NUNCA es la compuerta del nodo.
+_NON_GATE_DATA_TYPES = ("structure", "series", "candles", "chart", "broker")
 
-    Las aristas que vienen de un gate booleano (IF, Max Filled Operations) se
-    juzgan por su PUERTO, no por la truthiness del resultado -- ver
-    `gate_edge_is_open`."""
+
+def gate_port_ids(node) -> set[str] | None:
+    """Qué puertos de entrada de `node` cuentan como COMPUERTA, según su propia
+    definición de catálogo. `None` = no se pudo determinar (nodo falso en un
+    test, puertos dinámicos sin declarar), y entonces quien llama se queda con
+    el criterio de antes: mirar todas las aristas.
+
+    Existe por un bug real y grave: `gate_triggered`/`_upstream_triggered`
+    ignoraban `edge.target_port` por completo y hacían un OR sobre TODAS las
+    aristas entrantes. Un `limit-order` con esto cableado --
+
+        node_9(if).true       -> node_11.in          (la compuerta)
+        node_1(on-candle).out -> node_11.structure   (datos)
+
+    -- colocaba una orden EN CADA VELA aunque el IF diera False, porque la
+    vela que entra por `structure` es un dict no vacío, o sea truthy, y el OR
+    la tomaba por señal de disparo. El usuario lo vio en sus logs: tres velas
+    seguidas con `if: {"result": false}` y, debajo, "Orden limit order
+    colocada". Un backtest entero invalidado sin un solo error.
+
+    El catálogo ya distinguía los dos tipos de puerto (`data_type: "any"`/
+    `"signal"` para las compuertas; `"structure"`/`"series"`/`"candles"` para
+    los datos; `is_subnode_slot` para la configuración) -- solo faltaba que el
+    motor lo honrara."""
+    inputs = getattr(getattr(node, "type", None), "inputs", None)
+    if not inputs:
+        return None
+    gates = {
+        port["id"]
+        for port in inputs
+        if not port.get("is_subnode_slot") and port.get("data_type") not in _NON_GATE_DATA_TYPES
+    }
+    return gates or None
+
+
+def _edge_is_from_subnode(edge) -> bool:
+    """¿El origen de esta arista es un SUB-NODO (Broker, Chart, Use in chart)?
+
+    Un sub-nodo es configuración, no una señal: `is_executable=False`, nunca
+    corre por su propio executor y por tanto nunca produce output. Con la
+    compuerta en AND eso lo convertiría en un cable permanentemente cerrado, y
+    cualquier nodo con un Broker enchufado no dispararía JAMÁS (lo detectaron
+    los tests de `cancel-all-orders` y de enrutado de órdenes en cuanto el AND
+    entró).
+
+    Se comprueba por el ORIGEN y no solo por el puerto porque `gate_port_ids`
+    puede devolver `None` (nodo sin tipo declarado), y en ese caso el filtro
+    por puerto no protege. El motor ya hace la misma exclusión en su chequeo de
+    inputs ausentes (`engine.py`, `subnode_slot_ports`)."""
+    source = getattr(edge, "source_node", None)
+    return getattr(getattr(source, "type", None), "node_kind", None) == "subnode"
+
+
+def _is_gate_edge(edge, gate_ports: set[str] | None) -> bool:
+    """¿Esta arista llega al puerto de compuerta del nodo?
+
+    Nunca si viene de un sub-nodo. Por lo demás: el puerto manda, y sin
+    puertos conocidos (`None`) cuentan todas."""
+    if _edge_is_from_subnode(edge):
+        return False
+    return gate_ports is None or edge.target_port in gate_ports
+
+
+def _edge_is_open(edge, state: ExecutionState) -> bool:
+    """¿Este cable concreto está dando luz verde?
+
+    Un gate booleano (IF, Max Filled Operations) se juzga por su PUERTO de
+    salida y no por la truthiness del resultado: colgar del puerto `false` de
+    un IF significa "dispara cuando dé False" -- ver `gate_edge_is_open`.
+    Cualquier otro upstream, por la truthiness de su output.
+
+    Un upstream que NO corrió cuenta como CERRADO. Es la dirección
+    conservadora en un motor que mueve dinero: ante la duda, no se opera."""
+    por_puerto = gate_edge_is_open(edge, state)
+    if por_puerto is not None:
+        return por_puerto
+    upstream = state.node_outputs.get(edge.source_node_id)
+    return upstream is not None and truthy_output(upstream.output)
+
+
+def _all_gates_open(node, state: ExecutionState, skip_source_types: tuple[str, ...] = ()) -> bool:
+    """¿Están abiertos TODOS los cables que llegan a la compuerta de `node`?
+
+    ⚠ Esto es AND, y antes era OR. Cambio de comportamiento pedido
+    explícitamente por el usuario: "un nodo debe esperar a tener todos sus
+    inputs llenos para avanzar; si le falta 1, ese nodo no avanza".
+
+    Por qué el AND es lo correcto y no solo lo pedido: con OR, dos gates en
+    paralelo sobre el mismo nodo hacían que CUALQUIERA de los dos lo
+    disparara, así que un gate de riesgo colocado en paralelo no protegía
+    nada. Estaba documentado como una trampa a evitar ("un gate de riesgo debe
+    ir EN SERIE, no en paralelo") en vez de arreglado. Con AND, en serie y en
+    paralelo significan lo mismo y la trampa desaparece.
+
+    Sin ningún cable de compuerta -> `False`: un nodo de ejecución sin señal
+    no dispara. (Los triggers no pasan por acá; tienen su propio executor.)
+
+    `skip_source_types` deja fuera del AND los upstreams cuyo output es una
+    REFERENCIA y no una señal -- ver `gate_triggered`."""
+    gate_ports = gate_port_ids(node)
+    abiertos = 0
     for edge in node.incoming_edges.all():
-        por_puerto = gate_edge_is_open(edge, state)
-        if por_puerto is not None:
-            if por_puerto:
-                return True
+        if not _is_gate_edge(edge, gate_ports):
             continue
-        upstream = state.node_outputs.get(edge.source_node_id)
-        if upstream is not None and truthy_output(upstream.output):
-            return True
-    return False
+        source_node = state.executed_nodes.get(edge.source_node_id)
+        if source_node is not None and source_node.type_id in skip_source_types:
+            continue
+        if not _edge_is_open(edge, state):
+            return False
+        abiertos += 1
+    return abiertos > 0
+
+
+def _upstream_triggered(node, state: ExecutionState) -> bool:
+    """¿Debe este nodo de ejecución hacer su trabajo en esta pasada?
+
+    El motor no poda el sub-grafo según resultados condicionales (sin
+    if/switch reales) — los nodos de ejecución se auto-gatillan mirando lo que
+    llega a su COMPUERTA. Dos filtros, los dos necesarios:
+
+    · Solo cuentan las aristas que llegan a un puerto de compuerta. Las que
+      llegan a un puerto de DATOS (`structure`, `reference`, sub-nodos) se
+      ignoran -- ver `gate_port_ids` para el bug real que esto arregla.
+    · De esas, tienen que estar abiertas TODAS (AND) -- ver `_all_gates_open`.
+    """
+    return _all_gates_open(node, state)
 
 
 # Tipos de nodo cuyo output es una referencia de ESTRUCTURA (order block,
@@ -300,32 +396,25 @@ _STRUCTURE_DATA_TYPES = ("bullish-ob", "bearish-ob", "swing-high", "swing-low", 
 
 
 def gate_triggered(node, state: ExecutionState) -> bool:
-    """Como `_upstream_triggered`, pero ignora los edges cuyo upstream es un
-    nodo de referencia de estructura (`_STRUCTURE_DATA_TYPES`). Necesario en
-    nodos que ADEMÁS de su gate de disparo reciben edges de estructura (ej.
-    `stop-loss` con `type="structure_atr"` lee un `bullish-ob`/`swing-low`/
-    `atr` corriente arriba para la fórmula real de SL) -- esos outputs son
-    casi siempre truthy (lista/dict no vacío) sin
-    relación con si la señal de entrada disparó, y `_upstream_triggered`
-    (OR ciego) los confundiría con el gate real.
+    """Como `_upstream_triggered`, con un segundo filtro por TIPO DE NODO
+    corriente arriba (`_STRUCTURE_DATA_TYPES`) además del filtro por puerto.
 
-    Igual que `_upstream_triggered`, una arista que viene de un gate booleano
-    se juzga por su PUERTO (`gate_edge_is_open`): colgar del puerto `false`
-    de un IF significa "dispara cuando dé False", no "dispara si su
+    Los dos filtros atacan el mismo problema desde lados distintos, y hacen
+    falta los dos:
+
+    · Por PUERTO (`gate_port_ids`, en `_upstream_triggered`): descarta lo que
+      llega a `structure`/`reference`/sub-nodos. Es el filtro fuerte -- lo
+      dice la topología, no el tipo del vecino.
+    · Por TIPO de upstream: red de seguridad para un Order Block cableado por
+      error al puerto `in` en vez de a `structure`. Su output es una lista no
+      vacía casi siempre, así que sin esto se leería como disparo permanente.
+
+    Igual que `_upstream_triggered`, hacen falta TODAS las compuertas abiertas
+    (AND, ver `_all_gates_open`), y una arista que viene de un gate booleano se
+    juzga por su PUERTO de salida (`gate_edge_is_open`): colgar del puerto
+    `false` de un IF significa "dispara cuando dé False", no "dispara si su
     resultado es truthy"."""
-    for edge in node.incoming_edges.all():
-        source_node = state.executed_nodes.get(edge.source_node_id)
-        if source_node is not None and source_node.type_id in _STRUCTURE_DATA_TYPES:
-            continue
-        por_puerto = gate_edge_is_open(edge, state)
-        if por_puerto is not None:
-            if por_puerto:
-                return True
-            continue
-        upstream = state.node_outputs.get(edge.source_node_id)
-        if upstream is not None and truthy_output(upstream.output):
-            return True
-    return False
+    return _all_gates_open(node, state, skip_source_types=_STRUCTURE_DATA_TYPES)
 
 
 def resolve_trade_side(state: ExecutionState) -> str:
@@ -401,6 +490,37 @@ def resolve_symbol(node, state: ExecutionState) -> str:
     del broker."""
     configured = str(node.config.get("symbol") or "").strip().upper()
     return configured or state.run.graph.strategy.symbol_id
+
+
+def resolve_capital(state: ExecutionState) -> float:
+    """El capital sobre el que se dimensiona una orden en ESTA corrida.
+
+    En un BACKTEST es el `initial_capital` del `BacktestRun` -- el número que
+    el usuario escribió al lanzarlo. En cualquier otro modo, el
+    `Strategy.capital`.
+
+    Antes se usaba SIEMPRE `strategy.capital`, y eso hacía que un backtest
+    mintiera de dos formas a la vez: `PaperBacktestRunner` arranca el
+    `PaperBroker` y las estadísticas con `run.initial_capital`
+    (`paper_runner.py`), pero las órdenes se dimensionaban con el de la
+    estrategia. Dos números distintos para la misma cosa.
+
+    El caso real que lo destapó: estrategia con capital 100, backtest lanzado
+    con 1000. Cada orden se dimensionaba al 2% de 100 = 2 USD y, al precio del
+    BTC, `calc_quantity` redondeaba eso a CERO -- órdenes fantasma que llenaban
+    y "ganaban" sin mover el balance ni un céntimo.
+
+    Import local, mismo motivo que `resolve_data_provider` unas líneas arriba:
+    `state.run.backtest_runs` es la relación inversa y no hace falta importar
+    nada, pero el acceso puede no existir en los dobles de test."""
+    backtest_run = None
+    try:
+        backtest_run = state.run.backtest_runs.first()
+    except Exception:
+        backtest_run = None
+    if backtest_run is not None and backtest_run.initial_capital:
+        return float(backtest_run.initial_capital)
+    return float(state.run.graph.strategy.capital)
 
 
 # `calc_quantity` exige 0 < percent < 1 ESTRICTO, así que "todo el capital"

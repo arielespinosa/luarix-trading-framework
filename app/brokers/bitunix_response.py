@@ -68,7 +68,16 @@ def unwrap(raw: Any, action: str, *, on_null: Any = _RAISE) -> Any:
     ok = code is None or str(code) == _SUCCESS_CODE
     if ok and on_null is not _RAISE:
         return on_null
+    hints = {
+        "100011": "IP no autorizada (whitelist) o credenciales incorrectas.",
+        "100012": "Credenciales inválidas o API key desactivada.",
+    }
+    hint = ""
+    for c, h in hints.items():
+        if str(code) == c:
+            hint = f" {h}"
+    if not hint and str(code) == "1":
+        hint = " Error interno del servidor Bitunix (System Error)."
     raise BitunixApiError(
-        f"Bitunix rechazó {action} — code={code!r} msg={raw.get('msg')!r}. "
-        f"Lo más habitual es la whitelist de IPs de la API key, o unas credenciales incorrectas."
+        f"Bitunix rechazó {action} — code={code!r} msg={raw.get('msg')!r}.{hint}"
     )

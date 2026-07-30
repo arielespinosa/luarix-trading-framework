@@ -163,7 +163,15 @@ class CompileStrategyPhaseSequencingTests(TestCase):
             result = compile_strategy(graph, WorkflowRunMode.MANUAL, start=_START, end=_END)
 
         self.assertFalse(result.ok)
-        self.assertIn("no devolvió todas las velas esperadas", result.errors[0])
+        # El mensaje cambió: ahora dice cuántas velas hay de cuántas y qué
+        # rango cubren, porque el texto genérico anterior no permitía
+        # distinguir "el broker no tiene ese histórico" de "el broker devuelve
+        # solo la ventana reciente" (el caso real de Bitunix) ni de "falta un
+        # hueco de tres velas". Con `start`/`end` como strings -- solo pasa en
+        # este test, los llamadores reales pasan datetimes -- el detalle no se
+        # puede calcular y cae al texto sin números, que es justo el
+        # comportamiento defensivo que se quiere.
+        self.assertIn("Faltan velas de BTCUSDT 1h", result.errors[0])
         mock_ensure_coverage.assert_called_once()
 
 

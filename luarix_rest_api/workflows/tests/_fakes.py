@@ -10,8 +10,9 @@ from workflows.execution.types import ExecutionState
 
 
 class FakeNodeType:
-    def __init__(self, node_kind: str = "standard"):
+    def __init__(self, node_kind: str = "standard", inputs=None):
         self.node_kind = node_kind
+        self.inputs = inputs
 
 
 class FakeSourceNode:
@@ -53,9 +54,20 @@ class FakeEdgeQuerySet:
 
 
 class FakeNode:
-    def __init__(self, config=None, incoming_edges=None):
+    """`inputs` opcional: la lista de puertos de entrada tal como los declara
+    el catálogo (`[{"id": "in", "data_type": "any"}, ...]`). Sin ella,
+    `gate_port_ids` devuelve `None` y los helpers de compuerta se quedan con el
+    criterio antiguo de mirar TODAS las aristas -- lo que mantiene válidos los
+    tests que no se ocupan de puertos. Los que sí, la pasan."""
+
+    def __init__(self, config=None, incoming_edges=None, inputs=None, client_id="fake_node"):
         self.config = config or {}
         self.incoming_edges = FakeEdgeQuerySet(incoming_edges or [])
+        self.type = FakeNodeType(inputs=inputs)
+        # Los executors lo usan en sus mensajes de log ("el nodo X no colocó
+        # nada porque..."), así que un doble sin `client_id` reventaba en el
+        # camino de aviso -- justo el que se quiere poder testear.
+        self.client_id = client_id
 
 
 class FakeNodeQuerySet:

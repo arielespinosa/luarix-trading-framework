@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from workflows.execution import nodes  # noqa: F401  (puebla el registro de NodeExecutor)
 from workflows.execution.graph_utils import reachable_from
+from workflows.execution.nodes._shared import gate_port_ids
 from workflows.execution.registry import get_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult, WorkflowHalt
 from workflows.models import (
@@ -437,6 +438,24 @@ class WorkflowEngine:
             if not all_edges:
                 return False
             edges = all_edges
+
+        # Solo las aristas que llegan a la COMPUERTA deciden si hay camino
+        # abierto. Un cable a un puerto de datos (`structure`, `reference`) no
+        # rescata a un nodo de una rama cerrada: antes bastaba uno para que el
+        # nodo dejara de ser podable, y como los puertos de datos vienen de
+        # nodos normales (no gates), el bucle de abajo devolvía "path abierto"
+        # en el primer cable. El caso real: un `limit-order` con la vela
+        # cableada a `structure` seguía corriendo con el IF en False -- y el
+        # log decía que había corrido, no que la rama estaba cerrada.
+        #
+        # Sin puertos declarables (`None`), se mira todo, como antes.
+        gate_ports = gate_port_ids(node)
+        if gate_ports is not None:
+            solo_compuerta = [e for e in edges if e.target_port in gate_ports]
+            # Si TODO lo que entra son datos, no hay compuerta que juzgar y no
+            # se poda: la decisión de disparar o no es del executor.
+            if solo_compuerta:
+                edges = solo_compuerta
 
         for edge in edges:
             source_node = (nodes_by_pk or {}).get(edge.source_node_id) or state.executed_nodes.get(edge.source_node_id)

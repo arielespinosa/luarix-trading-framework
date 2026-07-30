@@ -114,7 +114,30 @@ class LiveFeedManager:
                 self._resync()
             except Exception:
                 logger.exception("LiveFeedManager: fallo re-sincronizando suscripciones")
+            try:
+                self._poll_orders()
+            except Exception:
+                logger.exception("LiveFeedManager: fallo reconciliando órdenes")
             time.sleep(self.resync_seconds)
+
+    def _poll_orders(self) -> None:
+        """Pregunta al exchange si alguna de nuestras órdenes vivas cambió.
+
+        Va en el MISMO bucle que las suscripciones de velas, y no en un
+        proceso aparte, porque las dos cosas son lo mismo: mantener el estado
+        del backend al día con el mundo exterior. Y va DESPUÉS del resync a
+        propósito -- un grafo que acaba de pasar a LIVE queda suscrito a sus
+        velas antes de que se le reconcilien las órdenes.
+
+        Es la única vía por la que el backend se entera de un fill REAL:
+        ningún broker del proyecto tiene stream de datos de usuario enganchado
+        (ver `workflows/execution/order_tracker.py`). Import local para no
+        cargar el bridge -- y con él el motor entero -- al importar este
+        módulo."""
+        from workflows.execution.order_tracker import poll_all_live_graphs
+
+        for novedad in poll_all_live_graphs():
+            logger.info("OrderTracker: %s", novedad)
 
     def stop(self) -> None:
         self._running = False

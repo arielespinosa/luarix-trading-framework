@@ -44,7 +44,18 @@ def summarize_log_entry(node_type_id: str, output) -> str:
     if node_type_id in ("market-order", "limit-order"):
         return f"Orden {node_type_id.replace('-', ' ')} colocada"
     if node_type_id in ("stop-loss", "take-profit"):
-        return f"{node_type_id.replace('-', ' ').capitalize()} calculado en {output}"
+        label = node_type_id.replace("-", " ").capitalize()
+        # Desde que estos nodos guardan un PLAN en vez de un precio (ver
+        # `workflows/execution/exit_levels.py`), el número que se enseña acá
+        # es una ESTIMACIÓN sobre el cierre actual: el precio definitivo sale
+        # cuando la entrada llena. Decirlo en el log evita justo la lectura
+        # equivocada de antes -- "el TP quedó en 64510" cuando la entrada
+        # todavía ni existía.
+        if isinstance(output, dict) and "preview" in output:
+            preview = output["preview"]
+            preview_text = f"{preview:.2f}" if isinstance(preview, (int, float)) else str(preview)
+            return f"{label} armado ({output.get('kind', 'percent')} {output.get('value')}) — ≈{preview_text} al cierre actual, se fija al llenar la entrada"
+        return f"{label} calculado en {output}"
     if node_type_id == "performance-timer":
         return f"Performance timer: {output}s elapsed"
     if node_type_id == "log" and isinstance(output, dict):

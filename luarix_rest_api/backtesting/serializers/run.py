@@ -9,7 +9,7 @@ class BacktestRunSerializer(serializers.ModelSerializer):
         model = BacktestRun
         fields = [
             "id", "strategy", "workflow_run", "data_source_account", "symbol", "timeframe",
-            "initial_capital", "final_capital", "start_time", "end_time", "status",
+            "initial_capital", "final_capital", "start_time", "end_time", "status", "progress_pct",
             "processing_time_seconds", "config_snapshot", "equity_curve", "logs",
             "total_pnl", "total_pnl_pct", "trade_pnl", "total_fees", "n_trades", "n_tp", "n_sl",
             "win_rate", "long_trades", "short_trades", "long_win_rate", "short_win_rate",
@@ -71,6 +71,27 @@ class BacktestRunCreateSerializer(serializers.ModelSerializer):
                 "timeframe": (
                     f"\"{timeframe}\" no coincide con ningún nodo On Candle de esta estrategia "
                     f"(encontrados: {found})."
+                )
+            })
+
+        # Mismo espíritu que el chequeo de timeframe de arriba, y por un
+        # incidente real: se lanzó un backtest de BTCUSDT sobre una estrategia
+        # de LTCUSDT. El resultado no fue un error sino algo peor -- las velas
+        # eran de BTC, pero las órdenes llevaban el símbolo de la ESTRATEGIA
+        # (`resolve_symbol` lee `strategy.symbol_id`), y `PaperBroker` no
+        # comprueba el símbolo al llenar: rellenó órdenes de LTC con velas de
+        # BTC. Encima, al precio del BTC la cantidad se redondeaba a cero, así
+        # que el backtest "funcionó" sin operar nada.
+        #
+        # Un backtest opera el par de su estrategia. Que el campo exista es una
+        # comodidad del formulario, no una elección real.
+        symbol = attrs.get("symbol")
+        if symbol is not None and strategy.symbol_id != getattr(symbol, "pk", symbol):
+            raise serializers.ValidationError({
+                "symbol": (
+                    f"\"{getattr(symbol, 'pk', symbol)}\" no es el par de esta estrategia "
+                    f"({strategy.symbol_id}). Un backtest solo puede correr sobre el par de su "
+                    "estrategia -- cámbialo en los ajustes de la estrategia si quieres otro."
                 )
             })
         return attrs

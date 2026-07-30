@@ -29,6 +29,7 @@ class _FakeBroker:
 
     def __init__(self):
         self.cancelled: list[str] = []
+        self.cancelled_markets: list[str] = []
         self._next_id = 1000
 
     def place_order(self, order):
@@ -39,8 +40,13 @@ class _FakeBroker:
         )
         return ack, []
 
-    def cancel_order(self, symbol, order_id):
+    def cancel_order(self, symbol, order_id, market="spot"):
+        # `market` es parte de la firma desde que `Broker.cancel_order` lo
+        # acepta: en Bitunix spot y futuros son APIs distintas, y cancelar el
+        # TP de una posición de futuros por la vía de spot no encuentra la
+        # orden y devuelve un OK falso. Se registra para poder afirmarlo.
         self.cancelled.append(order_id)
+        self.cancelled_markets.append(market)
         return OrderAck(exchange_order_id=order_id, symbol=symbol, status=CoreOrderStatus.CANCELED)
 
 
