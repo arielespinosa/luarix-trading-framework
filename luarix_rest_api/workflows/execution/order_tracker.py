@@ -55,8 +55,8 @@ from django.utils import timezone
 from brokers.models.order import OrderStatusChoices
 from workflows.execution.execution_report_bridge import handle_execution_report
 from workflows.execution.position_manager import trade_market
-from workflows.models import WorkflowGraph, WorkflowGraphStatus
-from workflows.models.trade import Order, OrderRole, TradeStatus
+from workflows.models import WorkflowGraph, WorkflowGraphStatus, WorkflowRunMode
+from workflows.models.trade import Order, OrderRole, Trade, TradeStatus
 
 logger = logging.getLogger(__name__)
 
@@ -109,28 +109,87 @@ def _expected_fill_price(order: Order) -> float:
     return float(order.fill_price or order.price or order.stop_price or 0.0)
 
 
-def _broker_for_graph(graph: WorkflowGraph):
-    """El broker REAL de este grafo, o `None` si no tiene ninguno.
+def real_broker_account_for_graph(graph: WorkflowGraph, node=None):
+    """La `BrokerAccount` REAL de este grafo, o `None` si no tiene ninguna.
 
     Misma escalera de resolución que usan los nodos de cuenta
-    (`nodes/execution.py::_account_context`): el sub-nodo Broker del On Candle
-    y, si no, `graph.data_broker_account`. Devuelve `None` para un grafo que
-    solo opera contra el simulador -- ahí no hay nada que vigilar, porque los
-    fills del `PaperBroker` ya llegan por `on_execution_report` en el momento
-    en que ocurren.
+    (`nodes/execution.py::_account_context`), de lo más específico a lo más
+    general:
+
+    1. El sub-nodo Broker enchufado a `node` -- el nodo que COLOCÓ la orden,
+       cuando quien llama sabe cuál fue (`Trade.entry_node`). Es el único
+       camino que acierta con el patrón "Execute up to" del builder, donde el
+       usuario cablea el broker directamente al nodo de orden y el On Candle
+       puede no tener ninguno.
+    2. El sub-nodo Broker de cualquier On Candle del grafo.
+    3. El sub-nodo Broker de CUALQUIER otro nodo que tenga uno. Sin este
+       escalón, un grafo probado solo con "Execute up to" (broker cableado al
+       nodo de orden, On Candle pelado) se reportaba como "esta estrategia no
+       tiene exchange conectado" en la UI aunque hubiera colocado órdenes
+       reales.
+    4. `graph.data_broker_account`, el fallback a nivel de grafo entero.
+
+    `None` para un grafo que solo opera contra el simulador -- ahí no hay nada
+    que reconciliar, porque los fills del `PaperBroker` ya llegan por
+    `on_execution_report` en el momento en que ocurren.
 
     Los imports van dentro: `live_manager` importa `dispatch` -> `engine` ->
     los nodos, y este módulo lo importa `live_manager` a su vez. Mismo patrón
     que ya usan `nodes/execution.py::_account_context` y
     `nodes/_shared.py::resolve_df` por la misma razón."""
-    from marketdata.services import instantiate_broker
-    from workflows.execution.live_manager import resolve_broker_account_for_on_candle
+    from workflows.execution.live_manager import (
+        connected_broker_subnode,
+        resolve_broker_account_for_on_candle,
+    )
 
-    for trigger in graph.nodes.filter(type_id="on-candle"):
-        account = resolve_broker_account_for_on_candle(trigger, graph)
+    candidates = ([node] if node is not None else []) + list(graph.nodes.filter(type_id="on-candle"))
+    # Los DEMÁS nodos con un sub-nodo Broker cableado. Se sacan de las aristas
+    # en UNA query (`target_port="broker"` es justo lo que
+    # `connected_broker_subnode` busca) en vez de preguntarle nodo por nodo al
+    # grafo entero, que es lo que costaría recorrer `graph.nodes`.
+    ya_vistos = {c.pk for c in candidates if getattr(c, "pk", None) is not None}
+    for edge in graph.edges.filter(target_port="broker").select_related("target_node").order_by("pk"):
+        if edge.target_node_id in ya_vistos:
+            continue
+        ya_vistos.add(edge.target_node_id)
+        candidates.append(edge.target_node)
+
+    for candidate in candidates:
+        subnode = connected_broker_subnode(candidate)
+        if subnode is None:
+            # Sin sub-nodo propio no se decide nada acá: dejar que
+            # `resolve_broker_account_for_on_candle` caiga en
+            # `graph.data_broker_account` desde ESTE candidato haría ganar al
+            # fallback de grafo entero por delante del sub-nodo explícito de
+            # otro candidato. El fallback va abajo, una sola vez.
+            continue
+        if subnode.type_id == "paperbroker":
+            # Cableado a propósito al simulador. Si es EL nodo que colocó la
+            # orden, se corta acá: no es que "no se encontró" broker real, es
+            # que ese nodo no colocó nada en ningún exchange, y seguir
+            # buscando acabaría preguntándole a otra cuenta por una orden que
+            # nunca existió allí. Si es solo otro On Candle del grafo, no dice
+            # nada sobre los demás -- se sigue mirando.
+            if candidate is node:
+                return None
+            continue
+        account = resolve_broker_account_for_on_candle(candidate, graph)
         if account is not None and account.broker_id != "PAPER":
-            return instantiate_broker(account)
+            return account
+
+    fallback = graph.data_broker_account
+    if fallback is not None and fallback.broker_id != "PAPER":
+        return fallback
     return None
+
+
+def real_broker_for_graph(graph: WorkflowGraph, node=None):
+    """El broker REAL instanciado de este grafo, o `None`. Ver
+    `real_broker_account_for_graph` para la escalera de resolución."""
+    from marketdata.services import instantiate_broker
+
+    account = real_broker_account_for_graph(graph, node)
+    return instantiate_broker(account) if account is not None else None
 
 
 def _reconcile_order(run, broker, order: Order) -> str | None:
@@ -177,7 +236,7 @@ def poll_graph(graph: WorkflowGraph) -> list[str]:
     if run is None:
         return []
 
-    broker = _broker_for_graph(graph)
+    broker = real_broker_for_graph(graph)
     if broker is None:
         return []
 
@@ -250,4 +309,95 @@ def poll_all_live_graphs() -> list[str]:
             novedades.extend(poll_graph(graph))
         except Exception:
             logger.exception("order_tracker: fallo reconciliando el grafo %s", graph.pk)
+    return novedades
+
+
+def resync_strategy(strategy) -> list[str]:
+    """Reconciliación BAJO DEMANDA de UNA estrategia -- lo que dispara el
+    botón "Re-sync broker" del tab Operations.
+
+    Se diferencia de `poll_graph` en tres cosas, y las tres importan:
+
+    · No exige que el grafo esté LIVE. El caso que motiva este botón es
+      justamente el contrario: el usuario probó contra el broker desde el
+      builder ("Execute up to" con el interruptor de broker real), canceló las
+      órdenes a mano en el exchange, y la BD se quedó con el último estado que
+      vio -- NEW. Sin worker en vivo corriendo, nadie iba a enterarse nunca.
+    · No mira solo `graph.active_run`, sino TODOS los `WorkflowRun` de la
+      estrategia que no sean backtest. Cada `Trade` se reconcilia contra su
+      propio run, que es el que `handle_execution_report` necesita.
+    · Resuelve el broker por el nodo que colocó cada orden
+      (`Trade.entry_node`), no solo por el On Candle -- ver
+      `real_broker_account_for_graph`.
+
+    ⚠ No es una consulta de solo lectura. Reutiliza `_reconcile_order`, así
+    que una entrada que resulte LLENADA pasa por `handle_execution_report` y
+    eso COLOCA el TP y el SL reales en el exchange, igual que haría el worker
+    en vivo. Es deliberado: dejar en la BD una posición abierta y desprotegida
+    porque nadie estaba mirando es peor que colocar las salidas tarde.
+
+    Devuelve una línea por cambio detectado, con orden/símbolo/estado -- no un
+    "listo". Si no cambió nada, devuelve la lista vacía y quien llama lo dice
+    con sus palabras."""
+    graph = getattr(strategy, "workflow_graph", None)
+    if graph is None:
+        return []
+
+    trades = list(
+        Trade.objects.filter(strategy=strategy, status__in=_OPEN_TRADE_STATUSES)
+        .exclude(workflow_run__run_mode=WorkflowRunMode.BACKTEST)
+        .select_related("workflow_run", "entry_node")
+        .prefetch_related("orders")
+        .order_by("-created_at")
+    )
+    # Mismo filtro de seguridad que `poll_graph`: solo se le pregunta al
+    # exchange por lo que SALIÓ al exchange. `!= "real"` y no `== "paper"` a
+    # propósito -- un Trade anterior a la marca `venue` no la tiene, y para
+    # ésos lo seguro es no mandarlos.
+    trades = [t for t in trades if (t.metadata or {}).get("venue") == "real"]
+    if not trades:
+        return []
+
+    novedades = []
+    # Un broker por nodo de entrada, no por trade: instanciarlo abre un
+    # cliente HTTP contra el exchange y varios trades del mismo nodo comparten
+    # exactamente la misma cuenta.
+    brokers: dict[int | None, object] = {}
+    for trade in trades:
+        key = trade.entry_node_id
+        if key not in brokers:
+            try:
+                brokers[key] = real_broker_for_graph(graph, trade.entry_node)
+            except Exception:
+                logger.exception(
+                    "resync: no se pudo instanciar el broker del nodo %s (estrategia %s).",
+                    key, strategy.pk,
+                )
+                brokers[key] = None
+        broker = brokers[key]
+        if broker is None:
+            continue
+
+        for order in sorted(trade.orders.all(), key=lambda o: (0 if o.role == OrderRole.ENTRY else 1, o.pk)):
+            if order.status not in _LIVE_STATUSES or not order.exchange_order_id:
+                continue
+            # Igual que en `poll_graph`: la iteración anterior pudo cerrar el
+            # trade (el TP llenó y se canceló el SL), y preguntar por una
+            # orden que acabamos de cancelar nosotros solo gasta una llamada.
+            trade.refresh_from_db()
+            if trade.status not in _OPEN_TRADE_STATUSES:
+                break
+            order.refresh_from_db()
+            if order.status not in _LIVE_STATUSES:
+                continue
+            try:
+                novedad = _reconcile_order(trade.workflow_run, broker, order)
+            except Exception:
+                logger.exception(
+                    "resync: fallo reconciliando la orden %s (%s) del trade %s.",
+                    order.exchange_order_id, order.symbol, trade.pk,
+                )
+                continue
+            if novedad:
+                novedades.append(f"{trade.symbol}: {novedad}")
     return novedades

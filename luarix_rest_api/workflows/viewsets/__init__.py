@@ -13,6 +13,7 @@ from workflows.viewsets.node_execution import (
     WorkflowNodeExecuteView,
     WorkflowNodePreviewView,
 )
+from workflows.viewsets.trades import StrategyTradesResyncView, StrategyTradesView
 
 __all__ = [
     "WorkflowGraphView",
@@ -27,4 +28,6 @@ __all__ = [
     "WorkflowNodeExecuteView",
     "WorkflowChartCandlesView",
     "WorkflowNodePreviewView",
+    "StrategyTradesView",
+    "StrategyTradesResyncView",
 ]

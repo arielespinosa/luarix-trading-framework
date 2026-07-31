@@ -5,6 +5,8 @@ from workflows.viewsets import (
     ConditionOperatorCatalogView,
     NodeCatalogView,
     NodeDocsView,
+    StrategyTradesResyncView,
+    StrategyTradesView,
     WorkflowChartCandlesView,
     WorkflowDeploymentViewSet,
     WorkflowGraphContextView,
@@ -32,6 +34,18 @@ urlpatterns = [
         "workflows/strategies/<int:strategy_id>/graph/operations/",
         WorkflowGraphOperationsView.as_view(),
         name="workflow-graph-operations",
+    ),
+    # Operaciones REALES persistidas (`workflows.models.trade.Trade`), no el
+    # snapshot volátil del run activo que sirve `.../graph/operations/`.
+    path(
+        "workflows/strategies/<int:strategy_id>/trades/",
+        StrategyTradesView.as_view(),
+        name="strategy-trades",
+    ),
+    path(
+        "workflows/strategies/<int:strategy_id>/trades/resync/",
+        StrategyTradesResyncView.as_view(),
+        name="strategy-trades-resync",
     ),
     path(
         "workflows/strategies/<int:strategy_id>/graph/context/",

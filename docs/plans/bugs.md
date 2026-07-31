@@ -359,3 +359,77 @@ entraban al array.
 Arreglo: `seen` se alimenta con cada id aceptado dentro del propio bucle. No se tocó el
 backend — `Strategy.logs` es un histórico append-only y que contenga el mismo aviso dos veces
 en momentos distintos es legítimo.
+
+---
+
+## Operaciones reales de una estrategia: dónde viven y por qué no se veían — 2026-07-31
+
+Síntoma reportado: `/strategy/<id>/executions` y el bloque "Recent Executions" del resumen
+mostraban datos estáticos, y el tab **Operations** del builder decía siempre
+`No closed operations yet` aunque en BD había operaciones (canceladas, de pruebas contra el
+broker con "Execute up to" + interruptor de broker real).
+
+### Qué tabla es la buena
+
+Hay TRES cosas que se llaman "trade" y no son la misma:
+
+| Modelo | Qué es | Vive mientras |
+|---|---|---|
+| `backtesting.Trade` | operación VIRTUAL de un backtest | siempre, por corrida de backtest |
+| `WorkflowRun.pending_orders/open_positions/closed_trades` | snapshot JSON del `PaperBroker` del run activo (`operations_snapshot.py`) | dura lo que dura el `active_run`; se sobreescribe entero cada vela |
+| `workflows.models.trade.Trade` + `Order` | la orden REAL que un nodo colocó | persistida, sobrevive a stop/redeploy/reinicio |
+
+La fuente para "las operaciones de esta estrategia" es la tercera. La escribe
+`nodes/execution.py::_record_entry` en el momento de COLOCAR la orden (en todos los modos,
+no solo `order_mode="independent"`), y lleva `metadata.venue` = `"real"` | `"paper"` para
+distinguir lo que salió al exchange de lo que recibió el simulador.
+
+El backtest se excluye por `workflow_run.run_mode != "backtest"`, no por heurística.
+
+### Por qué el estado se quedaba en NEW
+
+Los brokers reales no empujan cambios de estado: Bitunix no tiene stream de usuario y el
+`start_user_socket` de Binance está comentado (ver el docstring de `order_tracker.py`). El
+único que preguntaba era el worker `run_live_market_feeds`, y ese solo mira grafos en estado
+LIVE. Una orden colocada desde el builder y cancelada A MANO en el exchange se quedaba en
+`NEW` en la BD para siempre.
+
+De ahí el endpoint `POST /api/v1/workflows/strategies/<id>/trades/resync/`
+(`order_tracker.resync_strategy`), que reconcilia bajo demanda sin exigir que el grafo esté
+LIVE y recorre TODOS los runs no-backtest de la estrategia, no solo `active_run`.
+
+⚠ **No es de solo lectura.** Reutiliza `_reconcile_order`, así que una entrada que el
+exchange reporte como FILLED pasa por `handle_execution_report` y eso COLOCA el TP/SL reales,
+igual que haría el worker. Es deliberado (una posición abierta y desprotegida es peor que
+unas salidas colocadas tarde), pero significa que el botón "Re-sync broker" del frontend es
+una acción de escritura y nunca debe ponerse en un `refetchInterval`.
+
+### Trampa: a qué cuenta se le pregunta
+
+`order_tracker.real_broker_account_for_graph(graph, node=None)` resuelve, en este orden: el
+sub-nodo Broker del nodo que colocó la orden (`Trade.entry_node`) → el de cualquier On Candle
+→ `graph.data_broker_account`. El primer paso es nuevo y es el que hace funcionar el patrón
+"Execute up to" del builder, donde el broker va cableado al nodo de orden y el On Candle
+puede no tener ninguno.
+
+Un sub-nodo `paperbroker` en el nodo de entrada CORTA la búsqueda y devuelve `None`: seguir
+buscando acabaría preguntándole a Bitunix por la orden `"1"` del PaperBroker, que responde
+"no la encuentro" y `_reconcile_order` lee como LLENADA — el mismo `10002 Parameter error`
+de más arriba, pero ahora disparado desde un botón.
+
+### Lo que el snapshot en vivo sigue siendo el único en saber
+
+La ENTRADA sí se escribe en los dos modos: `_handle_entry_fill` llama a
+`position_manager.mark_entry_filled` siempre (pasa a ACTIVE con el `entry_price` real), y con
+OCO nativo además guarda `tp_price`/`sl_price` y el `oco_list_id` en metadata.
+
+La SALIDA no. En `order_mode="oco"` (el camino por defecto/legacy),
+`_handle_oco_exit_fill` resuelve el cierre dentro del estado del `PaperBroker` y **no lo
+escribe de vuelta en la fila de `Trade`**: el trade se queda en ACTIVE para siempre, con
+`exit_price`/`pnl`/`exit_time` en `null`, aunque el OCO ya cerrara. Por eso el tab Operations
+del builder conserva las dos fuentes con un selector "Broker" / "Run" en vez de sustituir una
+por la otra.
+
+Pendiente (no hecho en este cambio): que `_handle_oco_exit_fill` cierre su `Trade` como ya
+hace `_handle_independent_exit_fill` vía `position_manager.handle_exit_fill`. Cuando eso
+exista, el selector sobra y la tabla persistida pasa a ser la única fuente.
