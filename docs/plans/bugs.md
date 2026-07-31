@@ -303,3 +303,59 @@ Regla de producto, no un bug:
 Corolario: que un run en vivo contenga órdenes de papel es NORMAL y esperado. Por eso el
 filtro `metadata["venue"] == "real"` de `order_tracker.poll_graph` no es un parche, es la
 pieza que hace que los dos mundos puedan convivir en el mismo `WorkflowRun`.
+
+---
+
+## No-bug: 3 órdenes abiertas con un IF que decía "0 entradas" (2026-07-30)
+
+Síntoma: en vivo, `node_20` (limit-order de la rama corta) colocó una orden en CADA vela
+aunque su `node_25` (if) diera `False` — 3 shorts en 15 minutos.
+
+**No era del motor.** `_all_gates_open` ya exige TODAS las compuertas abiertas (AND). El
+problema estaba en el CABLEADO, y se ve comparando las dos ramas del mismo grafo:
+
+```
+node_20 (limit-order)  gate_ports={'in'}
+    <- node_1  (on-candle)  out  -> in         es_gate=True   <- lo dispara la vela
+    <- node_25 (if)         true -> structure  es_gate=False  <- el IF no controla nada
+
+node_11 (limit-order)  gate_ports={'in'}      [correcto]
+    <- node_1  (on-candle)  out  -> structure  es_gate=False
+    <- node_23 (if)         true -> in         es_gate=True
+```
+
+Las dos aristas de `node_20` estaban intercambiadas: el trigger entró al puerto de COMPUERTA
+(`in`) y el IF al de DATOS (`structure`), que `gate_port_ids` excluye del gating a propósito.
+Un `on-candle` dispara siempre, así que el nodo disparaba siempre. Se arregla en el grafo,
+no en el código.
+
+**Idea de mejora (no implementada, requiere decisión):** `validate_graph_health` podría avisar
+cuando la ÚNICA arista de compuerta de un nodo de orden viene de un trigger, sin ningún
+condicional en el camino. Es un cableado casi siempre no intencionado y hoy no lo detecta nada.
+
+**Efecto colateral que esto provocó:** las 3 entradas eran del mismo símbolo y lado, y en modo
+HEDGE Bitunix las FUSIONA en una sola posición con precio de entrada promedio. Cada orden
+llevaba su propio `tpPrice`/`slPrice` (correctos y verificados en BD: 45.42→45.1929/45.8742,
+45.39→45.16305/45.8439, 45.38→45.1531/45.8338), pero el TP/SL de la posición FUSIONADA no
+tiene por qué ser el de ninguna de ellas. Es decir: abrir varias posiciones del mismo lado
+hace que los niveles adjuntos dejen de significar lo que se calculó. Una razón más para que el
+gating funcione.
+
+---
+
+## Bug de UI: claves duplicadas en el tab Logs — ARREGLADO
+
+React avisaba `Encountered two children with the same key` (ids de 32 hex) desde
+`builder-info-panel.tsx` → `ServerLogPanel`.
+
+Causa: `run-store.ts::hydrateServerLogs` calculaba el set `seen` UNA vez sobre lo que ya
+había en el store y filtraba `entries` contra él — pero `entries` puede traer duplicados
+dentro de sí mismo. Y los trae: `log_utils.py::append_validation_logs` genera ids ESTABLES
+con `uuid5` sobre el contenido, y solo deduplica contra las últimas
+`VALIDATION_DEDUP_WINDOW` (50) entradas de `Strategy.logs`. Un aviso de validación sin
+resolver reaparece con el MISMO id en cuanto se aleja de esa ventana, y al hidratar los dos
+entraban al array.
+
+Arreglo: `seen` se alimenta con cada id aceptado dentro del propio bucle. No se tocó el
+backend — `Strategy.logs` es un histórico append-only y que contenga el mismo aviso dos veces
+en momentos distintos es legítimo.
