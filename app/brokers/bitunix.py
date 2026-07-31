@@ -1,3 +1,5 @@
+import logging
+
 from bitunix import BitunixClient
 
 from app.brokers.account_data.bitunix import BitunixAccountDataProvider
@@ -6,6 +8,8 @@ from app.brokers.bitunix_response import BitunixApiError, unwrap
 from app.brokers.market_data.bitunix import BitunixMarketDataProvider
 from app.core.models.orders import Fill, OrderAck, OrderRequest, OrderStatus, OrderType
 from app.core.models.signals import Side
+
+logger = logging.getLogger(__name__)
 
 
 class BitunixBroker(Broker):
@@ -153,26 +157,78 @@ class BitunixBroker(Broker):
             raw=raw if isinstance(raw, dict) else {},
         )
 
+    #-- Los estados que Bitunix devuelve en `get_order_detail`, traducidos a
+    #-- los nuestros (que son los de Binance, ver `app/core/models/orders.py`).
+    #-- `PART_FILLED` es el mismo concepto que `PARTIALLY_FILLED` con otro
+    #-- nombre; `INIT` ("en preparación") todavía no llegó al libro, así que
+    #-- para el motor es indistinguible de NEW: sigue viva y no llenó.
+    _FUTURES_STATUS = {
+        "INIT": OrderStatus.NEW,
+        "NEW": OrderStatus.NEW,
+        "PART_FILLED": OrderStatus.PARTIALLY_FILLED,
+        "PARTIALLY_FILLED": OrderStatus.PARTIALLY_FILLED,
+        "FILLED": OrderStatus.FILLED,
+        "CANCELED": OrderStatus.CANCELED,
+        "CANCELLED": OrderStatus.CANCELED,
+        "REJECTED": OrderStatus.REJECTED,
+    }
+
     def get_order_status(self, symbol: str, order_id: str, market: str = "spot") -> OrderStatus:
         """El estado real de una orden en el exchange.
 
         Lo necesita `workflows/execution/order_tracker.py`: Bitunix no tiene
-        stream de datos de usuario, así que la única forma de saber que una
-        entrada llenó es preguntarlo. "No la encuentro" se traduce a FILLED y
-        no a NEW a propósito: los endpoints de PENDIENTES solo listan órdenes
-        vivas, así que una orden que desaparece de ahí es una orden que se
-        cerró -- y el tracker ya distingue el caso cancelado por su propio
-        registro en la BD."""
+        stream de datos de usuario, así que la única forma de saber qué pasó
+        con una entrada es preguntarlo.
+
+        En futuros se pregunta por `get_order_detail`, que responde por la
+        orden concreta esté viva o cerrada. ANTES se miraba la lista de
+        PENDIENTES y se daba por LLENADA toda orden que no apareciera en
+        ella. Esa inferencia es falsa y hacía daño real: una orden cancelada
+        a mano en la app de Bitunix también desaparece de los pendientes, así
+        que el tracker la marcaba FILLED, abría un `Trade` en ACTIVE por una
+        posición que nunca existió, y a partir de ahí la orden ya no estaba en
+        un estado "vivo" -- ninguna reconciliación posterior volvía a mirarla.
+        Ocurrió con tres cortos de LTCUSDT (ids 2082878949264547840,
+        2082879103115870208, 2082880194939265024), ver `docs/plans/bugs.md`.
+
+        Una orden que el exchange dice no conocer devuelve NEW, no FILLED: la
+        ignorancia no es un fill. El coste de equivocarse hacia NEW es que el
+        tracker vuelve a preguntar en la siguiente pasada; el de equivocarse
+        hacia FILLED es colocar un TP/SL real contra una posición inexistente
+        (el `10002 Parameter error` que ya está documentado)."""
         if market == "futures":
-            pendientes = self.account_data_provider.futures.pending_orders(symbol)
-            sigue_viva = any(str(o.get("orderId")) == str(order_id) for o in pendientes)
-            return OrderStatus.NEW if sigue_viva else OrderStatus.FILLED
+            detalle = self.account_data_provider.futures.order_detail(order_id)
+            crudo = str(detalle.get("status") or "").upper()
+            estado = self._FUTURES_STATUS.get(crudo)
+            if estado is not None:
+                return estado
+            logger.warning(
+                "Bitunix no dio un estado reconocible para la orden de futuros %s (%s): status=%r, "
+                "cuerpo=%r. Se la trata como VIVA -- se volverá a preguntar.",
+                order_id, symbol, crudo or None, detalle,
+            )
+            return OrderStatus.NEW
 
         raw = self.client.query_matching_orders(order_id=order_id, symbol=symbol)
         # `on_null={}`: "no encontré esa orden" es una respuesta legítima. Un
         # RECHAZO (code de error) sí levanta.
         data = unwrap(raw, "la consulta del estado de la orden", on_null={})
         if not data:
+            # ⚠ MISMA INFERENCIA FALSA que se acaba de quitar de futuros: "no
+            # la encuentro" NO es "llenó". Se deja como estaba a propósito, sin
+            # verificar: a diferencia de futuros, no hay aquí un endpoint de
+            # detalle de orden comprobado contra la API real con el que
+            # sustituirla, y cambiarla a ciegas a NEW dejaría los fills de spot
+            # sin detectar nunca (y por tanto sin TP/SL). Anotado en
+            # `docs/plans/bugs.md` como pendiente: hace falta confirmar qué
+            # devuelve `query_matching_orders` para una orden NEW y para una
+            # CANCELED antes de tocarlo. Si usas Bitunix SPOT, este camino
+            # puede marcar como llenada una orden que cancelaste a mano.
+            logger.warning(
+                "Bitunix spot no devolvió datos para la orden %s (%s) -- se asume LLENADA por la vía "
+                "antigua. Ver docs/plans/bugs.md: esta inferencia no es fiable.",
+                order_id, symbol,
+            )
             return OrderStatus.FILLED
         try:
             return OrderStatus(str(data.get("status", "NEW")).upper())

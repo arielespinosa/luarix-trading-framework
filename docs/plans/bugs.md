@@ -433,3 +433,80 @@ por la otra.
 Pendiente (no hecho en este cambio): que `_handle_oco_exit_fill` cierre su `Trade` como ya
 hace `_handle_independent_exit_fill` vía `position_manager.handle_exit_fill`. Cuando eso
 exista, el selector sobra y la tabla persistida pasa a ser la única fuente.
+
+---
+
+## Bitunix futuros daba por LLENADA toda orden cancelada a mano — ARREGLADO 2026-07-31
+
+Síntoma: la estrategia `test-oss` mostraba tres cortos de LTCUSDT como posición abierta
+(`Trade.status = ACTIVE`) cuando en la app de Bitunix constaban CANCELADOS y nunca se
+ejecutaron. El botón "Re-sync broker" contestaba "el broker dice lo mismo que la base de
+datos", que era falso.
+
+### Causa
+
+`BitunixBroker.get_order_status`, en el camino de futuros, no preguntaba por la orden:
+
+```python
+pendientes = self.account_data_provider.futures.pending_orders(symbol)
+sigue_viva = any(str(o.get("orderId")) == str(order_id) for o in pendientes)
+return OrderStatus.NEW if sigue_viva else OrderStatus.FILLED
+```
+
+`get_pending_orders` lista solo las órdenes VIVAS. Una orden cancelada a mano también
+desaparece de ahí, así que la inferencia "ausente ⇒ llenada" es sencillamente falsa.
+
+La cadena completa del daño:
+
+1. El worker `run_live_market_feeds` pregunta, recibe FILLED.
+2. `_reconcile_order` sintetiza un execution report → `handle_execution_report` →
+   `position_manager.mark_entry_filled` → `Order.status = FILLED`, `Trade.status = ACTIVE`.
+3. A partir de ahí la orden ya no está en `_LIVE_STATUSES`, así que **ninguna reconciliación
+   posterior vuelve a mirarla**. El estado falso queda congelado.
+
+Evidencia en BD (trades 1976/1977/1978, run 234): creados 17:20:16, 17:20:52 y 17:25:11, y
+"llenados" los tres entre 17:27:05 y 17:27:27 — 22 segundos, o sea una única pasada de
+polling, no tres fills independientes. `fill_price` coincide exacto con el precio límite de
+cada uno (45.42 / 45.39 / 45.38), que es lo que devuelve `_expected_fill_price`, no un precio
+de ejecución real. Ids de Bitunix: 2082878949264547840, 2082879103115870208,
+2082880194939265024.
+
+Descartado como causa: un error de API. `unwrap` levanta ante `code != "0"` con `data: null`,
+así que un `10004 Invalid IP` habría hecho fallar la consulta, no devolver lista vacía.
+
+### Arreglo
+
+1. `BitunixFuturesClient.order_detail(order_id)` → `GET /api/v1/futures/trade/get_order_detail`,
+   que responde por la orden concreta esté viva o cerrada. Estados: `INIT`, `NEW`,
+   `PART_FILLED`, `CANCELED`, `FILLED` (ojo: `PART_FILLED`, no `PARTIALLY_FILLED` — la
+   traducción está en `_FUTURES_STATUS`).
+2. `get_order_status` en futuros usa ese endpoint. Una orden que el exchange dice no conocer
+   devuelve **NEW, no FILLED**: la ignorancia no es un fill. Equivocarse hacia NEW cuesta otra
+   consulta; equivocarse hacia FILLED coloca un TP/SL real contra una posición inexistente.
+3. `position_manager.revert_phantom_entry_fill` — repara lo ya escrito: deshace el fill
+   (entrada a CANCELED sin `fill_price`/`filled_at`, `Trade` a CANCELLED) y cancela cualquier
+   TP/SL que se hubiera colocado apoyándose en él.
+4. `order_tracker._reverify_active_entry` — el re-sync ahora re-verifica también la entrada de
+   los trades ACTIVE, que es la única forma de que un estado falso ya congelado se pueda
+   reparar. Cuesta una llamada por trade abierto.
+5. `resync_strategy` devuelve `{"changes", "errors", "checked"}` en vez de una lista.
+   "Pregunté y no había cambios" y "no pude preguntar" ya no se ven iguales en la UI.
+
+Tests: `app/test_bitunix_order_status.py` (9, pasan).
+
+### Pendiente: el camino de SPOT tiene la misma inferencia
+
+`get_order_status` en spot sigue haciendo `if not data: return OrderStatus.FILLED`. Se dejó
+sin tocar A PROPÓSITO: no hay un endpoint de detalle de orden de spot comprobado contra la API
+real con el que sustituirla, y cambiarlo a ciegas dejaría los fills de spot sin detectar (y
+por tanto sin TP/SL). Antes de tocarlo hay que confirmar qué devuelve
+`query_matching_orders` para una orden NEW y para una CANCELED. Queda un `logger.warning` en
+ese camino para que se vea cuando ocurre.
+
+### Nota de operación: whitelist de IP
+
+Las API keys de Bitunix están restringidas por IP (`code=10004 Invalid IP` desde una máquina
+no autorizada). Si la IP del servidor que corre el backend no está en la whitelist, TODAS las
+consultas de estado fallan; `_reconcile_order` se las traga correctamente (un error de red no
+es un fill), pero entonces nada se reconcilia nunca. Con el cambio 5 de arriba eso ya se ve en
+la UI en vez de reportarse como "todo al día".

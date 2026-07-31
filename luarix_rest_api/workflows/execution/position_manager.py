@@ -302,6 +302,67 @@ def handle_exit_fill(run: "WorkflowRun", broker: Broker, filled_exchange_order_i
     return trade
 
 
+def revert_phantom_entry_fill(broker: Broker, trade: Trade) -> Trade:
+    """Deshace un fill de entrada que NUNCA ocurrió -- el inverso exacto de
+    `mark_entry_filled`.
+
+    Existe por un fallo concreto, no como precaución teórica:
+    `BitunixBroker.get_order_status` deducía el estado de una orden de
+    futuros mirando si seguía en la lista de PENDIENTES, y daba por LLENADA
+    toda orden ausente de ella. Una orden cancelada a mano en la app de
+    Bitunix también desaparece de esa lista, así que el tracker la marcaba
+    FILLED y abría un `Trade` en ACTIVE por una posición que jamás existió.
+    Peor: a partir de ahí la orden dejaba de estar "viva", y ninguna
+    reconciliación posterior volvía a mirarla -- el estado falso quedaba
+    congelado. Ver `docs/plans/bugs.md` y los tres cortos de LTCUSDT.
+
+    Con el estado ya arreglado en origen, esta función es la que repara lo
+    que aquel fallo dejó escrito. Deja:
+
+    · la orden de entrada en CANCELED, sin `fill_price` ni `filled_at` (no
+      hubo precio de ejecución: inventarlo era el problema);
+    · el `Trade` en CANCELLED, sin `fill_time`;
+    · cualquier TP/SL que se hubiera colocado apoyándose en ese fill
+      fantasma, cancelado en el exchange y en la BD -- son órdenes que
+      protegen una posición inexistente, y en modo HEDGE una de ellas no
+      cierra nada: ABRE una posición contraria.
+
+    No toca el P&L porque no hay ninguno que tocar: una entrada que no llenó
+    no tiene resultado."""
+    entry = trade.entry_order
+    if entry is not None:
+        entry.status = OrderStatusChoices.CANCELED
+        entry.fill_price = None
+        entry.filled_at = None
+        entry.save(update_fields=["status", "fill_price", "filled_at"])
+
+    for exit_order in trade.orders.filter(role__in=[OrderRole.TAKE_PROFIT, OrderRole.STOP_LOSS]):
+        if exit_order.status not in (OrderStatusChoices.NEW, OrderStatusChoices.PARTIALLY_FILLED):
+            continue
+        if exit_order.exchange_order_id:
+            try:
+                broker.cancel_order(trade.symbol, exit_order.exchange_order_id, trade_market(trade))
+            except Exception:
+                # Se marca CANCELED igualmente, mismo criterio que
+                # `handle_exit_fill` con la pierna hermana: si falló porque
+                # la orden ya no existe, insistir no arregla nada; si falló
+                # por red, dejar la BD diciendo que hay un TP vivo contra una
+                # posición inexistente es peor. Queda el aviso con el id para
+                # poder revisarlo a mano en el exchange.
+                logger.exception(
+                    "No se pudo cancelar la salida %s (%s) del trade %s, colocada sobre un fill fantasma "
+                    "-- se marca CANCELED en la BD igualmente; revisar a mano en el exchange.",
+                    exit_order.exchange_order_id, exit_order.role, trade.pk,
+                )
+        exit_order.status = OrderStatusChoices.CANCELED
+        exit_order.save(update_fields=["status"])
+
+    trade.status = TradeStatus.CANCELLED
+    trade.fill_time = None
+    trade.save(update_fields=["status", "fill_time"])
+    return trade
+
+
 def cancel_pending_trade(run: "WorkflowRun", broker: Broker, trade: Trade) -> Trade:
     """La entrada de `trade` nunca llenó -- cancela la orden de entrada
     todavía abierta y pasa el Trade a CANCELLED."""

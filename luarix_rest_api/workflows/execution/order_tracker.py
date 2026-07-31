@@ -54,6 +54,7 @@ from django.utils import timezone
 
 from brokers.models.order import OrderStatusChoices
 from workflows.execution.execution_report_bridge import handle_execution_report
+from workflows.execution import position_manager
 from workflows.execution.position_manager import trade_market
 from workflows.models import WorkflowGraph, WorkflowGraphStatus, WorkflowRunMode
 from workflows.models.trade import Order, OrderRole, Trade, TradeStatus
@@ -192,15 +193,20 @@ def real_broker_for_graph(graph: WorkflowGraph, node=None):
     return instantiate_broker(account) if account is not None else None
 
 
-def _reconcile_order(run, broker, order: Order) -> str | None:
+def _reconcile_order(run, broker, order: Order, errors: list[str] | None = None) -> str | None:
     """Pregunta por UNA orden y, si cambió, dispara el manejo del fill.
 
     Devuelve una etiqueta de lo que pasó (para el log del llamador) o `None`
-    si sigue viva."""
+    si sigue viva.
+
+    `errors`, si se pasa, recibe una línea por consulta que no se pudo hacer.
+    El worker en vivo no lo usa (se reintenta solo cada pasada), pero el
+    re-sync manual sí: sin eso, un fallo de la API se le presentaba al usuario
+    como "el broker dice lo mismo que la base de datos"."""
     market = trade_market(order.trade)
     try:
         status = broker.get_order_status(order.symbol, order.exchange_order_id, market)
-    except Exception:
+    except Exception as exc:
         # Una consulta fallida NO es un fill. Se registra y se vuelve a
         # intentar en la siguiente pasada: dar por llenada una orden por un
         # error de red colocaría un TP/SL contra una posición que no existe.
@@ -208,6 +214,8 @@ def _reconcile_order(run, broker, order: Order) -> str | None:
             "No se pudo consultar el estado de la orden %s (%s) -- se reintentará.",
             order.exchange_order_id, order.symbol,
         )
+        if errors is not None:
+            errors.append(f"{order.symbol} {order.role} {order.exchange_order_id}: {exc}")
         return None
 
     if status in (OrderStatus.NEW, OrderStatus.PARTIALLY_FILLED):
@@ -312,7 +320,57 @@ def poll_all_live_graphs() -> list[str]:
     return novedades
 
 
-def resync_strategy(strategy) -> list[str]:
+def _reverify_active_entry(broker, trade: Trade, errors: list[str] | None = None) -> str | None:
+    """¿La entrada de este trade ACTIVE llenó DE VERDAD?
+
+    `_reconcile_order` solo mira órdenes en `_LIVE_STATUSES`, así que una
+    entrada marcada FILLED por error queda fuera de su alcance para siempre.
+    Y marcarlas por error pasó: `BitunixBroker.get_order_status` daba por
+    llenada, en futuros, cualquier orden ausente de la lista de PENDIENTES --
+    incluidas las que el usuario había cancelado a mano en la app. El
+    resultado eran tres cortos de LTCUSDT en ACTIVE ("posición abierta") que
+    en el exchange constaban como canceladas y nunca se ejecutaron.
+
+    Se le vuelve a preguntar al exchange por esa entrada. Si contesta
+    CANCELED, se revierte el fill fantasma (`position_manager.
+    revert_phantom_entry_fill`). Si contesta FILLED -- el caso normal, y el de
+    cualquier trade sano -- no se toca nada; la comprobación cuesta una
+    llamada por trade abierto y es la única forma de que un estado falso ya
+    escrito pueda repararse.
+
+    Devuelve la línea de novedad, o `None` si no había nada que corregir."""
+    if trade.status != TradeStatus.ACTIVE:
+        return None
+    entry = trade.entry_order
+    if entry is None or not entry.exchange_order_id:
+        return None
+    if entry.status != OrderStatusChoices.FILLED:
+        return None
+
+    try:
+        estado = broker.get_order_status(entry.symbol, entry.exchange_order_id, trade_market(trade))
+    except Exception as exc:
+        # Una consulta fallida no revierte nada, por el mismo motivo que en
+        # `_reconcile_order`: un error de red no es una cancelación.
+        logger.exception(
+            "resync: no se pudo re-verificar la entrada %s (%s) del trade %s -- se reintentará.",
+            entry.exchange_order_id, entry.symbol, trade.pk,
+        )
+        if errors is not None:
+            errors.append(f"{entry.symbol} entrada {entry.exchange_order_id}: {exc}")
+        return None
+
+    if estado != OrderStatus.CANCELED:
+        return None
+
+    position_manager.revert_phantom_entry_fill(broker, trade)
+    return (
+        f"entrada {entry.exchange_order_id} constaba LLENADA en la base de datos pero el exchange la da por "
+        f"CANCELADA -- nunca hubo posición; el trade pasa a cancelado"
+    )
+
+
+def resync_strategy(strategy) -> dict:
     """Reconciliación BAJO DEMANDA de UNA estrategia -- lo que dispara el
     botón "Re-sync broker" del tab Operations.
 
@@ -336,12 +394,28 @@ def resync_strategy(strategy) -> list[str]:
     en vivo. Es deliberado: dejar en la BD una posición abierta y desprotegida
     porque nadie estaba mirando es peor que colocar las salidas tarde.
 
-    Devuelve una línea por cambio detectado, con orden/símbolo/estado -- no un
-    "listo". Si no cambió nada, devuelve la lista vacía y quien llama lo dice
-    con sus palabras."""
+    Devuelve `{"changes": [...], "errors": [...], "checked": N}`:
+
+    · `changes` -- una línea por cambio real, con símbolo, orden y qué pasó.
+    · `errors` -- una línea por consulta que NO se pudo hacer, con el motivo
+      tal cual lo dio el broker. Existe porque "pregunté y no había cambios"
+      y "no pude preguntar" son cosas distintas que se veían idénticas: con la
+      IP del servidor fuera de la whitelist de Bitunix (`code=10004 Invalid
+      IP`) TODAS las consultas fallan, `_reconcile_order` se las traga (bien:
+      un error de red no es un fill) y el usuario recibía un "el broker dice
+      lo mismo que la BD" que era mentira.
+    · `checked` -- cuántas órdenes se llegaron a consultar, para poder decir
+      "no había ninguna orden viva que consultar" y no un falso "todo al día".
+
+    Nada de esto lleva un "listo" ni un "ok": si el resultado no dice qué
+    orden, de qué símbolo y en qué estado, no sirve para decidir nada."""
+    novedades: list[str] = []
+    errores: list[str] = []
+    consultadas = 0
+
     graph = getattr(strategy, "workflow_graph", None)
     if graph is None:
-        return []
+        return {"changes": novedades, "errors": errores, "checked": consultadas}
 
     trades = list(
         Trade.objects.filter(strategy=strategy, status__in=_OPEN_TRADE_STATUSES)
@@ -356,9 +430,8 @@ def resync_strategy(strategy) -> list[str]:
     # ésos lo seguro es no mandarlos.
     trades = [t for t in trades if (t.metadata or {}).get("venue") == "real"]
     if not trades:
-        return []
+        return {"changes": novedades, "errors": errores, "checked": consultadas}
 
-    novedades = []
     # Un broker por nodo de entrada, no por trade: instanciarlo abre un
     # cliente HTTP contra el exchange y varios trades del mismo nodo comparten
     # exactamente la misma cuenta.
@@ -368,14 +441,28 @@ def resync_strategy(strategy) -> list[str]:
         if key not in brokers:
             try:
                 brokers[key] = real_broker_for_graph(graph, trade.entry_node)
-            except Exception:
+            except Exception as exc:
                 logger.exception(
                     "resync: no se pudo instanciar el broker del nodo %s (estrategia %s).",
                     key, strategy.pk,
                 )
+                errores.append(f"no se pudo abrir la conexión con el broker: {exc}")
                 brokers[key] = None
         broker = brokers[key]
         if broker is None:
+            continue
+
+        # Antes de mirar las órdenes vivas: ¿la entrada de un trade ACTIVE
+        # llenó DE VERDAD? Ver `_reverify_active_entry`.
+        consultadas += 1
+        try:
+            novedad = _reverify_active_entry(broker, trade, errores)
+        except Exception as exc:
+            logger.exception("resync: fallo re-verificando la entrada del trade %s.", trade.pk)
+            errores.append(f"{trade.symbol} trade {trade.pk}: {exc}")
+            novedad = None
+        if novedad:
+            novedades.append(f"{trade.symbol}: {novedad}")
             continue
 
         for order in sorted(trade.orders.all(), key=lambda o: (0 if o.role == OrderRole.ENTRY else 1, o.pk)):
@@ -390,14 +477,17 @@ def resync_strategy(strategy) -> list[str]:
             order.refresh_from_db()
             if order.status not in _LIVE_STATUSES:
                 continue
+            consultadas += 1
             try:
-                novedad = _reconcile_order(trade.workflow_run, broker, order)
-            except Exception:
+                novedad = _reconcile_order(trade.workflow_run, broker, order, errores)
+            except Exception as exc:
                 logger.exception(
                     "resync: fallo reconciliando la orden %s (%s) del trade %s.",
                     order.exchange_order_id, order.symbol, trade.pk,
                 )
+                errores.append(f"{order.symbol} {order.role} {order.exchange_order_id}: {exc}")
                 continue
             if novedad:
                 novedades.append(f"{trade.symbol}: {novedad}")
-    return novedades
+
+    return {"changes": novedades, "errors": errores, "checked": consultadas}

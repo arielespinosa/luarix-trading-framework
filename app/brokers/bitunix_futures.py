@@ -28,6 +28,11 @@ BASE_URL = "https://fapi.bitunix.com"
 
 ACCOUNT = "/api/v1/futures/account"
 PENDING_ORDERS = "/api/v1/futures/trade/get_pending_orders"
+# El estado REAL de UNA orden, viva o no. `get_pending_orders` no sirve para
+# esto: solo lista las vivas, así que una orden ausente de ahí puede haber
+# llenado O haber sido cancelada, y no hay forma de distinguirlas. Ver
+# `BitunixBroker.get_order_status` y `docs/plans/bugs.md`.
+ORDER_DETAIL = "/api/v1/futures/trade/get_order_detail"
 CANCEL_ORDERS = "/api/v1/futures/trade/cancel_orders"
 PLACE_ORDER = "/api/v1/futures/trade/place_order"
 PENDING_POSITIONS = "/api/v1/futures/position/get_pending_positions"
@@ -112,6 +117,27 @@ class BitunixFuturesClient:
         params = {"symbol": symbol} if symbol else {}
         data = self.get(PENDING_ORDERS, params, action="la consulta de órdenes pendientes de futuros", on_null={})
         return list(data.get("orderList") or []) if isinstance(data, dict) else list(data or [])
+
+    def order_detail(self, order_id: str) -> dict:
+        """La orden completa por su `orderId`, esté viva o cerrada.
+
+        Devuelve `{}` cuando el exchange no la conoce -- que NO es lo mismo
+        que "se cerró". Quien llama decide qué hacer con esa ignorancia; lo
+        que no puede es inventarse un estado.
+
+        Campos que interesan del cuerpo (hay más: fee, realizedPNL, tpPrice,
+        slPrice, leverage...): `status` -- `INIT` / `NEW` / `PART_FILLED` /
+        `CANCELED` / `FILLED` -- y `tradeQty`, la cantidad realmente
+        ejecutada.
+
+        Ojo con el nombre del estado parcial: Bitunix dice `PART_FILLED`,
+        Binance `PARTIALLY_FILLED`. La traducción vive en
+        `BitunixBroker.get_order_status`, no acá."""
+        data = self.get(
+            ORDER_DETAIL, {"orderId": str(order_id)},
+            action="la consulta del detalle de una orden de futuros", on_null={},
+        )
+        return data if isinstance(data, dict) else {}
 
     def cancel_orders(self, symbol: str, order_ids: list[str]) -> dict:
         return self.post(

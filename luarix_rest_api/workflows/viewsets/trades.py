@@ -124,11 +124,20 @@ class StrategyTradesResyncView(StrategyTradesMixin, APIView):
     LIVE. Una orden colocada desde el builder y cancelada a mano en el
     exchange se quedaba en NEW para siempre.
 
-    Devuelve `changes`: una línea por cambio, con símbolo, rol, id de orden y
-    qué pasó. Lista vacía = se preguntó y nada había cambiado, que no es lo
-    mismo que "no se preguntó" -- eso lo dice `broker: null`. Y devuelve
-    también el listado ya actualizado, para que la UI no tenga que encadenar
-    una segunda petición."""
+    Devuelve tres cosas que NO se pueden confundir entre sí, porque
+    confundirlas es lo que hacía inútil el botón:
+
+    · `changes` -- una línea por cambio real, con símbolo, id de orden y qué
+      pasó.
+    · `errors` -- una línea por consulta que no se pudo hacer, con el motivo
+      del broker. Con la IP del servidor fuera de la whitelist de Bitunix
+      (`code=10004 Invalid IP`) fallan TODAS, y sin este campo el usuario veía
+      un "el broker dice lo mismo que la base de datos" que era falso.
+    · `checked` -- cuántas órdenes se llegaron a consultar, para distinguir
+      "no había nada que consultar" de "consulté y estaba todo al día".
+
+    Devuelve además el listado ya actualizado, para que la UI no tenga que
+    encadenar una segunda petición."""
 
     permission_classes = [IsAuthenticated]
 
@@ -140,5 +149,5 @@ class StrategyTradesResyncView(StrategyTradesMixin, APIView):
                 {"errors": ["La estrategia todavía no tiene un grafo guardado, así que no colocó ninguna orden."]},
                 status=http_status.HTTP_404_NOT_FOUND,
             )
-        changes = order_tracker.resync_strategy(strategy)
-        return Response({"changes": changes, **self._trades_payload(request, strategy)})
+        resultado = order_tracker.resync_strategy(strategy)
+        return Response({**resultado, **self._trades_payload(request, strategy)})
