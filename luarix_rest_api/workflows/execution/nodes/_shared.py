@@ -56,9 +56,9 @@ def dataframe_from_candle_records(candles: list) -> pd.DataFrame:
     df = pd.DataFrame(candles)
     if df.empty:
         return df
-    df["date"] = pd.to_datetime(df["date"])
+    df["date"] = pd.to_datetime(df["date"], format="ISO8601")
     if "close_time" in df.columns:
-        df["close_time"] = pd.to_datetime(df["close_time"])
+        df["close_time"] = pd.to_datetime(df["close_time"], format="ISO8601")
     return df.set_index("date", drop=False)
 
 
