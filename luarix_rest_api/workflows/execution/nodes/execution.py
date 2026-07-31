@@ -9,7 +9,9 @@ from workflows.execution.context_ns import internal_ns
 from workflows.execution.nodes._shared import (
     _upstream_triggered,
     gate_triggered,
+    incoming_edges,
     latest_record,
+    outgoing_edges,
     resolve_capital,
     resolve_order_percent,
     resolve_order_side,
@@ -109,7 +111,7 @@ def _upstream_order_side(node, state: ExecutionState) -> str | None:
     frontier = [node]
     while frontier:
         current = frontier.pop(0)
-        for edge in current.incoming_edges.select_related("source_node").all():
+        for edge in incoming_edges(current, state):
             source = edge.source_node
             if source.pk in seen:
                 continue
@@ -182,7 +184,7 @@ def _build_exit_plan(node, state: ExecutionState, direction: int, cfg: dict | No
     return plan
 
 
-def _downstream_exit_nodes(node):
+def _downstream_exit_nodes(node, state: ExecutionState):
     """Los nodos `stop-loss`/`take-profit` colgados de ESTE nodo de orden.
 
     Se recorren las aristas salientes en anchura (un TP/SL puede estar a más
@@ -193,7 +195,7 @@ def _downstream_exit_nodes(node):
     frontier = [node]
     while frontier:
         current = frontier.pop(0)
-        for edge in current.outgoing_edges.select_related("target_node").all():
+        for edge in outgoing_edges(current, state):
             target = edge.target_node
             if target.pk in seen:
                 continue
@@ -221,7 +223,7 @@ def _attached_exit_levels(node, state: ExecutionState, entry_price: float, is_bu
     Es exactamente la corrección que documenta `exit_levels.py`, aplicada un
     paso antes: acá el fill todavía no ocurrió, pero para una LIMIT su precio
     ya lo conocemos."""
-    sl_node, tp_node = _downstream_exit_nodes(node)
+    sl_node, tp_node = _downstream_exit_nodes(node, state)
     if sl_node is None and tp_node is None:
         return None, None
     sl_plan = _build_exit_plan(sl_node, state, direction=-1, is_buy=is_buy) if sl_node is not None else None
@@ -606,10 +608,15 @@ def _account_context(node, state: ExecutionState):
     # Se resuelve el SUB-NODO (no solo la cuenta) porque de él sale el
     # `market`. El grafo se toca lo más tarde posible: con un sub-nodo propio
     # ya cableado no hace falta ir a buscar el trigger.
-    subnode = connected_broker_subnode(node)
+    subnode = connected_broker_subnode(node, state)
     owner = node
     if subnode is None:
         for trigger in state.run.graph.nodes.filter(type_id="on-candle"):
+            # Sin `state` acá a propósito -- `trigger` es OTRO nodo del
+            # grafo, no necesariamente cubierto por el índice de esta pasada
+            # (`state.edges_by_target` solo indexa el sub-grafo alcanzable
+            # desde el trigger de ESTA pasada). Ver el docstring de
+            # `connected_broker_subnode`.
             subnode = connected_broker_subnode(trigger)
             if subnode is not None:
                 owner = trigger

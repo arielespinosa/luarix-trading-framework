@@ -10,7 +10,7 @@ import pandas_luarix  # noqa: F401  (import registra el accessor df.smc)
 
 from pandas_luarix._core.enums import ZoneOrigin
 from workflows.execution.base import NodeExecutor
-from workflows.execution.nodes._shared import records as _records, resolve_df
+from workflows.execution.nodes._shared import incoming_edges, records as _records, resolve_df
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
@@ -23,8 +23,8 @@ _ORIGIN_TYPE_TO_KIND = {
 }
 
 
-def _connected_origin_subnode(node):
-    edge = node.incoming_edges.filter(target_port="origin").select_related("source_node__type").first()
+def _connected_origin_subnode(node, state):
+    edge = next((e for e in incoming_edges(node, state) if e.target_port == "origin"), None)
     if edge is None or edge.source_node.type.node_kind != "subnode":
         return None
     return edge.source_node
@@ -36,7 +36,7 @@ class DemandZoneExecutor(NodeExecutor):
     context_key = "demand_zones"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        origin_subnode = _connected_origin_subnode(node)
+        origin_subnode = _connected_origin_subnode(node, state)
         if origin_subnode is None:
             return NodeExecutionResult(output=[], context_key=self.context_key)
 

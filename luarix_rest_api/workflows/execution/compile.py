@@ -10,20 +10,23 @@ que hoy resuelven esto cada uno a su manera, ninguno completo (ver el plan).
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable
 
 from django.db.models import Count, Max, Min
 
-from marketdata.coverage import ensure_full_coverage, has_complete_coverage
+from marketdata.coverage import candles_duration, ensure_full_coverage, has_complete_coverage
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
 from workflows.execution.live_manager import resolve_broker_account_for_on_candle
 from workflows.execution.validation import (
     node_executor_validation_errors,
     required_param_problems,
+    unresolvable_get_candles_timeframe_errors,
     validate_for_deploy,
 )
+from workflows.execution.warmup import warmup_candles
 from workflows.models import WorkflowRunMode
 
 if TYPE_CHECKING:
@@ -49,6 +52,13 @@ class CompileResult:
     # en un DEPLOY (ver `_coverage_is_blocking`). Un backtest sigue fallando
     # por lo mismo -- ahí las velas que faltan son el objeto del ejercicio.
     warnings: list[str] = field(default_factory=list)
+    # Los needs ya enumerados (con su `warmup_candles` resuelto) -- para que
+    # un caller (ej. `PaperBacktestRunner.run()`) pueda leer de vuelta
+    # EXACTAMENTE cuánto warm-up ya quedó garantizado/cubierto acá, en vez
+    # de tener que volver a llamar `enumerate_candle_needs` por su cuenta y
+    # arriesgarse a que diverja. Poblado incluso en un compile fallido (se
+    # calcula ANTES de la Fase 1, para el plan de pasos inicial).
+    needs: list["CandleNeed"] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -61,6 +71,12 @@ class CandleNeed:
     symbol: str
     timeframe: str
     broker_account: "BrokerAccount | None"
+    # Cuántas velas de warm-up piden, como máximo, los nodos que leen ESTA
+    # combinación (provider, symbol, timeframe) directamente (ver
+    # `workflows/execution/warmup.py` + `_max_warmup_for_anchors` abajo) --
+    # 0 (default) para needs armados a mano en tests que no ejercitan esto,
+    # o cuando ningún consumidor tiene un calculador registrado.
+    warmup_candles: int = 0
 
 
 def _report(on_progress: ProgressCallback | None, step_key: str, status: str, message: str | None = None) -> None:
@@ -97,6 +113,49 @@ def _get_candles_account(graph: "WorkflowGraph", mode: str, override: "BrokerAcc
     return None
 
 
+def _provider_for_get_candles_node(node, get_candles_account: "BrokerAccount | None"):
+    """Prioridad EXACTA de `GetCandlesExecutor.execute()`: el override
+    `config.broker` del nodo gana siempre sobre la cuenta de datos del
+    grafo/backtest -- pero ese override es solo la ETIQUETA de qué
+    partición leer (mismo criterio que `resolve_data_provider`/
+    `marketdata/services.py`: nunca implica credenciales para traer velas
+    NUEVAS de un broker distinto -- eso solo lo puede hacer la cuenta
+    conectada de verdad). Si el override no coincide con esa cuenta, no hay
+    ninguna forma válida de auto-completar esa partición: se devuelve
+    `broker_account=None` a propósito, que ya hace que el chequeo de
+    cobertura de `compile_strategy` lo reporte como "falta un broker real
+    conectado" en vez de arriesgarse a usar credenciales equivocadas."""
+    override = node.config.get("broker")
+    if not override:
+        provider = (
+            get_candles_account.broker_id.lower()
+            if get_candles_account and get_candles_account.broker_id != "PAPER"
+            else None
+        )
+        return provider, get_candles_account
+    provider = override.lower()
+    if get_candles_account is not None and get_candles_account.broker_id.lower() == provider:
+        return provider, get_candles_account
+    return provider, None
+
+
+def _max_warmup_for_anchors(anchor_nodes: list, edges_by_source: dict, edges_by_target: dict) -> int:
+    """El máximo warm-up que pide, entre TODOS los nodos consumidores
+    directos (puerto "in", un solo salto -- ver
+    `nodes/_shared.py::_resolve_upstream_candles`: un nodo SMC/indicador
+    SOLO lee del `get-candles`/`on-candle` conectado a su propia entrada,
+    nunca de una cadena más larga) de cualquiera de `anchor_nodes` (todos
+    los `on-candle`/`get-candles` que producen la MISMA `(provider, symbol,
+    timeframe)`)."""
+    best = 0
+    for anchor in anchor_nodes:
+        for edge in edges_by_source.get(anchor.pk, []):
+            if edge.target_port != "in":
+                continue
+            best = max(best, warmup_candles(edge.target_node, edges_by_target))
+    return best
+
+
 def enumerate_candle_needs(
     graph: "WorkflowGraph", mode: str, get_candles_broker_account: "BrokerAccount | None"
 ) -> list[CandleNeed]:
@@ -104,49 +163,66 @@ def enumerate_candle_needs(
     único que el grafo necesita -- mismo patrón que
     `live_manager.py::LiveFeedManager._compute_needed_subscriptions` (ya
     existe, hace esto mismo para todos los grafos LIVE), acotado a UN
-    grafo y también cubriendo `get-candles` (que esa función no mira)."""
-    symbol = graph.strategy.symbol_id
-    needs: dict[tuple, CandleNeed] = {}
+    grafo y también cubriendo `get-candles` (que esa función no mira).
 
-    def add_need(provider: str | None, timeframe: str | None, account: "BrokerAccount | None") -> None:
+    `symbol` ahora forma parte de la clave (antes solo `(provider,
+    timeframe)`, invisible a un `get-candles` con símbolo distinto al de la
+    estrategia -- ver el plan de perf) y cada need lleva además su
+    `warmup_candles` (ver `_max_warmup_for_anchors`/`warmup.py`)."""
+    strategy_symbol = graph.strategy.symbol_id
+    needs: dict[tuple, CandleNeed] = {}
+    anchors_by_key: dict[tuple, list] = defaultdict(list)
+
+    def add_need(provider, symbol, timeframe, account, anchor_node) -> None:
         if not timeframe:
             return
-        key = (provider, timeframe)
+        key = (provider, symbol, timeframe)
         if key not in needs:
             needs[key] = CandleNeed(provider=provider, symbol=symbol, timeframe=timeframe, broker_account=account)
+        anchors_by_key[key].append(anchor_node)
 
-    for node in graph.nodes.filter(type_id="on-candle").select_related("type"):
+    nodes = list(graph.nodes.select_related("type").all())
+    edges = list(graph.edges.select_related("source_node__type", "target_node__type").all())
+    edges_by_target: dict[int, list] = defaultdict(list)
+    edges_by_source: dict[int, list] = defaultdict(list)
+    for edge in edges:
+        edges_by_target[edge.target_node_id].append(edge)
+        edges_by_source[edge.source_node_id].append(edge)
+
+    on_candle_nodes = [n for n in nodes if n.type_id == "on-candle"]
+    for node in on_candle_nodes:
         account = resolve_broker_account_for_on_candle(node, graph)
         provider = account.broker_id.lower() if account and account.broker_id != "PAPER" else None
-        add_need(provider, node.config.get("timeframe"), account)
+        add_need(provider, strategy_symbol, node.config.get("timeframe"), account, node)
 
-    get_candles_nodes = list(graph.nodes.filter(type_id="get-candles").select_related("type"))
+    get_candles_nodes = [n for n in nodes if n.type_id == "get-candles"]
     if get_candles_nodes:
         get_candles_account = _get_candles_account(graph, mode, get_candles_broker_account)
-        get_candles_provider = (
-            get_candles_account.broker_id.lower()
-            if get_candles_account and get_candles_account.broker_id != "PAPER"
-            else None
-        )
         # "Blank" timeframe en get-candles == "el del trigger que la
         # alcance" (mismo fallback que `GetCandlesExecutor` hace en tiempo
         # de ejecución vía `tick.timeframe`) -- se resuelve estáticamente
-        # por alcanzabilidad, igual criterio que `validate_for_deploy`.
-        triggers = trigger_nodes(graph)
-        if triggers and any(not n.config.get("timeframe") for n in get_candles_nodes):
-            edges = list(graph.edges.all())
-            reachable_by_trigger = {t.pk: reachable_from(t.pk, edges) for t in triggers}
+        # por alcanzabilidad, solo contra triggers `on-candle` (el único
+        # tipo de trigger con `timeframe` propio -- ver
+        # `unresolvable_get_candles_timeframe_errors`, que bloquea en Fase 1
+        # el caso donde esto no alcanza a resolver nada).
+        if on_candle_nodes and any(not n.config.get("timeframe") for n in get_candles_nodes):
+            reachable_by_trigger = {t.pk: reachable_from(t.pk, edges) for t in on_candle_nodes}
         else:
             reachable_by_trigger = {}
 
         for node in get_candles_nodes:
+            node_provider, node_account = _provider_for_get_candles_node(node, get_candles_account)
+            node_symbol = node.config.get("symbol") or strategy_symbol
             explicit_timeframe = node.config.get("timeframe")
             if explicit_timeframe:
-                add_need(get_candles_provider, explicit_timeframe, get_candles_account)
+                add_need(node_provider, node_symbol, explicit_timeframe, node_account, node)
                 continue
-            for trigger in triggers:
+            for trigger in on_candle_nodes:
                 if node.pk in reachable_by_trigger.get(trigger.pk, ()):
-                    add_need(get_candles_provider, trigger.config.get("timeframe"), get_candles_account)
+                    add_need(node_provider, node_symbol, trigger.config.get("timeframe"), node_account, node)
+
+    for key, need in needs.items():
+        need.warmup_candles = _max_warmup_for_anchors(anchors_by_key[key], edges_by_source, edges_by_target)
 
     return list(needs.values())
 
@@ -266,22 +342,38 @@ def compile_strategy(
     if structure_errors:
         errors.extend(structure_errors)
         _report(on_progress, "validate_structure", "error", "; ".join(structure_errors))
-        return CompileResult(errors=errors)
+        return CompileResult(errors=errors, needs=needs)
     _report(on_progress, "validate_structure", "ok")
 
     _report(on_progress, "validate_nodes", "running")
-    node_errors = required_param_problems(graph) + node_executor_validation_errors(graph)
+    node_errors = (
+        required_param_problems(graph)
+        + node_executor_validation_errors(graph)
+        + unresolvable_get_candles_timeframe_errors(graph)
+    )
     if node_errors:
         errors.extend(node_errors)
         _report(on_progress, "validate_nodes", "error", "; ".join(node_errors))
-        return CompileResult(errors=errors)
+        return CompileResult(errors=errors, needs=needs)
     _report(on_progress, "validate_nodes", "ok")
 
     for need in needs:
         step_key = _candle_step_key(need)
         _report(on_progress, step_key, "running")
+        # `warmup_start`, no `start`: cada need pide, además del rango real
+        # pedido por el caller, la historia de calentamiento que sus propios
+        # nodos consumidores necesitan (ver `enumerate_candle_needs` ->
+        # `warmup.py`) -- para que EMA(200)/BB(50)/etc. calculen un valor
+        # real desde la PRIMERA vela del rango, no uno truncado por falta de
+        # historia previa. `need.warmup_candles == 0` (default, o ningún
+        # consumidor con calculador registrado) deja `warmup_start is start`
+        # sin tocar -- ningún caller (tests incluidos, que pasan `start`
+        # como string) paga el costo de la resta cuando no hace falta.
+        warmup_start = start
+        if need.warmup_candles:
+            warmup_start = start - candles_duration(need.timeframe, need.warmup_candles)
 
-        if has_complete_coverage(need.provider, need.symbol, need.timeframe, start, end):
+        if has_complete_coverage(need.provider, need.symbol, need.timeframe, warmup_start, end):
             _report(on_progress, step_key, "ok")
             continue
 
@@ -293,10 +385,10 @@ def compile_strategy(
             )
             continue
 
-        ensure_full_coverage(need.broker_account, need.symbol, need.timeframe, start, end)
-        if has_complete_coverage(need.provider, need.symbol, need.timeframe, start, end):
+        ensure_full_coverage(need.broker_account, need.symbol, need.timeframe, warmup_start, end)
+        if has_complete_coverage(need.provider, need.symbol, need.timeframe, warmup_start, end):
             _report(on_progress, step_key, "ok")
         else:
-            _coverage_problem(step_key, _coverage_error(need, start, end))
+            _coverage_problem(step_key, _coverage_error(need, warmup_start, end))
 
-    return CompileResult(errors=errors, warnings=warnings)
+    return CompileResult(errors=errors, warnings=warnings, needs=needs)

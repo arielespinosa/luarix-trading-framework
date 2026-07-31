@@ -1,6 +1,6 @@
 from workflows.execution.base import NodeExecutor
 from workflows.execution.expr_template import resolve_node_template
-from workflows.execution.nodes._shared import truthy_output
+from workflows.execution.nodes._shared import incoming_edges, truthy_output
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
@@ -17,7 +17,7 @@ def _input_values(node, state: ExecutionState) -> dict[str, bool]:
     condición compuesta ni un gate de riesgo dentro de un Weighted Score o un
     Entry Condition."""
     values: dict[str, bool] = {}
-    for edge in node.incoming_edges.all():
+    for edge in incoming_edges(node, state):
         result = state.node_outputs.get(edge.source_node_id)
         values[edge.target_port] = result is not None and truthy_output(result.output)
     return values
@@ -98,7 +98,7 @@ class NumericThresholdExecutor(NodeExecutor):
         # búsqueda matcheaba nunca con field="".
         field = _resolve_template(cfg.get("field"), node, state) or None
         value = None
-        for edge in node.incoming_edges.all():
+        for edge in incoming_edges(node, state):
             result = state.node_outputs.get(edge.source_node_id)
             if result is None:
                 continue

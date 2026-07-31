@@ -89,6 +89,27 @@ def expected_candle_count(timeframe: str, start: datetime, end: datetime) -> int
     return int((end - start) // duration) + 1
 
 
+def candles_duration(timeframe: str, count: int) -> timedelta:
+    """Duración total de `count` velas de `timeframe` -- usado para extender
+    un `start` hacia ATRÁS (warm-up de indicadores/SMC, ver
+    `workflows/execution/warmup.py` y `compile_strategy`), la operación
+    inversa de `expected_candle_count` (que cuenta velas DENTRO de un rango
+    ya fijo). "1M" y las 3 sintéticas (3M/6M/12M, ver
+    `marketdata/synthetic_timeframes.py`) no tienen duración fija -- se
+    aproximan a 30 días/mes, suficiente para un buffer de warm-up (no
+    necesita ser exacto al día; de sobra o de menos por un par de días es
+    irrelevante frente a pedir, ej., 200 velas mensuales de historia)."""
+    if count <= 0:
+        return timedelta(0)
+    if timeframe == TimeframeChoices.MONTH1:
+        return timedelta(days=30) * count
+    from marketdata.synthetic_timeframes import _MONTHS_PER_PERIOD
+
+    if timeframe in _MONTHS_PER_PERIOD:
+        return timedelta(days=30) * _MONTHS_PER_PERIOD[timeframe] * count
+    return _TIMEFRAME_DURATIONS[timeframe] * count
+
+
 _EPOCH = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
 
 

@@ -23,9 +23,7 @@ from backtesting.models import (
 )
 from backtesting.execution.run_log import append_run_log
 from backtesting.execution.speed_control import get_speed
-from marketdata.coverage import last_closed_period_end
-from marketdata.models import Candle
-from marketdata.partition_utils import partition_key
+from marketdata.coverage import candles_duration, last_closed_period_end
 from marketdata.services import get_history
 from workflows.execution.compile import compile_strategy
 from workflows.execution.dispatch import dispatch_on_start
@@ -150,31 +148,35 @@ class PaperBacktestRunner:
         if run.data_source_account.broker_id != "PAPER":
             provider = run.data_source_account.broker_id.lower()
 
-        # Warm-up de indicadores/SMC (ver docs/plans/): cada nodo indicador/
-        # SMC recalcula desde cero sobre TODA la ventana que se le pasa en
-        # cada tick (no hay estado incremental, ver EmaExecutor/RsiExecutor/
-        # SwingHighExecutor -- pandas_ta/pandas_luarix son funciones puras de
-        # la serie completa). Eso significa que alcanza con que la ventana
-        # del PRIMER tick REAL ya incluya toda la historia cacheada anterior
-        # a run.start_time -- el valor final de una EMA/RSI/swing calculado
-        # una sola vez sobre 19.000 filas es IDÉNTICO al que da recalcularlo
-        # vela a vela hasta llegar ahí. No hace falta ejecutar el motor vela
-        # a vela sobre el rango de warm-up (el loop de abajo arranca directo
-        # en `warmup_count`, no en 0); solo hace falta que `history_df`
-        # arranque más atrás. Si no hay nada más
-        # antiguo cacheado, degrada al comportamiento de siempre (fetch_start
-        # == run.start_time, sin warm-up). Este warm-up es best-effort (no
-        # pasa por `compile_strategy`'s chequeo riguroso) -- si no está
-        # cacheado, simplemente no hay warm-up extra, no es un error.
-        candle_filters = {"interval_code": run.timeframe}
-        if provider:
-            candle_filters["provider_symbol"] = partition_key(provider, run.symbol_id)
-        else:
-            candle_filters["symbol"] = run.symbol_id
-        earliest_cached = (
-            Candle.objects.filter(**candle_filters).order_by("time").values_list("time", flat=True).first()
+        # Warm-up de indicadores/SMC (ver el plan de perf de backtesting):
+        # cada nodo indicador/SMC recalcula desde cero sobre TODA la ventana
+        # que se le pasa en cada tick (no hay estado incremental, ver
+        # EmaExecutor/RsiExecutor/SwingHighExecutor -- pandas_ta/
+        # pandas_luarix son funciones puras de la serie completa). Eso
+        # significa que alcanza con que la ventana del PRIMER tick REAL ya
+        # incluya toda la historia de calentamiento -- el valor final de una
+        # EMA/RSI/swing calculado una sola vez sobre 19.000 filas es
+        # IDÉNTICO al que da recalcularlo vela a vela hasta llegar ahí. No
+        # hace falta ejecutar el motor vela a vela sobre el rango de warm-up
+        # (el loop de abajo arranca directo en `warmup_count`, no en 0);
+        # solo hace falta que `history_df` arranque más atrás.
+        #
+        # `compile_strategy` (arriba) ya GARANTIZÓ cobertura real -- vía
+        # `ensure_full_coverage`, no un "lo que haya cacheado" -- desde
+        # `run.start_time` menos el warm-up de CADA need del grafo (ver
+        # `enumerate_candle_needs`/`workflows/execution/warmup.py`); si no
+        # pudo, `compile_result.ok` ya habría sido `False` y esta línea ni
+        # se alcanza. Acá solo hace falta leer de vuelta CUÁNTO warm-up es
+        # (en velas) para el need propio de este run (mismo provider/
+        # symbol/timeframe) y convertirlo a un `fetch_start` real -- ya no
+        # es "mejor esfuerzo", es la misma garantía que el resto de la
+        # cobertura del grafo.
+        own_need = next(
+            (n for n in compile_result.needs if n.provider == provider and n.symbol == run.symbol_id and n.timeframe == run.timeframe),
+            None,
         )
-        fetch_start = earliest_cached if earliest_cached and earliest_cached < run.start_time else run.start_time
+        warmup_candles = own_need.warmup_candles if own_need else 0
+        fetch_start = run.start_time - candles_duration(run.timeframe, warmup_candles)
 
         history_df = get_history(
             run.symbol_id, run.timeframe, fetch_start, run_end,
@@ -189,9 +191,16 @@ class PaperBacktestRunner:
 
         engine = WorkflowEngine(self.graph)
         self.workflow_run = engine.start_run(WorkflowRunMode.BACKTEST)
+        # Nodos/aristas del grafo NO cambian durante todo el backtest -- se
+        # traen UNA sola vez acá y se pasan a CADA `engine.execute()` del
+        # loop de abajo (`nodes=`/`edges=`), en vez de que cada tick dispare
+        # su propia query idéntica. Confirmado con profiling real: sin esto,
+        # ~30 queries/vela, ~7s de BD/vela -- ver el plan de perf.
+        graph_nodes = list(self.graph.nodes.select_related("type").all())
+        graph_edges = list(self.graph.edges.select_related("source_node__type", "target_node__type").all())
         trigger_nodes = [
-            node for node in self.graph.nodes.filter(type_id="on-candle")
-            if str(node.config.get("timeframe", "")).lower() == run.timeframe.lower()
+            node for node in graph_nodes
+            if node.type_id == "on-candle" and str(node.config.get("timeframe", "")).lower() == run.timeframe.lower()
         ]
 
         # Mismo comportamiento que un deploy en vivo (ver
@@ -236,8 +245,7 @@ class PaperBacktestRunner:
             # iterarlas acá no aportaría nada, solo costo (chequeos de pausa/
             # cancelación por nada).
             for i in range(warmup_count, total_ticks):
-                self._wait_while_paused()
-                if self._is_cancelled():
+                if self._wait_while_paused_then_check_cancelled():
                     cancelled = True
                     break
 
@@ -253,7 +261,10 @@ class PaperBacktestRunner:
 
                 real_i = i - warmup_count
                 for trigger in trigger_nodes:
-                    state = engine.execute(self.workflow_run, trigger, tick, window, broker=self.broker)
+                    state = engine.execute(
+                        self.workflow_run, trigger, tick, window, broker=self.broker,
+                        nodes=graph_nodes, edges=graph_edges,
+                    )
                     self._track_entry_nodes(state)
                     if real_i % progress_every == 0:
                         self._send_node_events(state, tick)
@@ -292,12 +303,19 @@ class PaperBacktestRunner:
     def _current_status(self) -> str:
         return BacktestRun.objects.values_list("status", flat=True).get(pk=self.backtest_run.pk)
 
-    def _wait_while_paused(self) -> None:
-        while self._current_status() == BacktestRunStatus.PAUSED:
+    def _wait_while_paused_then_check_cancelled(self) -> bool:
+        """Combina pausa + cancelación en UNA consulta por vela en el caso
+        normal (no pausado) -- antes eran 2 queries independientes
+        (`_wait_while_paused` + `_is_cancelled`), cada una disparando su
+        propio `_current_status()`, en CADA tick, incluso cuando ninguna de
+        las dos condiciones aplica (el caso normal, siempre). Solo repite la
+        consulta mientras de verdad está en PAUSED (caso raro/excepcional,
+        no el camino caliente). Ver el plan de perf."""
+        status = self._current_status()
+        while status == BacktestRunStatus.PAUSED:
             time.sleep(PAUSE_POLL_SECONDS)
-
-    def _is_cancelled(self) -> bool:
-        return self._current_status() == BacktestRunStatus.CANCELLED
+            status = self._current_status()
+        return status == BacktestRunStatus.CANCELLED
 
     # --- Trazabilidad Trade -> señal --------------------------------------------
 

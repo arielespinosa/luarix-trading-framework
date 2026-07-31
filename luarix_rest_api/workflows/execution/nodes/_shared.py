@@ -3,6 +3,11 @@ import pandas as pd
 from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.types import ExecutionState
 
+# Sentinel para caches por-corrida guardadas en `state.run` (ver
+# `resolve_data_provider` abajo) -- distingue "todavía no calculado" de
+# "calculado y el resultado real es `None`".
+_UNSET = object()
+
 # Concrete broker sub-node type -> Broker.code. These nodes carry no `config`
 # (unlike the legacy generic "broker" node's dropdown) -- their identity IS
 # the provider, so the mapping is explicit here rather than derived from
@@ -13,6 +18,50 @@ from workflows.execution.types import ExecutionState
 # can import it too without the view layer reaching into the live-execution
 # engine -- see the plan of enum de-duplication.
 CONCRETE_BROKER_PROVIDER = {"binance": "BINANCE", "bitunix": "BITUNIX", "kucoin": "KUCOIN"}
+
+
+def incoming_edges(node, state: ExecutionState) -> list:
+    """Todas las aristas entrantes de `node` -- consulta el índice ya armado
+    por `engine.py::execute()` (`state.edges_by_target`, poblado UNA vez por
+    pasada, con `source_node__type`/`target_node__type` ya select_related)
+    en vez de disparar una query nueva por nodo (`node.incoming_edges.all()`,
+    un N+1 real confirmado con profiling: ~30 queries/vela en un grafo de
+    complejidad media contra Supabase remoto, ~7s de BD/vela -- ver el plan
+    de perf). Cae a la query real solo cuando `state.edges_by_target` no está
+    poblado (tests que arman `ExecutionState` a mano sin pasar por el motor),
+    mismo criterio de fallback que `engine.py::_should_skip_node` ya usaba
+    para `db_edges`."""
+    if state.edges_by_target is not None:
+        return state.edges_by_target.get(node.pk, [])
+    return list(node.incoming_edges.select_related("source_node__type", "target_node__type").all())
+
+
+def outgoing_edges(node, state: ExecutionState) -> list:
+    """Espejo de `incoming_edges` para aristas SALIENTES -- mismo índice
+    (`state.edges_by_source`), mismo fallback."""
+    if state.edges_by_source is not None:
+        return state.edges_by_source.get(node.pk, [])
+    return list(node.outgoing_edges.select_related("source_node__type", "target_node__type").all())
+
+
+def _cached_backtest_run(state: ExecutionState):
+    """`state.run.backtest_runs.first()`, cacheado en `state.run` -- la
+    relación inversa (`BacktestRun.workflow_run`) no cambia durante una
+    corrida, así que las dos veces que se consultaba por separado
+    (`resolve_data_provider`/`resolve_capital`, cada una con su propia query
+    sin cachear) eran N+1 duplicado del mismo dato -- ver el plan de perf.
+    `try/except` preservado: el acceso puede no existir en los dobles de
+    test que no modelan la relación inversa completa. `_UNSET` (no `None`)
+    porque "no está en un backtest" es un resultado válido y real."""
+    cache = getattr(state.run, "_backtest_run_cache", _UNSET)
+    if cache is not _UNSET:
+        return cache
+    try:
+        result = state.run.backtest_runs.first()
+    except Exception:
+        result = None
+    state.run._backtest_run_cache = result
+    return result
 
 
 def resolve_data_provider(state: ExecutionState) -> str | None:
@@ -29,14 +78,27 @@ def resolve_data_provider(state: ExecutionState) -> str | None:
     de vuelta a `graph.data_broker_account` (solo backtest), y agregarle ese
     fallback ahora cambiaría su comportamiento ya probado en vivo (pasaría
     de escanear por símbolo sin filtrar a filtrar por partición) sin que
-    nadie lo haya pedido -- fuera de alcance para este cambio."""
-    backtest_run = state.run.backtest_runs.first()
+    nadie lo haya pedido -- fuera de alcance para este cambio.
+
+    Cacheado en `state.run` (mismo patrón que `_fetch_higher_timeframe_df`'s
+    `_htf_df_cache`, ver abajo) -- el mismo objeto `WorkflowRun` vive TODA la
+    corrida (ver `PaperBacktestRunner.run()`), y ni `backtest_run.
+    data_source_account` ni `graph.data_broker_account` cambian entre ticks,
+    así que recalcularlo en cada llamada (antes: una query de FK reverso sin
+    cachear, en cada `get-candles`/`save-candle`/orden que dimensiona tamaño)
+    era puro N+1 -- ver el plan de perf. `_UNSET` (no `None`) porque `None` es
+    un resultado válido y real de esta función ("sin contexto de broker")."""
+    cache = getattr(state.run, "_data_provider_cache", _UNSET)
+    if cache is not _UNSET:
+        return cache
+    backtest_run = _cached_backtest_run(state)
     if backtest_run is not None and backtest_run.data_source_account.broker_id != "PAPER":
-        return backtest_run.data_source_account.broker_id.lower()
-    graph = state.run.graph
-    if graph.data_broker_account is not None:
-        return graph.data_broker_account.broker_id.lower()
-    return None
+        result = backtest_run.data_source_account.broker_id.lower()
+    else:
+        graph = state.run.graph
+        result = graph.data_broker_account.broker_id.lower() if graph.data_broker_account is not None else None
+    state.run._data_provider_cache = result
+    return result
 
 
 # Tipos de nodo cuyo output puede alimentar el puerto "in" (data_type
@@ -79,7 +141,7 @@ def _resolve_upstream_candles(node, state: ExecutionState) -> pd.DataFrame | Non
     decisión explícita del usuario: dejarlo así por ahora en vez de
     rechazarlo), se toma la PRIMERA encontrada -- una validación más
     estricta queda pendiente para otra sesión."""
-    for edge in node.incoming_edges.all():
+    for edge in incoming_edges(node, state):
         if edge.target_port != "in":
             continue
         source_node = state.executed_nodes.get(edge.source_node_id)
@@ -162,7 +224,7 @@ def upstream_output_by_type(node, state: ExecutionState, type_ids: tuple[str, ..
     nodos que necesitan la ESTRUCTURA de un Order Block/swing/indicador
     corriente arriba (ej. la fórmula real de SL con ATR), no solo si
     disparó o no (a diferencia de `_upstream_triggered`)."""
-    for edge in node.incoming_edges.all():
+    for edge in incoming_edges(node, state):
         source_node = state.executed_nodes.get(edge.source_node_id)
         if source_node is None or source_node.type_id not in type_ids:
             continue
@@ -191,7 +253,7 @@ def upstream_value(node, state: ExecutionState):
     entrada (Set/Get Variable, los de Debug) -- a diferencia de
     `upstream_output_by_type`, no desambigua por tipo, toma el primer
     upstream con resultado."""
-    for edge in node.incoming_edges.all():
+    for edge in incoming_edges(node, state):
         upstream = state.node_outputs.get(edge.source_node_id)
         if upstream is not None:
             return upstream.output
@@ -363,7 +425,7 @@ def _all_gates_open(node, state: ExecutionState, skip_source_types: tuple[str, .
     REFERENCIA y no una señal -- ver `gate_triggered`."""
     gate_ports = gate_port_ids(node)
     abiertos = 0
-    for edge in node.incoming_edges.all():
+    for edge in incoming_edges(node, state):
         if not _is_gate_edge(edge, gate_ports):
             continue
         source_node = state.executed_nodes.get(edge.source_node_id)
@@ -511,14 +573,10 @@ def resolve_capital(state: ExecutionState) -> float:
     BTC, `calc_quantity` redondeaba eso a CERO -- órdenes fantasma que llenaban
     y "ganaban" sin mover el balance ni un céntimo.
 
-    Import local, mismo motivo que `resolve_data_provider` unas líneas arriba:
-    `state.run.backtest_runs` es la relación inversa y no hace falta importar
-    nada, pero el acceso puede no existir en los dobles de test."""
-    backtest_run = None
-    try:
-        backtest_run = state.run.backtest_runs.first()
-    except Exception:
-        backtest_run = None
+    Mismo cache que `resolve_data_provider` (`_cached_backtest_run`, ver
+    arriba) -- antes cada una disparaba su propia query sin cachear sobre
+    la MISMA relación inversa."""
+    backtest_run = _cached_backtest_run(state)
     if backtest_run is not None and backtest_run.initial_capital:
         return float(backtest_run.initial_capital)
     return float(state.run.graph.strategy.capital)

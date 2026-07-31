@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from workflows.execution.nodes._shared import resolve_df, resolve_trade_side
+from workflows.execution.nodes._shared import incoming_edges, outgoing_edges, resolve_df, resolve_trade_side
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
 
@@ -105,6 +105,9 @@ class _FakeIncomingEdgesQuerySet:
     def __init__(self, edges):
         self._edges = edges
 
+    def select_related(self, *args, **kwargs):
+        return self
+
     def all(self):
         return self._edges
 
@@ -120,6 +123,76 @@ def _candle_record(date, close):
         "date": date, "open": close - 1, "high": close + 1, "low": close - 2,
         "close": close, "volume": 10, "close_time": date,
     }
+
+
+class _FakeIndexedEdgesNode:
+    """Doble con `pk` + colas de query separadas para `incoming_edges`/
+    `outgoing_edges`, usado para probar el helper mismo (no un executor
+    que lo consuma indirectamente) -- ver `IncomingOutgoingEdgesHelperTests`
+    debajo, agregados como cobertura directa del plan de perf (antes solo
+    se ejercitaban indirectamente vía `resolve_df`/executors)."""
+
+    def __init__(self, pk, incoming=None, outgoing=None):
+        self.pk = pk
+        self.incoming_edges = _FakeIncomingEdgesQuerySet(incoming or [])
+        self.outgoing_edges = _FakeIncomingEdgesQuerySet(outgoing or [])
+
+
+class IncomingOutgoingEdgesHelperTests(TestCase):
+    """Cobertura directa de `nodes/_shared.py::incoming_edges`/
+    `outgoing_edges` -- el índice en memoria armado por `engine.py` (Fase 1
+    del plan de perf) debe ganar cuando está poblado, y el fallback a la
+    query real debe seguir funcionando para state armados a mano (como
+    hacen la mayoría de los tests unitarios de executors en este paquete)."""
+
+    def test_incoming_edges_uses_index_when_populated_ignores_query_path(self):
+        indexed_edge = _FakeInEdge(source_node_id=99)
+        query_edge = _FakeInEdge(source_node_id=1)  # nunca debería verse
+        node = _FakeIndexedEdgesNode(pk=7, incoming=[query_edge])
+        state = _state()
+        state.edges_by_target = {7: [indexed_edge]}
+
+        result = incoming_edges(node, state)
+
+        self.assertEqual(result, [indexed_edge])
+
+    def test_incoming_edges_returns_empty_list_for_pk_missing_from_index(self):
+        node = _FakeIndexedEdgesNode(pk=7)
+        state = _state()
+        state.edges_by_target = {}  # índice poblado, pero sin entrada para este nodo
+
+        self.assertEqual(incoming_edges(node, state), [])
+
+    def test_incoming_edges_falls_back_to_query_when_index_not_populated(self):
+        query_edge = _FakeInEdge(source_node_id=1)
+        node = _FakeIndexedEdgesNode(pk=7, incoming=[query_edge])
+        state = _state()
+        self.assertIsNone(state.edges_by_target)  # default -- ningún engine.execute() de por medio
+
+        result = incoming_edges(node, state)
+
+        self.assertEqual(result, [query_edge])
+
+    def test_outgoing_edges_uses_index_when_populated_ignores_query_path(self):
+        indexed_edge = _FakeInEdge(source_node_id=99)
+        query_edge = _FakeInEdge(source_node_id=1)
+        node = _FakeIndexedEdgesNode(pk=7, outgoing=[query_edge])
+        state = _state()
+        state.edges_by_source = {7: [indexed_edge]}
+
+        result = outgoing_edges(node, state)
+
+        self.assertEqual(result, [indexed_edge])
+
+    def test_outgoing_edges_falls_back_to_query_when_index_not_populated(self):
+        query_edge = _FakeInEdge(source_node_id=1)
+        node = _FakeIndexedEdgesNode(pk=7, outgoing=[query_edge])
+        state = _state()
+        self.assertIsNone(state.edges_by_source)
+
+        result = outgoing_edges(node, state)
+
+        self.assertEqual(result, [query_edge])
 
 
 class ResolveDfTests(TestCase):

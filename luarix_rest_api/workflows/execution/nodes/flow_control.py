@@ -2,7 +2,7 @@ import re
 
 from workflows.execution.base import NodeExecutor
 from workflows.execution.expr_template import resolve_node_template
-from workflows.execution.nodes._shared import upstream_value
+from workflows.execution.nodes._shared import incoming_edges, upstream_value
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult, WorkflowHalt
 
@@ -221,7 +221,7 @@ class MergeExecutor(NodeExecutor):
         # inserción de las aristas en la BD (`WorkflowEdge` no declara
         # `Meta.ordering` -- sin esto, cablear C antes que A podía devolver
         # `[valor_C, valor_A]`).
-        for edge in sorted(node.incoming_edges.all(), key=lambda e: e.target_port):
+        for edge in sorted(incoming_edges(node, state), key=lambda e: e.target_port):
             upstream = state.node_outputs.get(edge.source_node_id)
             if upstream is None:
                 continue
@@ -259,7 +259,7 @@ class FlowJoinExecutor(NodeExecutor):
     type_key = "flow-join"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        edges = list(node.incoming_edges.all())
+        edges = incoming_edges(node, state)
         if not edges:
             return NodeExecutionResult(output=False)
         for edge in edges:

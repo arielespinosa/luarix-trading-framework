@@ -15,6 +15,9 @@ def _patched(**overrides):
         "node_executor_validation_errors": patch(
             "workflows.execution.compile.node_executor_validation_errors", return_value=[]
         ),
+        "unresolvable_get_candles_timeframe_errors": patch(
+            "workflows.execution.compile.unresolvable_get_candles_timeframe_errors", return_value=[]
+        ),
         "enumerate_needs": patch("workflows.execution.compile.enumerate_candle_needs", return_value=[]),
         "has_complete_coverage": patch("workflows.execution.compile.has_complete_coverage", return_value=True),
         "ensure_full_coverage": patch("workflows.execution.compile.ensure_full_coverage"),
@@ -42,6 +45,7 @@ class CompileStrategyPhaseSequencingTests(TestCase):
         with patches["validate_for_deploy"], \
              patches["required_param_problems"] as mock_params, \
              patches["node_executor_validation_errors"] as mock_node_errors, \
+             patches["unresolvable_get_candles_timeframe_errors"], \
              patches["enumerate_needs"], \
              patches["has_complete_coverage"] as mock_has_coverage, \
              patches["ensure_full_coverage"] as mock_ensure_coverage:
@@ -65,6 +69,7 @@ class CompileStrategyPhaseSequencingTests(TestCase):
         with patches["validate_for_deploy"], \
              patches["required_param_problems"], \
              patches["node_executor_validation_errors"], \
+             patches["unresolvable_get_candles_timeframe_errors"], \
              patches["enumerate_needs"] as mock_enumerate, \
              patches["has_complete_coverage"] as mock_has_coverage, \
              patches["ensure_full_coverage"] as mock_ensure_coverage:
@@ -84,7 +89,8 @@ class CompileStrategyPhaseSequencingTests(TestCase):
         need = CandleNeed(provider="binance", symbol="BTCUSDT", timeframe="1h", broker_account=MagicMock())
         patches = _patched(enumerate_needs=patch("workflows.execution.compile.enumerate_candle_needs", return_value=[need]))
         with patches["validate_for_deploy"], patches["required_param_problems"], \
-             patches["node_executor_validation_errors"], patches["enumerate_needs"], \
+             patches["node_executor_validation_errors"], patches["unresolvable_get_candles_timeframe_errors"], \
+             patches["enumerate_needs"], \
              patches["has_complete_coverage"] as mock_has_coverage, \
              patches["ensure_full_coverage"] as mock_ensure_coverage:
             result = compile_strategy(graph, WorkflowRunMode.MANUAL, start=_START, end=_END)
@@ -104,7 +110,8 @@ class CompileStrategyPhaseSequencingTests(TestCase):
             ),
         )
         with patches["validate_for_deploy"], patches["required_param_problems"], \
-             patches["node_executor_validation_errors"], patches["enumerate_needs"], \
+             patches["node_executor_validation_errors"], patches["unresolvable_get_candles_timeframe_errors"], \
+             patches["enumerate_needs"], \
              patches["has_complete_coverage"] as mock_has_coverage, \
              patches["ensure_full_coverage"] as mock_ensure_coverage:
             result = compile_strategy(graph, WorkflowRunMode.MANUAL, start=_START, end=_END)
@@ -121,7 +128,8 @@ class CompileStrategyPhaseSequencingTests(TestCase):
             has_complete_coverage=patch("workflows.execution.compile.has_complete_coverage", return_value=False),
         )
         with patches["validate_for_deploy"], patches["required_param_problems"], \
-             patches["node_executor_validation_errors"], patches["enumerate_needs"], \
+             patches["node_executor_validation_errors"], patches["unresolvable_get_candles_timeframe_errors"], \
+             patches["enumerate_needs"], \
              patches["has_complete_coverage"], \
              patches["ensure_full_coverage"] as mock_ensure_coverage:
             result = compile_strategy(graph, WorkflowRunMode.MANUAL, start=_START, end=_END)
@@ -140,7 +148,8 @@ class CompileStrategyPhaseSequencingTests(TestCase):
             has_complete_coverage=patch("workflows.execution.compile.has_complete_coverage", return_value=False),
         )
         with patches["validate_for_deploy"], patches["required_param_problems"], \
-             patches["node_executor_validation_errors"], patches["enumerate_needs"], \
+             patches["node_executor_validation_errors"], patches["unresolvable_get_candles_timeframe_errors"], \
+             patches["enumerate_needs"], \
              patches["has_complete_coverage"], \
              patches["ensure_full_coverage"] as mock_ensure_coverage:
             result = compile_strategy(graph, WorkflowRunMode.MANUAL, start=_START, end=_END)
@@ -157,7 +166,8 @@ class CompileStrategyPhaseSequencingTests(TestCase):
             has_complete_coverage=patch("workflows.execution.compile.has_complete_coverage", return_value=False),
         )
         with patches["validate_for_deploy"], patches["required_param_problems"], \
-             patches["node_executor_validation_errors"], patches["enumerate_needs"], \
+             patches["node_executor_validation_errors"], patches["unresolvable_get_candles_timeframe_errors"], \
+             patches["enumerate_needs"], \
              patches["has_complete_coverage"], \
              patches["ensure_full_coverage"] as mock_ensure_coverage:
             result = compile_strategy(graph, WorkflowRunMode.MANUAL, start=_START, end=_END)
@@ -182,6 +192,7 @@ class CompileStrategyModeAndProgressTests(TestCase):
         patches = _patched()
         with patches["validate_for_deploy"], patches["required_param_problems"], \
              patches["node_executor_validation_errors"], \
+             patches["unresolvable_get_candles_timeframe_errors"], \
              patches["enumerate_needs"] as mock_enumerate, \
              patches["has_complete_coverage"], patches["ensure_full_coverage"]:
             compile_strategy(
@@ -196,6 +207,7 @@ class CompileStrategyModeAndProgressTests(TestCase):
         patches = _patched()
         with patches["validate_for_deploy"], patches["required_param_problems"], \
              patches["node_executor_validation_errors"], \
+             patches["unresolvable_get_candles_timeframe_errors"], \
              patches["enumerate_needs"] as mock_enumerate, \
              patches["has_complete_coverage"], patches["ensure_full_coverage"]:
             compile_strategy(graph, WorkflowRunMode.ON_CANDLE, start=_START, end=_END)
@@ -208,7 +220,8 @@ class CompileStrategyModeAndProgressTests(TestCase):
         patches = _patched(enumerate_needs=patch("workflows.execution.compile.enumerate_candle_needs", return_value=[need]))
         on_progress = MagicMock()
         with patches["validate_for_deploy"], patches["required_param_problems"], \
-             patches["node_executor_validation_errors"], patches["enumerate_needs"], \
+             patches["node_executor_validation_errors"], patches["unresolvable_get_candles_timeframe_errors"], \
+             patches["enumerate_needs"], \
              patches["has_complete_coverage"], patches["ensure_full_coverage"]:
             compile_strategy(graph, WorkflowRunMode.MANUAL, start=_START, end=_END, on_progress=on_progress)
 
@@ -236,7 +249,8 @@ class CompileStrategyModeAndProgressTests(TestCase):
         )
         on_progress = MagicMock()
         with patches["validate_for_deploy"], patches["required_param_problems"], \
-             patches["node_executor_validation_errors"], patches["enumerate_needs"], \
+             patches["node_executor_validation_errors"], patches["unresolvable_get_candles_timeframe_errors"], \
+             patches["enumerate_needs"], \
              patches["has_complete_coverage"], patches["ensure_full_coverage"]:
             compile_strategy(graph, WorkflowRunMode.MANUAL, start=_START, end=_END, on_progress=on_progress)
 

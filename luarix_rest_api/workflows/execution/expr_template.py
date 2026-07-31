@@ -38,7 +38,15 @@ def _resolve_one(client_id: str, key: str, node: "WorkflowNode", state: "Executi
     
     Supports dot-separated nested keys (`fractal.low`) — traverses nested
     dicts/lists automatically."""
-    for edge in node.incoming_edges.select_related("source_node").all():
+    # Import local -- evita un ciclo: `_shared.py` importa `resolve_node_
+    # template` DE este módulo a nivel de archivo, así que este módulo no
+    # puede importar `_shared.py` a nivel de archivo también. `incoming_edges`
+    # (el índice en memoria de `state.edges_by_target`, ver el plan de perf)
+    # reemplaza la query que este bucle disparaba por cada token `{{ }}`
+    # resuelto -- antes potencialmente varias veces por nodo, no una.
+    from workflows.execution.nodes._shared import incoming_edges
+
+    for edge in incoming_edges(node, state):
         if edge.source_node.client_id != client_id:
             continue
         result = state.node_outputs.get(edge.source_node_id)

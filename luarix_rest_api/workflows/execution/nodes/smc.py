@@ -3,7 +3,7 @@ import pandas_luarix  # noqa: F401  (import registra el accessor df.smc)
 from pandas_luarix._core.enums import EqualLevelMethod
 from workflows.execution.base import NodeExecutor
 from workflows.execution.expr_template import resolve_node_template
-from workflows.execution.nodes._shared import filter_recent, groups_near_price, recent_cutoff
+from workflows.execution.nodes._shared import filter_recent, groups_near_price, incoming_edges, recent_cutoff
 from workflows.execution.nodes._shared import records as _records
 from workflows.execution.nodes._shared import resolve_df
 from workflows.execution.registry import register_executor
@@ -37,8 +37,8 @@ _ALGORITHM_TYPE_TO_METHOD = {
 }
 
 
-def _connected_algorithm_subnode(node):
-    edge = node.incoming_edges.filter(target_port="algorithm").select_related("source_node__type").first()
+def _connected_algorithm_subnode(node, state):
+    edge = next((e for e in incoming_edges(node, state) if e.target_port == "algorithm"), None)
     if edge is None or edge.source_node.type.node_kind != "subnode":
         return None
     return edge.source_node
@@ -83,7 +83,7 @@ def _equal_side_groups(node, state: ExecutionState, is_high: bool) -> list:
     Execute sin desplegar), sin velas disponibles (`resolve_df` -> `None`),
     o historia insuficiente para el `lookback`/`atr_period` pedidos
     (`ValueError` de la librería)."""
-    subnode = _connected_algorithm_subnode(node)
+    subnode = _connected_algorithm_subnode(node, state)
     if subnode is None:
         return []
     method = _ALGORITHM_TYPE_TO_METHOD.get(subnode.type_id)

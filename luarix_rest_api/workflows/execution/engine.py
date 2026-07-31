@@ -55,6 +55,7 @@ class WorkflowEngine:
         mode: str = "cascade",
         target_node_pk: int | None = None,
         edges: list | None = None,
+        nodes: list | None = None,
         resolve_trigger_data: Callable[[WorkflowNode], tuple[Candle, pd.DataFrame]] | None = None,
         allow_real_broker: bool = False,
     ) -> ExecutionState:
@@ -89,6 +90,15 @@ class WorkflowEngine:
         resolver el trigger antes de llamar acá) — si se pasa, evita que
         `execute()` dispare su propia query idéntica (`self.graph.edges.all()`)
         por segunda vez en el mismo request. Ver el plan de perf.
+
+        `nodes` (opcional) — mismo criterio que `edges`, para
+        `self.graph.nodes.select_related("type").all()`. A diferencia de
+        `edges`, ANTES no existía forma de evitar esta query -- se pagaba
+        siempre, en cada llamada. Nodos/aristas de un grafo NO cambian
+        durante una corrida (un backtest hace miles de llamadas a
+        `execute()` sobre el MISMO grafo) -- un caller como `paper_runner.py`
+        puede construir ambos UNA vez, antes de su loop de velas, y pasarlos
+        en cada tick. Ver el plan de perf.
         """
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker,
                                allow_real_broker=allow_real_broker)
@@ -104,8 +114,18 @@ class WorkflowEngine:
             return state.tick.open_time if state.tick is not None else None
 
         # ---- Build node lookups across the entire graph ----
-        all_db_nodes = list(self.graph.nodes.select_related("type").all())
-        all_db_edges = edges if edges is not None else list(self.graph.edges.all())
+        all_db_nodes = nodes if nodes is not None else list(self.graph.nodes.select_related("type").all())
+        # `source_node__type`/`target_node__type` acá (no solo en los ~13
+        # call sites que antes hacían su propia query con su propio
+        # select_related distinto) -- es la ÚNICA query real de aristas de
+        # toda la pasada ahora, así que tiene que traer de antemano todo lo
+        # que CUALQUIER consumidor (`nodes/_shared.py::incoming_edges`/
+        # `outgoing_edges`, y los ~13 call sites que ahora los usan) vaya a
+        # necesitar sin querying de nuevo. Ver el plan de perf.
+        all_db_edges = (
+            edges if edges is not None
+            else list(self.graph.edges.select_related("source_node__type", "target_node__type").all())
+        )
         nodes_by_client_id = {n.client_id: n for n in all_db_nodes}
         all_nodes_by_pk = {n.pk: n for n in all_db_nodes}
 
@@ -151,9 +171,31 @@ class WorkflowEngine:
 
         nodes_by_pk = {n.pk: n for n in db_nodes}
 
+        # `all_db_edges` (TODO el grafo), no `db_edges` (el sub-grafo
+        # alcanzable de ESTA pasada) -- `node.incoming_edges.all()`/
+        # `node.outgoing_edges.all()` (lo que esto reemplaza) SIEMPRE
+        # devolvía TODAS las aristas de un nodo, sin importar si su origen
+        # es alcanzable desde el trigger de esta pasada. `FlowJoinExecutor`/
+        # `MergeExecutor` dependen exactamente de esto -- sincronizan ramas
+        # de triggers DISTINTOS, cuyo origen nunca está en `db_edges` de la
+        # pasada de ninguno de los dos por separado. Usar `db_edges` acá
+        # rompía esa sincronización silenciosamente (bug real, atrapado por
+        # `test_flow_control.py` corriendo esta misma suite). El resto de
+        # los usos de abajo (`nodes_by_pk`/`state.executed_nodes` filtrando
+        # por lo que de verdad corrió) ya descartan correctamente cualquier
+        # arista "extra" cuyo origen no sea parte de esta pasada -- ver el
+        # plan de perf.
         outgoing_by_source = defaultdict(list)
-        for edge in db_edges:
+        incoming_by_target = defaultdict(list)
+        for edge in all_db_edges:
             outgoing_by_source[edge.source_node_id].append(edge)
+            incoming_by_target[edge.target_node_id].append(edge)
+        # Expuesto en `state` para que `nodes/_shared.py::incoming_edges`/
+        # `outgoing_edges` (y todo lo que ya no consulta la BD por su cuenta,
+        # ver el plan de perf) lo consulten en memoria en vez de disparar su
+        # propia query por nodo.
+        state.edges_by_target = incoming_by_target
+        state.edges_by_source = outgoing_by_source
 
         # Se acumulan acá y se escriben con UN `bulk_create` al final del
         # loop (ver el plan de perf) en vez de un `.create()` por nodo --

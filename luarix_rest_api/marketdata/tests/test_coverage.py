@@ -3,6 +3,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 from marketdata.coverage import (
+    candles_duration,
     ensure_full_coverage,
     expected_candle_count,
     has_complete_coverage,
@@ -55,6 +56,36 @@ class ExpectedCandleCountTests(TestCase):
         start = dt.datetime(2024, 1, 2, tzinfo=UTC)
         end = dt.datetime(2024, 1, 1, tzinfo=UTC)
         self.assertEqual(expected_candle_count("1h", start, end), 0)
+
+
+class CandlesDurationTests(TestCase):
+    """La operación inversa de `expected_candle_count` -- cuánto hacia
+    ATRÁS hay que extender un `start` para cubrir `count` velas de warm-up
+    (ver `workflows/execution/warmup.py`/`compile_strategy`)."""
+
+    def test_zero_count_is_zero_duration(self):
+        self.assertEqual(candles_duration("1h", 0), dt.timedelta(0))
+
+    def test_negative_count_is_zero_duration(self):
+        self.assertEqual(candles_duration("1h", -5), dt.timedelta(0))
+
+    def test_fixed_duration_timeframe(self):
+        self.assertEqual(candles_duration("1h", 200), dt.timedelta(hours=200))
+
+    def test_different_fixed_timeframe(self):
+        self.assertEqual(candles_duration("4h", 50), dt.timedelta(hours=200))
+
+    def test_one_minute_timeframe(self):
+        self.assertEqual(candles_duration("1m", 500), dt.timedelta(minutes=500))
+
+    def test_month1_uses_thirty_day_approximation(self):
+        self.assertEqual(candles_duration("1M", 12), dt.timedelta(days=360))
+
+    def test_synthetic_quarter_timeframe_uses_three_months(self):
+        self.assertEqual(candles_duration("3M", 4), dt.timedelta(days=30) * 3 * 4)
+
+    def test_synthetic_year_timeframe_uses_twelve_months(self):
+        self.assertEqual(candles_duration("12M", 2), dt.timedelta(days=30) * 12 * 2)
 
 
 class LastClosedPeriodEndTests(TestCase):

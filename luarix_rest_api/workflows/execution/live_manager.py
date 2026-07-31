@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 HISTORY_LOOKBACK_CANDLES = 500
 
 
-def connected_broker_subnode(node):
+def connected_broker_subnode(node, state=None):
     """El nodo sub-nodo (`node_kind="subnode"`) conectado al slot `broker` de
     `node`, si existe. Slot hardcodeado a propósito -- hoy es el único
     `is_subnode_slot` que existe en todo el catálogo (On Candle -> Broker);
@@ -26,8 +26,23 @@ def connected_broker_subnode(node):
     Público (no `_`-prefijado) -- `node_execution.py` también lo usa
     directamente para distinguir un sub-nodo `paperbroker` (simulación de
     fecha, sin `BrokerAccount` real) de los brokers reales ANTES de decidir
-    si vale la pena resolver una cuenta."""
-    edge = node.incoming_edges.filter(target_port="broker").select_related("source_node__type").first()
+    si vale la pena resolver una cuenta.
+
+    `state` opcional -- SOLO seguro pasarlo cuando `node` es el nodo que la
+    pasada actual está ejecutando de verdad (`state.edges_by_target` indexa
+    el sub-grafo alcanzable desde EL TRIGGER de esta pasada; un `node`
+    ajeno -- ej. buscando el sub-nodo Broker de OTRO trigger del mismo grafo,
+    ver `nodes/execution.py::_execution_broker` -- puede no estar cubierto
+    por ese índice y `incoming_edges` devolvería `[]` en vez de caer a la
+    query real, un falso "sin sub-nodo conectado"). Sin `state` (default),
+    comportamiento sin cambios -- query directa, siempre correcta para
+    cualquier nodo."""
+    if state is not None and state.edges_by_target is not None:
+        from workflows.execution.nodes._shared import incoming_edges
+
+        edge = next((e for e in incoming_edges(node, state) if e.target_port == "broker"), None)
+    else:
+        edge = node.incoming_edges.filter(target_port="broker").select_related("source_node__type").first()
     if edge is None or edge.source_node.type.node_kind != "subnode":
         return None
     return edge.source_node

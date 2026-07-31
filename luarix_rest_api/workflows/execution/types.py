@@ -88,3 +88,16 @@ class ExecutionState:
     # loop. `None` por defecto para no romper construcciones directas de
     # `ExecutionState` en tests que no ejercitan este mecanismo.
     pass_time: datetime | None = None
+    # Índice en memoria de las aristas del sub-grafo de ESTA pasada, armado
+    # una sola vez por `engine.py::execute()` (a partir de `db_edges`, ya
+    # select_related en `source_node__type`/`target_node__type`) -- evita
+    # que cada nodo dispare su propia query de `node.incoming_edges.all()`/
+    # `node.outgoing_edges.all()` (N+1 real y confirmado con profiling:
+    # ~30 queries/vela en un grafo de complejidad media contra Supabase
+    # remoto -- ver el plan de perf). `None` por defecto para no romper
+    # construcciones directas de `ExecutionState` en tests que no pasan por
+    # el motor -- `nodes/_shared.py::incoming_edges`/`outgoing_edges` caen a
+    # la query real cuando estos son `None`, mismo criterio de fallback que
+    # `engine.py::_should_skip_node` ya usaba para `db_edges`.
+    edges_by_target: dict[int, list] | None = None
+    edges_by_source: dict[int, list] | None = None

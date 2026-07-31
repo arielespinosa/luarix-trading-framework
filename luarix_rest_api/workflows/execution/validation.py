@@ -93,6 +93,46 @@ def required_param_problems(graph: "WorkflowGraph", nodes: list["WorkflowNode"] 
     return warnings
 
 
+def unresolvable_get_candles_timeframe_errors(
+    graph: "WorkflowGraph", nodes: list["WorkflowNode"] | None = None, edges: list | None = None,
+) -> list[str]:
+    """Un `get-candles` con `timeframe` en blanco hereda el de la vela que lo
+    alcanza en tiempo de ejecución (`tick.timeframe`, ver
+    `nodes/database.py::GetCandlesExecutor`) -- pero SOLO un trigger
+    `on-candle` carga un `timeframe` real; colgado nada más de un
+    `manual-trigger`/`cron`/`on-tick`, ese fallback degrada en silencio a
+    `"4h"` (el último `or "4h"` de `GetCandlesExecutor.execute()`), casi
+    seguro NO lo que la estrategia quiere -- y `enumerate_candle_needs`
+    (`workflows/execution/compile.py`) tampoco puede generarle ninguna
+    `CandleNeed`, así que ni siquiera se le garantiza cobertura. Bloquea acá
+    (Fase 1, "Validar nodos") en vez de dejar que ese hueco pase
+    desapercibido hasta un backtest/deploy que opera sobre el timeframe
+    equivocado -- ver el plan de perf de backtesting."""
+    if nodes is None:
+        nodes = list(graph.nodes.select_related("type").all())
+    if edges is None:
+        edges = list(graph.edges.select_related("source_node__type", "target_node__type").all())
+
+    blank_timeframe_nodes = [n for n in nodes if n.type_id == "get-candles" and not n.config.get("timeframe")]
+    if not blank_timeframe_nodes:
+        return []
+
+    on_candle_triggers = [n for n in nodes if n.type_id == "on-candle"]
+    reachable_from_on_candle: set[int] = set()
+    for trigger in on_candle_triggers:
+        reachable_from_on_candle |= reachable_from(trigger.pk, edges)
+
+    errors: list[str] = []
+    for node in blank_timeframe_nodes:
+        if node.pk not in reachable_from_on_candle:
+            node_label = node.label or node.type.label
+            errors.append(
+                f"'{node_label}' no tiene Timeframe configurado y no está conectado a ningún "
+                "trigger 'On Candle' que se lo herede -- indica un Timeframe explícito."
+            )
+    return errors
+
+
 def node_executor_validation_errors(graph: "WorkflowGraph") -> list[str]:
     """Corre el nuevo hook opcional `NodeExecutor.validate(node, graph)`
     (`workflows/execution/base.py`, default no-op) para cada nodo
