@@ -1,5 +1,6 @@
 import pandas as pd
 
+from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.types import ExecutionState
 
 # Concrete broker sub-node type -> Broker.code. These nodes carry no `config`
@@ -571,7 +572,7 @@ def records(df):
 DEFAULT_MAX_AGE_BARS = 10
 
 
-def recent_cutoff(source_df, node, default: int = DEFAULT_MAX_AGE_BARS):
+def recent_cutoff(source_df, node, default: int = DEFAULT_MAX_AGE_BARS, state: ExecutionState | None = None):
     """Índice de la vela a partir de la cual un evento se considera vigente:
     la `max_age_bars`-ésima contando desde el final de `source_df`.
 
@@ -593,8 +594,13 @@ def recent_cutoff(source_df, node, default: int = DEFAULT_MAX_AGE_BARS):
     rancios. `max_age_bars <= 0` desactiva el filtro (comportamiento previo).
 
     Devuelve `None` cuando no hay que filtrar, para que quien llama se ahorre
-    la comparación."""
+    la comparación. `state` es opcional -- solo lo pasan los call sites cuyo
+    `max_age_bars` es `expression_toggle` (ej. `liquidity-sweep`); sin él,
+    comportamiento sin cambios para quien no lo necesita (ej. las
+    divergencias en `classic.py`, todavía no revisadas)."""
     raw = node.config.get("max_age_bars", default)
+    if state is not None and isinstance(raw, str) and "{{" in raw:
+        raw = resolve_node_template(raw, node, state)
     try:
         max_age = int(raw)
     except (TypeError, ValueError):
@@ -636,6 +642,13 @@ def groups_near_price(groups, price_col: str, state: ExecutionState, node,
     `indicator_persistence.py` saca las filas de `EqualLevel` para el gráfico
     -- en el chart se siguen viendo todos los niveles, cerca y lejos."""
     raw = node.config.get("max_distance_pct", default)
+    # `expression_toggle` -- puede traer un token `{{ $node[...] }}`, no solo
+    # un número fijo. Un valor NO-string (Fixed mode ya escribe un número
+    # real) pasa sin tocar; un token sin resolver cae al default vía el
+    # mismo `except` de abajo (`float()` sobre el texto crudo del token
+    # falla igual que sobre cualquier otro string no numérico).
+    if isinstance(raw, str) and "{{" in raw:
+        raw = resolve_node_template(raw, node, state)
     try:
         max_pct = float(raw)
     except (TypeError, ValueError):

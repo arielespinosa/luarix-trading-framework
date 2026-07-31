@@ -15,8 +15,8 @@ from workflows.execution.nodes.market_structure import (
     _filter_by_swing_classification,
 )
 from workflows.execution.nodes.smc import SwingHighExecutor, SwingLowExecutor
-from workflows.execution.types import ExecutionState
-from workflows.tests._fakes import FakeNode, FakeRun
+from workflows.execution.types import ExecutionState, NodeExecutionResult
+from workflows.tests._fakes import FakeEdge, FakeNode, FakeRun
 
 
 def _double_top_df() -> pd.DataFrame:
@@ -182,6 +182,20 @@ class SwingHighExecutorTests(TestCase):
 
         self.assertIsInstance(result.output, list)
 
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        """`lookback` ahora es `expression_toggle` -- un token
+        `{{ $node[...] }}` puede traer el valor desde otro nodo."""
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        df = _double_top_df()
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)})
+
+        result = SwingHighExecutor().execute(node, state)
+
+        self.assertEqual([row["high"] for row in result.output], [110.0, 109.95])
+
     def test_no_data_available_returns_empty_list_instead_of_crashing(self):
         """`resolve_df` devuelve `None` en un "Execute" standalone sin ningún
         trigger/candle-source conectado -- antes crasheaba con
@@ -225,6 +239,18 @@ class SwingLowExecutorTests(TestCase):
         result = SwingLowExecutor().execute(node, state)  # must not raise
 
         self.assertIsInstance(result.output, list)
+
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        df = _double_top_df()
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)})
+
+        result = SwingLowExecutor().execute(node, state)
+
+        self.assertEqual([row["low"] for row in result.output], [95.0, 97.0])
 
     def test_no_data_available_returns_empty_list_instead_of_crashing(self):
         node = FakeNode(config={"lookback": 5})
@@ -288,6 +314,18 @@ class HhExecutorTests(TestCase):
 
         self.assertIsInstance(result.output, list)
 
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        df = _double_top_extended_with_a_genuine_third_higher_high()
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)})
+
+        result = HhExecutor().execute(node, state)
+
+        self.assertEqual([row["high"] for row in result.output], [115.0])
+
     def test_no_data_available_returns_empty_list_instead_of_crashing(self):
         node = FakeNode(config={"lookback": 5})
         state = ExecutionState(tick=None, df=None, run=FakeRun(), node_outputs={})
@@ -340,6 +378,18 @@ class LlExecutorTests(TestCase):
 
         self.assertIsInstance(result.output, list)
 
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        df = _double_top_extended_with_a_genuine_third_higher_high()
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)})
+
+        result = LlExecutor().execute(node, state)
+
+        self.assertEqual([row["low"] for row in result.output], [90.0])
+
     def test_no_data_available_returns_empty_list_instead_of_crashing(self):
         node = FakeNode(config={"lookback": 5})
         state = ExecutionState(tick=None, df=None, run=FakeRun(), node_outputs={})
@@ -382,6 +432,18 @@ class HlExecutorTests(TestCase):
 
         self.assertIsInstance(result.output, list)
 
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        df = _double_top_extended_with_a_genuine_third_higher_high()
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)})
+
+        result = HlExecutor().execute(node, state)
+
+        self.assertEqual([row["low"] for row in result.output], [97.0])
+
     def test_no_data_available_returns_empty_list_instead_of_crashing(self):
         node = FakeNode(config={"lookback": 5})
         state = ExecutionState(tick=None, df=None, run=FakeRun(), node_outputs={})
@@ -423,6 +485,18 @@ class LhExecutorTests(TestCase):
         result = LhExecutor().execute(node, state)  # must not raise
 
         self.assertIsInstance(result.output, list)
+
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        df = _double_top_df()
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)})
+
+        result = LhExecutor().execute(node, state)
+
+        self.assertEqual([row["high"] for row in result.output], [109.95])
 
     def test_no_data_available_returns_empty_list_instead_of_crashing(self):
         node = FakeNode(config={"lookback": 5})
@@ -545,6 +619,20 @@ class StructureTrendExecutorTests(TestCase):
         self.assertEqual(result_short.output["structure_type"], "BOS")
         self.assertEqual(result_long.output, {"direction": "ranging", "structure_type": None, "time": None})
 
+    def test_length_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"length": '{{ $node["len"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="len")],
+        )
+        state = ExecutionState(
+            tick=None, df=_bullish_bos_breakout_df(), run=FakeRun(),
+            node_outputs={1: NodeExecutionResult(output=3)},
+        )
+
+        result = StructureTrendExecutor().execute(node, state)
+
+        self.assertEqual(result.output["structure_type"], "BOS")
+
 
 def _tight_then_spike_df() -> pd.DataFrame:
     """Idéntico al fixture ya verificado en `pandas_luarix/test_pandas_luarix.py`
@@ -607,6 +695,20 @@ class ExpansionExecutorTests(TestCase):
 
         self.assertEqual(result.output, [])
 
+    def test_atr_period_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"atr_period": '{{ $node["p"].json.value }}', "multiplier": 2.0},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="p")],
+        )
+        state = ExecutionState(
+            tick=None, df=_tight_then_spike_df(), run=FakeRun(), node_outputs={1: NodeExecutionResult(output=5)}
+        )
+
+        result = ExpansionExecutor().execute(node, state)
+
+        self.assertEqual(len(result.output), 1)
+        self.assertEqual(result.output[0]["high"], 130.0)
+
 
 class ConsolidationExecutorTests(TestCase):
     """`consolidation` activado en esta revisión -- concepto complementario
@@ -644,3 +746,16 @@ class ConsolidationExecutorTests(TestCase):
         result = ConsolidationExecutor().execute(node, state)
 
         self.assertEqual(result.output, [])
+
+    def test_window_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"window": '{{ $node["w"].json.value }}', "atr_period": 5, "multiplier": 1.0},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="w")],
+        )
+        state = ExecutionState(
+            tick=None, df=_tight_then_spike_df(), run=FakeRun(), node_outputs={1: NodeExecutionResult(output=5)}
+        )
+
+        result = ConsolidationExecutor().execute(node, state)
+
+        self.assertEqual(len(result.output), 6)  # mismo resultado que test_exact_tight_window_detected

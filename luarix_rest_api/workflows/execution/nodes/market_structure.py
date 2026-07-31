@@ -15,16 +15,35 @@ from `.smc.bos_choch()`'s last event."""
 import pandas_luarix  # noqa: F401  (import registra el accessor df.smc)
 
 from workflows.execution.base import NodeExecutor
+from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.nodes._shared import json_safe, records as _records, resolve_df
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
 
 
-def _config_positive_int(node, key: str, default: int) -> int:
+def _resolve_template(raw, node, state):
+    """Resuelve un token `{{ $node[...] }}` si `raw` es un string que lo
+    contiene -- usado por todo param `expression_toggle` de este módulo. Un
+    valor NO-string (ej. un número real escrito por el widget tipado en
+    modo Fixed) pasa sin tocar. Un token sin resolver degrada a `None`
+    (mismo criterio que el resto del retrofit)."""
+    if not isinstance(raw, str) or "{{" not in raw:
+        return raw
+    resolved = resolve_node_template(raw, node, state)
+    if isinstance(resolved, str) and "{{" in resolved:
+        return None
+    return resolved
+
+
+def _config_positive_int(node, key: str, default: int, state: ExecutionState | None = None) -> int:
     """Mismo criterio que `max(1, int(node.config.get(key) or default))` ya
     usado por lookback/length, pero tolerante también a texto no numérico
-    (`"abc"`) -- nunca lanza, siempre cae al default."""
+    (`"abc"`) -- nunca lanza, siempre cae al default. Resuelve un token
+    `{{ $node[...] }}` primero cuando se pasa `state` (params
+    `expression_toggle`)."""
     raw = node.config.get(key)
+    if state is not None:
+        raw = _resolve_template(raw, node, state)
     try:
         value = int(raw) if raw not in (None, "") else default
     except (TypeError, ValueError):
@@ -32,8 +51,10 @@ def _config_positive_int(node, key: str, default: int) -> int:
     return value if value > 0 else default
 
 
-def _config_positive_float(node, key: str, default: float) -> float:
+def _config_positive_float(node, key: str, default: float, state: ExecutionState | None = None) -> float:
     raw = node.config.get(key)
+    if state is not None:
+        raw = _resolve_template(raw, node, state)
     try:
         value = float(raw) if raw not in (None, "") else default
     except (TypeError, ValueError):
@@ -67,7 +88,7 @@ class HhExecutor(NodeExecutor):
         # capturar, `resolve_df` devolviendo `None` (Execute standalone sin
         # trigger), y menos de `length*2+1` filas disponibles crasheaban los
         # tres sin capturar antes de este fix.
-        length = max(1, int(node.config.get("lookback") or 5))
+        length = _config_positive_int(node, "lookback", 5, state)
         df = resolve_df(node, state)
         if df is None:
             return NodeExecutionResult(output=[], context_key=self.context_key)
@@ -85,7 +106,7 @@ class LlExecutor(NodeExecutor):
     context_key = "swings"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = max(1, int(node.config.get("lookback") or 5))
+        length = _config_positive_int(node, "lookback", 5, state)
         df = resolve_df(node, state)
         if df is None:
             return NodeExecutionResult(output=[], context_key=self.context_key)
@@ -108,7 +129,7 @@ class HlExecutor(NodeExecutor):
     context_key = "swings"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = max(1, int(node.config.get("lookback") or 5))
+        length = _config_positive_int(node, "lookback", 5, state)
         df = resolve_df(node, state)
         if df is None:
             return NodeExecutionResult(output=[], context_key=self.context_key)
@@ -129,7 +150,7 @@ class LhExecutor(NodeExecutor):
     context_key = "swings"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = max(1, int(node.config.get("lookback") or 5))
+        length = _config_positive_int(node, "lookback", 5, state)
         df = resolve_df(node, state)
         if df is None:
             return NodeExecutionResult(output=[], context_key=self.context_key)
@@ -155,7 +176,7 @@ class StructureTrendExecutor(NodeExecutor):
         # antes hardcodeado a 50 vía el default del propio accessor) usa el
         # mismo `or 5`... no, `or 50` -- mismo default que ya tenía, blank =
         # comportamiento idéntico al de antes de este param.
-        length = max(1, int(node.config.get("length") or 50))
+        length = _config_positive_int(node, "length", 50, state)
         df = resolve_df(node, state)
         if df is None:
             return NodeExecutionResult(output=_RANGING_OUTPUT, context_key=self.context_key)
@@ -191,8 +212,8 @@ class ExpansionExecutor(NodeExecutor):
     context_key = "volatility_regime"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        atr_period = _config_positive_int(node, "atr_period", 200)
-        multiplier = _config_positive_float(node, "multiplier", 2.0)
+        atr_period = _config_positive_int(node, "atr_period", 200, state)
+        multiplier = _config_positive_float(node, "multiplier", 2.0, state)
         df = resolve_df(node, state)
         if df is None:
             return NodeExecutionResult(output=[], context_key=self.context_key)
@@ -216,9 +237,9 @@ class ConsolidationExecutor(NodeExecutor):
     context_key = "volatility_regime"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        window = _config_positive_int(node, "window", 10)
-        atr_period = _config_positive_int(node, "atr_period", 200)
-        multiplier = _config_positive_float(node, "multiplier", 1.0)
+        window = _config_positive_int(node, "window", 10, state)
+        atr_period = _config_positive_int(node, "atr_period", 200, state)
+        multiplier = _config_positive_float(node, "multiplier", 1.0, state)
         df = resolve_df(node, state)
         if df is None:
             return NodeExecutionResult(output=[], context_key=self.context_key)

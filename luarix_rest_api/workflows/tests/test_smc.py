@@ -15,7 +15,7 @@ from workflows.execution.nodes.smc import (
     FvgBullishExecutor,
     LiquiditySweepExecutor,
 )
-from workflows.execution.types import ExecutionState
+from workflows.execution.types import ExecutionState, NodeExecutionResult
 from workflows.tests._fakes import FakeEdge, FakeNode, FakeRun
 
 
@@ -178,6 +178,46 @@ class EqualHighExecutorTests(TestCase):
 
         self.assertGreaterEqual(len(included), len(excluded))
 
+    def test_include_mitigated_as_expression_resolves_from_another_node(self):
+        """`include_mitigated` (nodo padre) ahora es `expression_toggle` --
+        el token referencia un SEGUNDO nodo conectado, distinto del sub-nodo
+        Algorithm (que sigue enganchado por el puerto "algorithm")."""
+        df = _sine_with_spike_df()
+        edges = [
+            _algorithm_edge("equal-level-atr-pivot", {"lookback": 5}),
+            FakeEdge(source_node_id=2, client_id="flag", target_port="flag"),
+        ]
+        node = FakeNode(
+            config={"max_distance_pct": 0, "include_mitigated": '{{ $node["flag"].json.value }}'},
+            incoming_edges=edges,
+        )
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={2: NodeExecutionResult(output=True)})
+
+        result = EqualHighExecutor().execute(node, state)
+
+        excluded_state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={})
+        excluded = EqualHighExecutor().execute(
+            FakeNode(config={"max_distance_pct": 0}, incoming_edges=[edges[0]]), excluded_state
+        ).output
+
+        self.assertGreaterEqual(len(result.output), len(excluded))
+
+    def test_max_distance_pct_as_expression_resolves_from_another_node(self):
+        df = _sine_with_spike_df()
+        edges = [
+            _algorithm_edge("equal-level-atr-pivot", {"lookback": 5}),
+            FakeEdge(source_node_id=2, client_id="dist", target_port="dist"),
+        ]
+        node = FakeNode(
+            config={"max_distance_pct": '{{ $node["dist"].json.value }}'},
+            incoming_edges=edges,
+        )
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={2: NodeExecutionResult(output=0)})
+
+        result = EqualHighExecutor().execute(node, state)  # must not raise
+
+        self.assertIsInstance(result.output, list)
+
 
 class EqualLowExecutorTests(TestCase):
     def test_no_algorithm_subnode_connected_returns_empty_output_not_crash(self):
@@ -296,6 +336,34 @@ class BosExecutorTests(TestCase):
         self.assertEqual(len(without_filter), 1)
         self.assertEqual(with_filter, [])
 
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        state = ExecutionState(
+            tick=None, df=_bos_then_choch_df(), run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)}
+        )
+
+        result = BosExecutor().execute(node, state)
+
+        self.assertEqual(len(result.output), 1)
+        self.assertEqual(result.output[0]["structure_type"], "BOS")
+
+    def test_confluence_filter_as_expression_resolves_from_another_node(self):
+        df = _wick_only_break_df()
+        node = FakeNode(
+            config={"lookback": 1, "confluence_filter": '{{ $node["flag"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="flag")],
+        )
+        state = ExecutionState(
+            tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=True)}
+        )
+
+        result = BosExecutor().execute(node, state)
+
+        self.assertEqual(result.output, [])  # confluence_filter=True excluye la ruptura de solo mecha
+
 
 class ChochExecutorTests(TestCase):
     def test_no_candles_available_returns_empty_output_not_crash(self):
@@ -316,6 +384,23 @@ class ChochExecutorTests(TestCase):
         self.assertEqual(len(result.output), 1)
         self.assertEqual(result.output[0]["structure_type"], "CHOCH")
         self.assertEqual(result.output[0]["direction"], -1)
+
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        """Comparte `_bos_choch_df` con `BosExecutor` -- un solo test acá
+        alcanza para confirmar que la resolución también aplica a este
+        executor, sin duplicar toda la cobertura de `confluence_filter`."""
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        state = ExecutionState(
+            tick=None, df=_bos_then_choch_df(), run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)}
+        )
+
+        result = ChochExecutor().execute(node, state)
+
+        self.assertEqual(len(result.output), 1)
+        self.assertEqual(result.output[0]["structure_type"], "CHOCH")
 
 
 def _bullish_ob_with_wick_mitigation_df() -> pd.DataFrame:
@@ -412,6 +497,35 @@ class BullishOrderBlockExecutorTests(TestCase):
 
         self.assertEqual(len(without_filter), 1)
         self.assertEqual(with_filter, [])
+
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        """`lookback` (y `atr_period`/`high_vol_multiplier`, mismo helper
+        `_resolve_template`) ahora es `expression_toggle`."""
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}', "atr_period": 3, "include_mitigated": True},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        state = ExecutionState(
+            tick=None, df=_bullish_ob_with_wick_mitigation_df(), run=FakeRun(),
+            node_outputs={1: NodeExecutionResult(output=3)},
+        )
+
+        result = BullishOrderBlockExecutor().execute(node, state)
+
+        self.assertEqual(len(result.output), 1)
+        self.assertEqual(result.output[0]["top"], 107.0)
+
+    def test_confluence_filter_as_expression_resolves_from_another_node(self):
+        df = _wick_only_break_df()
+        node = FakeNode(
+            config={"lookback": 1, "atr_period": 1, "confluence_filter": '{{ $node["flag"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="flag")],
+        )
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=True)})
+
+        result = BullishOrderBlockExecutor().execute(node, state)
+
+        self.assertEqual(result.output, [])
 
 
 class BearishOrderBlockExecutorTests(TestCase):
@@ -516,6 +630,31 @@ class FvgBullishExecutorTests(TestCase):
         self.assertEqual(len(permissive), 1)
         self.assertEqual(strict, [])
 
+    def test_min_gap_atr_multiple_as_expression_resolves_from_another_node(self):
+        df = _bullish_fvg_df()
+        node = FakeNode(
+            config={"min_gap_atr_multiple": '{{ $node["g"].json.value }}', "atr_period": 1},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="g")],
+        )
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=0.0)})
+
+        result = FvgBullishExecutor().execute(node, state)
+
+        self.assertEqual(len(result.output), 1)
+
+    def test_include_filled_as_expression_resolves_from_another_node(self):
+        node = FakeNode(
+            config={"include_filled": '{{ $node["flag"].json.value }}'},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="flag")],
+        )
+        state = ExecutionState(
+            tick=None, df=_bullish_fvg_df(), run=FakeRun(), node_outputs={1: NodeExecutionResult(output=False)}
+        )
+
+        result = FvgBullishExecutor().execute(node, state)  # must not raise
+
+        self.assertIsInstance(result.output, list)
+
 
 class FvgBearishExecutorTests(TestCase):
     def test_no_candles_available_returns_empty_output_not_crash(self):
@@ -616,3 +755,37 @@ class LiquiditySweepExecutorTests(TestCase):
         result = LiquiditySweepExecutor().execute(node, state)
 
         self.assertEqual(result.output, [])
+
+    def test_lookback_as_expression_resolves_from_another_node(self):
+        """`lookback` (y el resto de los `number` de este nodo) ahora es
+        `expression_toggle` -- un token `{{ $node[...] }}` puede traer el
+        valor desde otro nodo."""
+        df = _two_equal_highs_df()
+        df.loc[df.index[20], ["high", "close"]] = [131.0, 128.0]
+        node = FakeNode(
+            config={"lookback": '{{ $node["lb"].json.value }}', "max_confirmation_bars": 10},
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="lb")],
+        )
+        state = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=3)})
+
+        result = LiquiditySweepExecutor().execute(node, state)
+
+        self.assertTrue(all(r["swept_level_type"] == "swing_high" for r in result.output))
+
+    def test_max_age_bars_as_expression_resolves_from_another_node(self):
+        """Cubre `recent_cutoff`'s nuevo parámetro `state` (usado internamente
+        por este executor para resolver `max_age_bars`)."""
+        df = _two_equal_highs_df()
+        df.loc[df.index[20], ["high", "close"]] = [131.0, 128.0]
+        node = FakeNode(
+            config={
+                "lookback": 3, "max_confirmation_bars": 10,
+                "max_age_bars": '{{ $node["age"].json.value }}',
+            },
+            incoming_edges=[FakeEdge(source_node_id=1, client_id="age")],
+        )
+        state2 = ExecutionState(tick=None, df=df, run=FakeRun(), node_outputs={1: NodeExecutionResult(output=0)})
+
+        result = LiquiditySweepExecutor().execute(node, state2)  # must not raise
+
+        self.assertIsInstance(result.output, list)

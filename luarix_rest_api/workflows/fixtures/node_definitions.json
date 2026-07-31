@@ -732,20 +732,23 @@
         "hint": "Velas para confirmar el pivote de estructura que origina el Order Block.",
         "type": "number",
         "label": "Lookback",
-        "default": 50
+        "default": 50,
+        "expression_toggle": true
       },
       {
         "key": "atr_period",
         "type": "number",
         "label": "ATR Period",
-        "default": 200
+        "default": 200,
+        "expression_toggle": true
       },
       {
         "key": "high_vol_multiplier",
         "hint": "Una vela con rango >= este múltiplo del ATR se trata como anómala (mecha), y no define el borde de la zona.",
         "type": "number",
         "label": "High Volatility Multiplier",
-        "default": 2.0
+        "default": 2.0,
+        "expression_toggle": true
       },
       {
         "key": "volatility_method",
@@ -785,13 +788,15 @@
         "hint": "Exige que la vela de ruptura tenga sesgo direccional real en el cuerpo, no solo una mecha.",
         "type": "switch",
         "label": "Confluence Filter",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       },
       {
         "key": "include_mitigated",
         "type": "switch",
         "label": "Include Mitigated",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -1119,14 +1124,16 @@
         "hint": "Velas para confirmar el pivote que BOS/CHOCH vigila.",
         "type": "number",
         "label": "Lookback",
-        "default": 50
+        "default": 50,
+        "expression_toggle": true
       },
       {
         "key": "confluence_filter",
         "hint": "Exige que la vela de ruptura tenga sesgo direccional real en el cuerpo, no solo una mecha que atraviesa el nivel.",
         "type": "switch",
         "label": "Confluence Filter",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -1545,20 +1552,23 @@
         "hint": "Velas para confirmar el pivote de estructura que origina el Order Block.",
         "type": "number",
         "label": "Lookback",
-        "default": 50
+        "default": 50,
+        "expression_toggle": true
       },
       {
         "key": "atr_period",
         "type": "number",
         "label": "ATR Period",
-        "default": 200
+        "default": 200,
+        "expression_toggle": true
       },
       {
         "key": "high_vol_multiplier",
         "hint": "Una vela con rango >= este múltiplo del ATR se trata como anómala (mecha), y no define el borde de la zona.",
         "type": "number",
         "label": "High Volatility Multiplier",
-        "default": 2.0
+        "default": 2.0,
+        "expression_toggle": true
       },
       {
         "key": "volatility_method",
@@ -1598,13 +1608,15 @@
         "hint": "Exige que la vela de ruptura tenga sesgo direccional real en el cuerpo, no solo una mecha.",
         "type": "switch",
         "label": "Confluence Filter",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       },
       {
         "key": "include_mitigated",
         "type": "switch",
         "label": "Include Mitigated",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -2000,14 +2012,16 @@
         "hint": "Velas para confirmar el pivote que BOS/CHOCH vigila.",
         "type": "number",
         "label": "Lookback",
-        "default": 50
+        "default": 50,
+        "expression_toggle": true
       },
       {
         "key": "confluence_filter",
         "hint": "Exige que la vela de ruptura tenga sesgo direccional real en el cuerpo, no solo una mecha que atraviesa el nivel.",
         "type": "switch",
         "label": "Confluence Filter",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -2255,19 +2269,22 @@
         "key": "window",
         "type": "number",
         "label": "Window",
-        "default": 10
+        "default": 10,
+        "expression_toggle": true
       },
       {
         "key": "atr_period",
         "type": "number",
         "label": "ATR Period",
-        "default": 200
+        "default": 200,
+        "expression_toggle": true
       },
       {
         "key": "multiplier",
         "type": "number",
         "label": "Multiplier",
-        "default": 1.0
+        "default": 1.0,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -3665,14 +3682,16 @@
         "type": "number",
         "unit": "%",
         "label": "Max Distance to Price",
-        "default": 5
+        "default": 5,
+        "expression_toggle": true
       },
       {
         "key": "include_mitigated",
         "hint": "Si un nivel de un grupo ya fue mitigado (el precio cerró más allá) antes que el resto, se recorta del grupo -- no descarta el grupo entero, salvo que queden menos de 2 miembros.",
         "type": "switch",
         "label": "Include Mitigated",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -3888,14 +3907,16 @@
         "type": "number",
         "unit": "%",
         "label": "Max Distance to Price",
-        "default": 5
+        "default": 5,
+        "expression_toggle": true
       },
       {
         "key": "include_mitigated",
         "hint": "Si un nivel de un grupo ya fue mitigado (el precio cerró más allá) antes que el resto, se recorta del grupo -- no descarta el grupo entero, salvo que queden menos de 2 miembros.",
         "type": "switch",
         "label": "Include Mitigated",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -4097,13 +4118,15 @@
         "key": "atr_period",
         "type": "number",
         "label": "ATR Period",
-        "default": 200
+        "default": 200,
+        "expression_toggle": true
       },
       {
         "key": "multiplier",
         "type": "number",
         "label": "Multiplier",
-        "default": 2.0
+        "default": 2.0,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -4610,19 +4633,22 @@
         "hint": "Descarta gaps más chicos que este múltiplo del ATR. 0 = sin filtro de tamaño.",
         "type": "number",
         "label": "Min Gap (x ATR)",
-        "default": 0.0
+        "default": 0.0,
+        "expression_toggle": true
       },
       {
         "key": "atr_period",
         "type": "number",
         "label": "ATR Period",
-        "default": 200
+        "default": 200,
+        "expression_toggle": true
       },
       {
         "key": "include_filled",
         "type": "switch",
         "label": "Include Filled",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -4748,19 +4774,22 @@
         "hint": "Descarta gaps más chicos que este múltiplo del ATR. 0 = sin filtro de tamaño.",
         "type": "number",
         "label": "Min Gap (x ATR)",
-        "default": 0.0
+        "default": 0.0,
+        "expression_toggle": true
       },
       {
         "key": "atr_period",
         "type": "number",
         "label": "ATR Period",
-        "default": 200
+        "default": 200,
+        "expression_toggle": true
       },
       {
         "key": "include_filled",
         "type": "switch",
         "label": "Include Filled",
-        "default": false
+        "default": false,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -5183,7 +5212,8 @@
         "key": "lookback",
         "type": "number",
         "label": "Lookback",
-        "default": 5
+        "default": 5,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -5252,7 +5282,8 @@
         "key": "lookback",
         "type": "number",
         "label": "Lookback",
-        "default": 5
+        "default": 5,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -6435,7 +6466,8 @@
         "key": "lookback",
         "type": "number",
         "label": "Lookback",
-        "default": 5
+        "default": 5,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -6676,14 +6708,16 @@
         "type": "number",
         "unit": "velas",
         "label": "Max Event Age",
-        "default": 10
+        "default": 10,
+        "expression_toggle": true
       },
       {
         "key": "lookback",
         "hint": "Velas para confirmar los pivotes de swing/equal-level que se vigilan.",
         "type": "number",
         "label": "Lookback",
-        "default": 50
+        "default": 50,
+        "expression_toggle": true
       },
       {
         "key": "levels",
@@ -6726,27 +6760,31 @@
         "key": "equal_threshold",
         "type": "number",
         "label": "Equal Threshold (x ATR)",
-        "default": 0.1
+        "default": 0.1,
+        "expression_toggle": true
       },
       {
         "key": "atr_period",
         "type": "number",
         "label": "ATR Period",
-        "default": 200
+        "default": 200,
+        "expression_toggle": true
       },
       {
         "key": "tolerance_pct",
         "type": "number",
         "unit": "%",
         "label": "Tolerance",
-        "default": 0.3
+        "default": 0.3,
+        "expression_toggle": true
       },
       {
         "key": "max_confirmation_bars",
         "hint": "Ventana, tras confirmarse el nivel, para que aparezca la mecha que lo barre.",
         "type": "number",
         "label": "Max Confirmation Bars",
-        "default": 50
+        "default": 50,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -6845,7 +6883,8 @@
         "key": "lookback",
         "type": "number",
         "label": "Lookback",
-        "default": 5
+        "default": 5,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -12209,7 +12248,8 @@
         "hint": "Pivot lookback for BOS/CHOCH detection -- same value swing-high/swing-low call 'Lookback'.",
         "type": "number",
         "label": "Length",
-        "default": 50
+        "default": 50,
+        "expression_toggle": true
       }
     ],
     "dynamic_inputs": null,
@@ -12394,7 +12434,8 @@
         "key": "lookback",
         "type": "number",
         "label": "Lookback",
-        "default": 5
+        "default": 5,
+        "expression_toggle": true
       },
       {
         "key": "color",
@@ -12507,7 +12548,8 @@
         "key": "lookback",
         "type": "number",
         "label": "Lookback",
-        "default": 5
+        "default": 5,
+        "expression_toggle": true
       },
       {
         "key": "color",

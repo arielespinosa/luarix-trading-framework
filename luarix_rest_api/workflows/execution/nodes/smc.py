@@ -2,11 +2,27 @@ import pandas_luarix  # noqa: F401  (import registra el accessor df.smc)
 
 from pandas_luarix._core.enums import EqualLevelMethod
 from workflows.execution.base import NodeExecutor
+from workflows.execution.expr_template import resolve_node_template
 from workflows.execution.nodes._shared import filter_recent, groups_near_price, recent_cutoff
 from workflows.execution.nodes._shared import records as _records
 from workflows.execution.nodes._shared import resolve_df
 from workflows.execution.registry import register_executor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
+
+
+def _resolve_template(raw, node, state):
+    """Resuelve un token `{{ $node[...] }}` si `raw` es un string que lo
+    contiene -- usado por todo param `expression_toggle` de este módulo. Un
+    valor NO-string (ej. `lookback` como número real, escrito por el widget
+    tipado en modo Fixed) pasa sin tocar. Un token que no resuelve (nodo
+    desconectado) degrada a `None` en vez de devolver el texto crudo
+    `{{ ... }}` (mismo criterio que el resto del retrofit)."""
+    if not isinstance(raw, str) or "{{" not in raw:
+        return raw
+    resolved = resolve_node_template(raw, node, state)
+    if isinstance(resolved, str) and "{{" in resolved:
+        return None
+    return resolved
 
 # Sub-nodo "Algorithm" conectado (n8n-style, requerido, mismo patrón que
 # Demand Zone -> "Origin") -> qué método del accessor corre. Extensibilidad
@@ -42,6 +58,19 @@ def _safe_float(raw, default: float) -> float:
         return default
 
 
+def _resolve_bool(raw, node, state, default: bool = False) -> bool:
+    """Igual que `_resolve_template`, pero para params `switch` con
+    `expression_toggle` (ej. `bos.confluence_filter`) -- en modo Fixed el
+    widget escribe un booleano real, pasa sin tocar; en modo Expression, un
+    token resuelto a string "true"/"false" también se interpreta."""
+    resolved = _resolve_template(raw, node, state)
+    if isinstance(resolved, bool):
+        return resolved
+    if isinstance(resolved, str):
+        return resolved.strip().lower() == "true"
+    return default
+
+
 def _equal_side_groups(node, state: ExecutionState, is_high: bool) -> list:
     """Corre el algoritmo de equal-high/low que decida el sub-nodo
     "Algorithm" conectado -- cada tipo trae sus propios parámetros en su
@@ -68,7 +97,7 @@ def _equal_side_groups(node, state: ExecutionState, is_high: bool) -> list:
     cfg = subnode.config
     default_lookback = 3 if method is EqualLevelMethod.ATR_PIVOT else 5
     lookback = max(1, _safe_int(cfg.get("lookback") or default_lookback, default_lookback))
-    include_mitigated = bool(node.config.get("include_mitigated", False))
+    include_mitigated = _resolve_bool(node.config.get("include_mitigated", False), node, state)
 
     kwargs = {"length": lookback, "method": method, "include_mitigated": include_mitigated}
     if method is EqualLevelMethod.ATR_PIVOT:
@@ -156,13 +185,15 @@ def _order_block_df(node, state: ExecutionState, is_bullish: bool):
     if df is None:
         return None
     cfg = node.config
-    length = max(1, _safe_int(cfg.get("lookback") or 50, 50))
-    atr_period = max(1, _safe_int(cfg.get("atr_period") or 200, 200))
-    high_vol_multiplier = max(1e-9, _safe_float(cfg.get("high_vol_multiplier") or 2.0, 2.0))
+    length = max(1, _safe_int(_resolve_template(cfg.get("lookback"), node, state) or 50, 50))
+    atr_period = max(1, _safe_int(_resolve_template(cfg.get("atr_period"), node, state) or 200, 200))
+    high_vol_multiplier = max(
+        1e-9, _safe_float(_resolve_template(cfg.get("high_vol_multiplier"), node, state) or 2.0, 2.0)
+    )
     volatility_method = cfg.get("volatility_method") or "atr"
     ob_mitigation = cfg.get("ob_mitigation") or "high_low"
-    confluence_filter = bool(cfg.get("confluence_filter", False))
-    include_mitigated = bool(cfg.get("include_mitigated", False))
+    confluence_filter = _resolve_bool(cfg.get("confluence_filter", False), node, state)
+    include_mitigated = _resolve_bool(cfg.get("include_mitigated", False), node, state)
 
     method_fn = df.smc.bullish_order_block if is_bullish else df.smc.bearish_order_block
     try:
@@ -223,7 +254,7 @@ class SwingHighExecutor(NodeExecutor):
         # `HhExecutor`/`LlExecutor`, que llaman al mismo método -- antes este
         # fallback (50) solo se notaba si `lookback` faltaba, algo que nunca
         # pasa en el camino normal pero SÍ en los dos escenarios de abajo.
-        length = max(1, int(node.config.get("lookback") or 5))
+        length = max(1, _safe_int(_resolve_template(node.config.get("lookback"), node, state) or 5, 5))
         df = resolve_df(node, state)
         # `resolve_df` devuelve `None` (via `state.df`) en un "Execute"
         # standalone sin ningún trigger/candle-source conectado en esta
@@ -251,7 +282,7 @@ class SwingLowExecutor(NodeExecutor):
     context_key = "swings"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
-        length = max(1, int(node.config.get("lookback") or 5))
+        length = max(1, _safe_int(_resolve_template(node.config.get("lookback"), node, state) or 5, 5))
         df = resolve_df(node, state)
         if df is None:
             return NodeExecutionResult(output=[], context_key=self.context_key)
@@ -274,8 +305,8 @@ def _bos_choch_df(node, state: ExecutionState):
     df = resolve_df(node, state)
     if df is None:
         return None
-    length = max(1, _safe_int(node.config.get("lookback") or 50, 50))
-    confluence_filter = bool(node.config.get("confluence_filter", False))
+    length = max(1, _safe_int(_resolve_template(node.config.get("lookback"), node, state) or 50, 50))
+    confluence_filter = _resolve_bool(node.config.get("confluence_filter", False), node, state)
     try:
         return df.smc.bos_choch(length=length, confluence_filter=confluence_filter)
     except ValueError:
@@ -317,13 +348,15 @@ class LiquiditySweepExecutor(NodeExecutor):
             return NodeExecutionResult(output=[], context_key=self.context_key)
 
         cfg = node.config
-        length = max(1, _safe_int(cfg.get("lookback") or 50, 50))
+        length = max(1, _safe_int(_resolve_template(cfg.get("lookback"), node, state) or 50, 50))
         levels = cfg.get("levels") or "swings"
         method = cfg.get("method") or "atr_pivot"
-        equal_threshold = max(1e-9, _safe_float(cfg.get("equal_threshold") or 0.1, 0.1))
-        atr_period = max(1, _safe_int(cfg.get("atr_period") or 200, 200))
-        tolerance_pct = max(1e-9, _safe_float(cfg.get("tolerance_pct") or 0.3, 0.3)) / 100
-        max_confirmation_bars = max(1, _safe_int(cfg.get("max_confirmation_bars") or 50, 50))
+        equal_threshold = max(1e-9, _safe_float(_resolve_template(cfg.get("equal_threshold"), node, state) or 0.1, 0.1))
+        atr_period = max(1, _safe_int(_resolve_template(cfg.get("atr_period"), node, state) or 200, 200))
+        tolerance_pct = max(1e-9, _safe_float(_resolve_template(cfg.get("tolerance_pct"), node, state) or 0.3, 0.3)) / 100
+        max_confirmation_bars = max(
+            1, _safe_int(_resolve_template(cfg.get("max_confirmation_bars"), node, state) or 50, 50)
+        )
 
         try:
             df = source.smc.liquidity_sweep(
@@ -334,7 +367,7 @@ class LiquiditySweepExecutor(NodeExecutor):
             return NodeExecutionResult(output=[], context_key=self.context_key)
 
         return NodeExecutionResult(
-            output=_records(filter_recent(df, recent_cutoff(source, node))),
+            output=_records(filter_recent(df, recent_cutoff(source, node, state=state))),
             context_key=self.context_key,
         )
 
@@ -347,9 +380,11 @@ def _fair_value_gaps_df(node, state: ExecutionState):
     if df is None:
         return None
     cfg = node.config
-    min_gap_atr_multiple = max(0.0, _safe_float(cfg.get("min_gap_atr_multiple") or 0.0, 0.0))
-    atr_period = max(1, _safe_int(cfg.get("atr_period") or 200, 200))
-    include_filled = bool(cfg.get("include_filled", False))
+    min_gap_atr_multiple = max(
+        0.0, _safe_float(_resolve_template(cfg.get("min_gap_atr_multiple"), node, state) or 0.0, 0.0)
+    )
+    atr_period = max(1, _safe_int(_resolve_template(cfg.get("atr_period"), node, state) or 200, 200))
+    include_filled = _resolve_bool(cfg.get("include_filled", False), node, state)
     try:
         return df.smc.fair_value_gaps(
             min_gap_atr_multiple=min_gap_atr_multiple, atr_period=atr_period, include_filled=include_filled,
