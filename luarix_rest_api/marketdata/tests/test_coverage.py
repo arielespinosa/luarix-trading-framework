@@ -7,6 +7,7 @@ from marketdata.coverage import (
     ensure_full_coverage,
     expected_candle_count,
     has_complete_coverage,
+    last_closed_candle_open,
     last_closed_period_end,
 )
 
@@ -122,6 +123,48 @@ class LastClosedPeriodEndTests(TestCase):
         self.assertEqual(last_closed_period_end("1M", now), dt.datetime(2026, 7, 1, tzinfo=UTC))
 
 
+class LastClosedCandleOpenTests(TestCase):
+    """El `open_time` de la última vela REALMENTE cerrada -- un período entero
+    antes que `last_closed_period_end`.
+
+    La diferencia entre las dos es la que rompía un backtest: el fin del último
+    período es, literalmente, el `open_time` de la vela que se está formando
+    ahora. Usarlo como tope inclusivo de un rango de `open_time` exigía esa
+    vela, y la validación de cobertura respondía "hay N de N+1 esperadas" --
+    fallando por pedir el futuro, no por un dato ausente."""
+
+    def test_es_un_periodo_antes_del_fin_de_periodo(self):
+        now = dt.datetime(2026, 8, 1, 14, 44, tzinfo=UTC)
+        # 12:00 es el open de la vela EN CURSO (12:00-16:00); la última
+        # cerrada es la de 08:00, que cerró a las 12:00.
+        self.assertEqual(last_closed_period_end("4h", now), dt.datetime(2026, 8, 1, 12, 0, tzinfo=UTC))
+        self.assertEqual(last_closed_candle_open("4h", now), dt.datetime(2026, 8, 1, 8, 0, tzinfo=UTC))
+
+    def test_en_el_borde_exacto_tampoco_cuenta_la_que_acaba_de_abrir(self):
+        # A las 12:00 en punto, la vela 08:00-12:00 acaba de cerrar y la de
+        # 12:00 acaba de abrir. La última cerrada es la de 08:00.
+        now = dt.datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+        self.assertEqual(last_closed_candle_open("4h", now), dt.datetime(2026, 8, 1, 8, 0, tzinfo=UTC))
+
+    def test_1h_y_1d(self):
+        now = dt.datetime(2026, 8, 1, 14, 44, tzinfo=UTC)
+        self.assertEqual(last_closed_candle_open("1h", now), dt.datetime(2026, 8, 1, 13, 0, tzinfo=UTC))
+        self.assertEqual(last_closed_candle_open("1d", now), dt.datetime(2026, 7, 31, 0, 0, tzinfo=UTC))
+
+    def test_mensual_retrocede_por_calendario(self):
+        # Julio es el último mes COMPLETO; agosto está en curso.
+        now = dt.datetime(2026, 8, 1, 9, 30, tzinfo=UTC)
+        self.assertEqual(last_closed_candle_open("1M", now), dt.datetime(2026, 7, 1, tzinfo=UTC))
+
+    def test_mensual_a_mitad_de_mes(self):
+        now = dt.datetime(2026, 8, 20, 9, 30, tzinfo=UTC)
+        self.assertEqual(last_closed_candle_open("1M", now), dt.datetime(2026, 7, 1, tzinfo=UTC))
+
+    def test_mensual_cruzando_el_ano(self):
+        now = dt.datetime(2026, 1, 15, tzinfo=UTC)
+        self.assertEqual(last_closed_candle_open("1M", now), dt.datetime(2025, 12, 1, tzinfo=UTC))
+
+
 class HasCompleteCoverageTests(TestCase):
     def test_counts_actual_rows_against_expected_and_filters_by_partition(self):
         start = dt.datetime(2024, 1, 1, tzinfo=UTC)
@@ -198,3 +241,46 @@ class EnsureFullCoverageTests(TestCase):
         self.assertEqual(call_kwargs["start"], start)
         self.assertEqual(call_kwargs["end"], end)
         mock_upsert.assert_called_once_with("binance", "BTCUSDT", "1h", fake_df)
+
+
+class LastCachedCandleOpenSignatureTests(TestCase):
+    """`last_cached_candle_open` acota un backtest a lo que REALMENTE existe.
+
+    No se prueba contra la BD acá (eso ya lo cubren los tests de integración
+    de cobertura); lo que se fija es el contrato que usa `compile_strategy`:
+    devuelve el `open_time` más reciente sin pasar de `upto`, o `None` si no
+    hay ninguna vela."""
+
+    def test_devuelve_none_cuando_no_hay_velas(self):
+        from unittest.mock import patch
+        from marketdata.coverage import last_cached_candle_open
+        with patch("marketdata.coverage.Candle") as fake:
+            (fake.objects.filter.return_value.order_by.return_value
+                 .values_list.return_value.first.return_value) = None
+            self.assertIsNone(last_cached_candle_open("bitunix", "BTCUSDT", "1d",
+                                                      dt.datetime(2026, 8, 1, tzinfo=UTC)))
+
+    def test_filtra_por_particion_cuando_hay_proveedor(self):
+        from unittest.mock import patch
+        from marketdata.coverage import last_cached_candle_open
+        with patch("marketdata.coverage.Candle") as fake:
+            (fake.objects.filter.return_value.order_by.return_value
+                 .values_list.return_value.first.return_value) = dt.datetime(2026, 7, 31, tzinfo=UTC)
+            last_cached_candle_open("bitunix", "BTCUSDT", "1d", dt.datetime(2026, 8, 1, tzinfo=UTC))
+            filtros = fake.objects.filter.call_args.kwargs
+        # Con proveedor se filtra por partición (poda) y NUNCA por `symbol`
+        # suelto, que escanearía todas las particiones y podría mezclar la
+        # misma vela de dos proveedores.
+        self.assertEqual(filtros["provider_symbol"], "bitunix_btcusdt")
+        self.assertNotIn("symbol", filtros)
+
+    def test_sin_proveedor_cae_al_symbol(self):
+        from unittest.mock import patch
+        from marketdata.coverage import last_cached_candle_open
+        with patch("marketdata.coverage.Candle") as fake:
+            (fake.objects.filter.return_value.order_by.return_value
+                 .values_list.return_value.first.return_value) = None
+            last_cached_candle_open(None, "BTCUSDT", "1d", dt.datetime(2026, 8, 1, tzinfo=UTC))
+            filtros = fake.objects.filter.call_args.kwargs
+        self.assertEqual(filtros["symbol"], "BTCUSDT")
+        self.assertNotIn("provider_symbol", filtros)

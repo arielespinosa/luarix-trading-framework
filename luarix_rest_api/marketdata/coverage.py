@@ -141,6 +141,35 @@ def last_closed_period_end(timeframe: str, now: datetime) -> datetime:
     return _EPOCH + periods_elapsed * duration
 
 
+def last_closed_candle_open(timeframe: str, now: datetime) -> datetime:
+    """El `open_time` de la última vela que YA CERRÓ de verdad.
+
+    Es un período ENTERO antes que `last_closed_period_end`, y la diferencia
+    es la que importa: esa función devuelve el INSTANTE en que cerró el último
+    período, que es exactamente el `open_time` de la vela que está formándose
+    AHORA MISMO. Usarla como tope inclusivo de un rango de `open_time` -- que
+    es como la usaba `PaperBacktestRunner` -- exige por tanto una vela que
+    todavía no existe.
+
+    El fallo real: un backtest lanzado a las 14:44 pedía cobertura hasta las
+    12:00, o sea incluyendo la vela de 12:00-16:00 sin cerrar, y la validación
+    respondía "hay 1291 de 1292 esperadas". Nunca por un dato realmente
+    ausente: por pedir el futuro.
+
+    Segundo motivo, igual de importante: algunos exchanges (Bitunix entre
+    ellos) SÍ devuelven la vela en curso, con valores parciales. Sin este
+    retroceso acabaría guardada como si fuera definitiva y el backtest cerraría
+    sobre una vela incompleta.
+
+    "1M" retrocede por calendario, no por 30 días fijos."""
+    fin_periodo = last_closed_period_end(timeframe, now)
+    if timeframe == TimeframeChoices.MONTH1:
+        # El 1ro del mes anterior al del período en curso.
+        mes_previo = fin_periodo - timedelta(days=1)
+        return mes_previo.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return fin_periodo - _TIMEFRAME_DURATIONS[timeframe]
+
+
 def has_complete_coverage(provider: str | None, symbol: str, timeframe: str, start: datetime, end: datetime) -> bool:
     """`count()` barato contra `Candle` (poda de partición automática por
     `provider_symbol` cuando se conoce el proveedor) comparado contra
@@ -168,6 +197,25 @@ def has_complete_coverage(provider: str | None, symbol: str, timeframe: str, sta
         filters["symbol"] = symbol
     actual = Candle.objects.filter(**filters).count()
     return actual >= expected
+
+
+def last_cached_candle_open(provider: str | None, symbol: str, timeframe: str, upto: datetime) -> datetime | None:
+    """El `open_time` de la vela más reciente que YA ESTÁ en la base para
+    este `(provider, symbol, timeframe)`, sin pasar de `upto`. `None` si no
+    hay ninguna.
+
+    Sirve para acotar un backtest a lo que REALMENTE existe en vez de a lo que
+    el reloj dice que debería existir. Un proveedor puede ir por detrás del
+    reloj por muchos motivos legítimos --acaba de cerrar la vela y aún no la
+    publica, su histórico llega hasta cierta fecha, la descarga trajo hasta
+    donde pudo-- y ninguno de ellos debería invalidar una corrida sobre los
+    meses que sí están completos."""
+    filtros: dict = {"interval_code": timeframe, "time__lte": aware(upto)}
+    if provider:
+        filtros["provider_symbol"] = partition_key(provider, symbol)
+    else:
+        filtros["symbol"] = symbol
+    return Candle.objects.filter(**filtros).order_by("-time").values_list("time", flat=True).first()
 
 
 def ensure_full_coverage(broker_account: BrokerAccount, symbol: str, timeframe: str, start: datetime, end: datetime) -> None:

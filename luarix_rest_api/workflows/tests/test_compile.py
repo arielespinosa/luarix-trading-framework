@@ -259,3 +259,62 @@ class CompileStrategyModeAndProgressTests(TestCase):
         self.assertIn(call("validate_structure", "error", "El grafo tiene un ciclo."), calls)
         # Nunca llega a "validate_nodes".
         self.assertNotIn("validate_nodes", [c.args[0] for c in calls])
+
+
+# --- Fuente de datos del backtest -------------------------------------------
+
+class _CuentaFalsa:
+    def __init__(self, broker_id):
+        self.broker_id = broker_id
+
+
+class DataAccountForBacktestTests(TestCase):
+    """`_data_account_for_backtest`: de dónde se COMPLETAN las velas.
+
+    Con qué EJECUTA una estrategia (su sub-nodo Broker, casi siempre
+    `paperbroker` en backtest) y de dónde salen sus DATOS son dos cosas
+    distintas. Antes se resolvían con la misma respuesta, así que un grafo con
+    paperbroker no podía descargar nada y el backtest moría con "no hay un
+    broker real conectado que pueda completarlas" aunque el usuario hubiera
+    elegido una fuente al lanzarlo."""
+
+    def test_en_backtest_la_fuente_elegida_cubre_a_paperbroker(self):
+        from workflows.execution.compile import _data_account_for_backtest
+        fuente = _CuentaFalsa("BITUNIX")
+        resuelta = _data_account_for_backtest(
+            WorkflowRunMode.BACKTEST, _CuentaFalsa("PAPER"), fuente)
+        self.assertIs(resuelta, fuente)
+
+    def test_en_backtest_tambien_cubre_cuando_el_grafo_no_resuelve_ninguna(self):
+        from workflows.execution.compile import _data_account_for_backtest
+        fuente = _CuentaFalsa("BITUNIX")
+        self.assertIs(
+            _data_account_for_backtest(WorkflowRunMode.BACKTEST, None, fuente), fuente)
+
+    def test_un_broker_real_cableado_en_el_grafo_gana_al_selector(self):
+        # Si alguien cableó Bitunix a su On Candle, sus velas salen de ahí --
+        # el selector solo cubre el hueco, no lo pisa.
+        from workflows.execution.compile import _data_account_for_backtest
+        del_grafo = _CuentaFalsa("BINANCE")
+        resuelta = _data_account_for_backtest(
+            WorkflowRunMode.BACKTEST, del_grafo, _CuentaFalsa("BITUNIX"))
+        self.assertIs(resuelta, del_grafo)
+
+    def test_una_fuente_PAPER_no_cubre_nada(self):
+        from workflows.execution.compile import _data_account_for_backtest
+        propia = _CuentaFalsa("PAPER")
+        self.assertIs(
+            _data_account_for_backtest(WorkflowRunMode.BACKTEST, propia, _CuentaFalsa("PAPER")),
+            propia,
+        )
+
+    def test_fuera_de_backtest_no_se_toca_nada(self):
+        # En vivo la cuenta del grafo es la única fuente legítima.
+        from workflows.execution.compile import _data_account_for_backtest
+        del_grafo = _CuentaFalsa("PAPER")
+        for modo in (WorkflowRunMode.MANUAL, WorkflowRunMode.ON_CANDLE):
+            with self.subTest(modo=modo):
+                self.assertIs(
+                    _data_account_for_backtest(modo, del_grafo, _CuentaFalsa("BITUNIX")),
+                    del_grafo,
+                )

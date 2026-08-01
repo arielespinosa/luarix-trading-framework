@@ -446,3 +446,62 @@ corridas nuevas — todo se filtra por `run_id` — pero no se limpia solo. Los 
 
 Borrarlas es seguro pero destructivo, así que queda como decisión del usuario:
 `NodeExecutionLog.objects.filter(run__run_mode="backtest").delete()`, o acotado a esos ids.
+
+---
+
+## 10. Fuente de datos elegible en el backtest (2026-08-01)
+
+Petición: poder correr un backtest sobre cualquier par, con la estrategia siguiendo en
+`paperbroker`, y que las velas que falten se completen **hasta hoy** desde una fuente elegida
+en el formulario de lanzamiento.
+
+### El nudo: ejecutar y leer datos no son lo mismo
+
+`enumerate_candle_needs` resolvía la cuenta de la necesidad del `on-candle` mirando SOLO el
+sub-nodo Broker del grafo. Ese sub-nodo dice con qué se **ejecutan** las órdenes — y en un
+backtest lo normal es `paperbroker`, porque las órdenes deben ir al simulador. Resultado: un
+grafo bien configurado no tenía forma de descargar nada y el backtest moría con
+"no hay un broker real conectado que pueda completarlas".
+
+`_data_account_for_backtest(mode, account, override)` separa las dos cosas: en BACKTEST, si la
+cuenta del grafo es PAPER o no hay ninguna, manda la fuente de datos del `BacktestRun`. **No al
+revés**: un sub-nodo Broker REAL cableado en el grafo sigue ganando sobre el selector — si
+alguien puso Bitunix en su On Candle, sus velas salen de Bitunix. Fuera de backtest no cambia
+nada: en vivo la cuenta del grafo es la única fuente legítima.
+
+### Frontend
+
+`backtest-config-form.tsx` gana un selector **Data source**:
+
+- *Only cached candles (no download)* — el comportamiento de siempre (cuenta PAPER): solo lee
+  lo que ya está en la base, y falla si falta algo del rango.
+- Cualquier cuenta real activa — descarga lo que falte hasta hoy antes de correr.
+
+Las cuentas PAPER no se listan como fuente: no tienen de dónde descargar, y la primera opción
+ya cubre ese caso diciéndolo con claridad.
+
+`BacktestLaunchParams.dataSourceAccountId` lo lleva hasta `launchBacktest`. Antes
+`useBacktestRun` mandaba siempre `ensurePaperBrokerAccount().id`, sin selector posible.
+
+### Duplicados
+
+No hacía falta tocar nada: `bulk_upsert_candles` ya hace un SELECT de los `time` existentes
+para `(provider, symbol, timeframe)` e inserta solo los que faltan — nunca reescribe una vela
+cerrada que ya coincide.
+
+Lo que sí importa es que la lectura y la escritura usen el MISMO proveedor: con una fuente real
+elegida, `need.provider` es concreto (`"bitunix"`), así que `get_history`, la precarga y el
+upsert trabajan todos sobre la misma partición. El caso ambiguo —`provider=None`, que escanea
+todas las particiones y devuelve la misma vela una vez por proveedor— solo aparece con la
+opción "solo cacheado", y ahí lo resuelve `resolve_cached_provider` (ver §2.3).
+
+### Spot vs futuros
+
+Decisión del usuario: **futuros**. Es lo que opera, es la única fuente de Bitunix con histórico
+paginable, y la diferencia de precio con spot es despreciable para lo que se está midiendo.
+
+### Tests
+
+`workflows/tests/test_compile.py::DataAccountForBacktestTests` (5), incluido el caso de que un
+broker real del grafo NO sea pisado por el selector y el de que fuera de backtest no cambie
+nada. Sin correr en esta máquina (falta `psql_partition`).

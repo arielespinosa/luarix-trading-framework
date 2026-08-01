@@ -24,7 +24,7 @@ from backtesting.models import (
 )
 from backtesting.execution.run_log import append_run_log
 from backtesting.execution.speed_control import get_speed
-from marketdata.coverage import candles_duration, last_closed_period_end
+from marketdata.coverage import candles_duration, last_closed_candle_open
 from marketdata.services import get_history
 from workflows.execution.compile import compile_strategy
 from workflows.execution.dispatch import dispatch_on_start
@@ -116,7 +116,12 @@ class PaperBacktestRunner:
         # cobertura hasta ESE instante exacto exigía una vela que ningún
         # broker puede haber cerrado todavía -- la validación fallaba
         # siempre, no por datos faltantes reales (bug real reportado).
-        run_end = last_closed_period_end(run.timeframe, timezone.now())
+        # `last_closed_candle_open`, no `last_closed_period_end`: el tope es
+        # inclusivo y se compara contra `open_time`, así que el segundo incluía
+        # la vela que se está formando AHORA -- una vela que ningún broker ha
+        # cerrado todavía. De ahí el "hay 1291 de 1292 esperadas" que fallaba
+        # una validación por pedir el futuro, no por un dato ausente.
+        run_end = last_closed_candle_open(run.timeframe, timezone.now())
         compile_result = compile_strategy(
             self.graph,
             WorkflowRunMode.BACKTEST,
@@ -150,6 +155,19 @@ class PaperBacktestRunner:
             self._log("error", f"Backtest failed to compile: {message}")
             self._send_failure()
             return
+
+        # Hasta dónde llegan REALMENTE los datos. `compile_strategy` lo recorta
+        # cuando la serie termina antes del reloj -- lo normal, y por motivos
+        # que no son un error (el proveedor aún no publicó la última vela, su
+        # histórico acaba antes, la descarga trajo hasta donde pudo). El bucle
+        # de velas termina donde hay datos, no donde dice el reloj.
+        if compile_result.effective_end is not None and compile_result.effective_end < run_end:
+            self._log(
+                "info",
+                f"Datos disponibles hasta {compile_result.effective_end.isoformat()} "
+                f"(el reloj daba {run_end.isoformat()}) — el backtest termina ahí.",
+            )
+            run_end = compile_result.effective_end
 
         # PAPER no tiene una "fuente" real propia — significa "lo que ya esté
         # cacheado, venga de donde venga" (igual que compile_strategy ya lo

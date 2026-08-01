@@ -656,3 +656,100 @@ No hay selector en el formulario. Con PAPER, `compile_strategy` no puede descarg
 única vía para que descargue es poner un sub-nodo Broker real en el grafo (On Candle y/o
 Get Candles). Un selector de fuente de datos en el formulario de lanzamiento sería lo natural
 — pendiente, no hecho.
+
+---
+
+## "Faltan velas: hay N de N+1 esperadas" — el tope pedía el futuro (2026-08-01)
+
+Síntoma: un backtest de BTCUSDT 4h con fuente Bitunix se queda largo rato en "Verificando
+velas BTCUSDT 4h (bitunix)" y acaba con:
+
+> `hay 1291 de 1292 esperadas, cubriendo de 2025-12-29 12:00 a 2026-08-01 12:00 UTC`
+
+**Una sola vela**, la del final. No es la paginación de futuros: esa funcionó — dejó
+`bitunix_btcusdt` 4h con 19.613 velas hasta 2026-08-01, por delante de las 19.583 de
+`binance_btcusdt` (que se quedaba en 2026-07-27). Comprobado después: cero huecos en todo el
+rango.
+
+### Causa
+
+`last_closed_period_end(tf, now)` devuelve el INSTANTE en que cerró el último período. Para
+velas de 4h a las 14:44, eso son las 12:00 — que es, exactamente, el `open_time` de la vela
+**que se está formando ahora mismo** (12:00-16:00).
+
+`compile_strategy` usa ese valor como tope INCLUSIVO de un rango que se compara contra
+`open_time`, así que exigía esa vela. Nadie la tiene: no ha cerrado.
+
+```
+ahora                     2026-08-01 14:44
+last_closed_period_end    2026-08-01 12:00   <- open de la vela EN CURSO
+last_closed_candle_open   2026-08-01 08:00   <- última CERRADA (cerró a las 12:00)
+```
+
+Con el tope viejo se esperaba una vela más de las que puede haber; de ahí el "N de N+1"
+sistemático. Y no era determinista en apariencia: si el exchange ya había publicado la vela en
+curso (Bitunix lo hace, con valores parciales), la cuenta cuadraba y el backtest arrancaba...
+sobre una vela incompleta.
+
+### Arreglo
+
+`marketdata/coverage.py::last_closed_candle_open(timeframe, now)` — un período entero antes,
+con retroceso por calendario para "1M". `PaperBacktestRunner` lo usa para `run_end`.
+
+Resuelve las dos cosas a la vez: deja de pedir una vela inexistente, y deja de incluir la vela
+en curso (parcial) en el backtest.
+
+`last_closed_period_end` NO cambia — su semántica como "instante de cierre" es correcta y sus
+tests siguen valiendo. Solo tenía un llamador en producción, que era el que la usaba para algo
+que no era.
+
+Tests: `marketdata/tests/test_coverage.py::LastClosedCandleOpenTests` (6), incluidos el borde
+exacto y el cruce de año en mensual. Sin correr en esta máquina.
+
+---
+
+## El backtest se acota a los datos que existen, no al reloj (2026-08-01)
+
+Después de arreglar `last_closed_candle_open` (§ anterior), el 4h pasó pero el 1d seguía
+fallando con `hay 231 de 232 esperadas`. Comprobado contra la BD: **cero huecos** en el rango, y
+la vela "que faltaba" sí estaba... al mirarla después. Era una carrera: en el instante del
+chequeo, el proveedor todavía no había publicado la última vela.
+
+Ese patrón se repite por motivos que NO son un error:
+
+- el exchange acaba de cerrar la vela y tarda en publicarla;
+- su histórico llega hasta cierta fecha (todos los pares salvo BTCUSDT se cortan antes);
+- la descarga trajo hasta donde pudo.
+
+Y el usuario no puede cambiar la fecha tope: se calcula sola desde el reloj.
+
+### Criterio nuevo
+
+**Un hueco EN MEDIO invalida la corrida; que la serie TERMINE antes, no.** Lo primero deja a
+los indicadores calculando sobre agujeros; lo segundo solo significa que el backtest acaba
+antes.
+
+- `marketdata/coverage.py::last_cached_candle_open(provider, symbol, timeframe, upto)` — la
+  vela más reciente que ya está en la base.
+- `compile_strategy`: si el rango no llega hasta `end` pero SÍ está completo hasta la última
+  vela real, se acepta y se anota el recorte. `CompileResult.effective_end` es el más
+  restrictivo de todos los needs (si uno llega a julio y otro a mayo, la corrida termina en
+  mayo — pasada esa fecha el segundo no tendría datos).
+- `PaperBacktestRunner` termina su bucle en `effective_end` y lo DICE en el log
+  ("Datos disponibles hasta X, el reloj daba Y").
+
+El recorte se intenta **antes** de exigir un broker que descargue, así que "Only cached candles
+(no download)" ahora corre sobre el rango que haya en vez de rechazarse de plano. Era
+literalmente lo que pedía el usuario.
+
+### Verificado contra la BD real
+
+```
+tope del reloj  2026-08-01: hay 232 de 233 -> FALLA (así fallaba)
+recortado a la última real 2026-07-31: hay 232 de 232 -> PASA
+
+hueco EN MEDIO (rango que empieza antes del histórico):
+   hay 19.613 de 20.998 -> sigue FALLANDO, correcto
+```
+
+El recorte no tapa agujeros reales: solo deja de exigir el futuro.

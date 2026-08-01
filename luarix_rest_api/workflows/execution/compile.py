@@ -17,7 +17,12 @@ from typing import TYPE_CHECKING, Callable
 
 from django.db.models import Count, Max, Min
 
-from marketdata.coverage import candles_duration, ensure_full_coverage, has_complete_coverage
+from marketdata.coverage import (
+    candles_duration,
+    ensure_full_coverage,
+    has_complete_coverage,
+    last_cached_candle_open,
+)
 from workflows.execution.graph_utils import reachable_from, trigger_nodes
 from workflows.execution.live_manager import resolve_broker_account_for_on_candle
 from workflows.execution.validation import (
@@ -59,6 +64,11 @@ class CompileResult:
     # arriesgarse a que diverja. Poblado incluso en un compile fallido (se
     # calcula ANTES de la Fase 1, para el plan de pasos inicial).
     needs: list["CandleNeed"] = field(default_factory=list)
+    # Hasta dónde llegan de verdad los datos de TODOS los needs, que puede ser
+    # antes del `end` pedido. `None` = no hubo recorte, se cubre el `end`
+    # entero. Lo lee `PaperBacktestRunner` para terminar su bucle donde hay
+    # datos en vez de donde dice el reloj.
+    effective_end: "datetime | None" = None
 
     @property
     def ok(self) -> bool:
@@ -111,6 +121,34 @@ def _get_candles_account(graph: "WorkflowGraph", mode: str, override: "BrokerAcc
         if account is not None:
             return account
     return None
+
+
+def _data_account_for_backtest(mode: str, account, override):
+    """La cuenta con la que COMPLETAR velas de una necesidad, en backtest.
+
+    Una estrategia puede (y suele) tener su sub-nodo Broker en `paperbroker`:
+    eso dice con qué se EJECUTAN las órdenes, no de dónde salen los datos. Pero
+    `enumerate_candle_needs` resolvía la cuenta del `on-candle` solo por ese
+    sub-nodo, así que un grafo con paperbroker no tenía forma de descargar
+    nada y el backtest moría con "no hay un broker real conectado que pueda
+    completarlas" -- aunque el usuario hubiera elegido una fuente de datos al
+    lanzarlo.
+
+    En BACKTEST, si la cuenta resuelta por el grafo es PAPER o no hay ninguna,
+    manda la fuente de datos del propio `BacktestRun` (`override`, el selector
+    del formulario de lanzamiento). Fuera de backtest no se toca nada: en vivo
+    la cuenta del grafo es la única fuente legítima.
+
+    Deliberadamente NO al revés: un sub-nodo Broker REAL en el grafo sigue
+    ganando sobre el selector. Si alguien cableó Bitunix a su On Candle, sus
+    velas salen de Bitunix."""
+    if mode != WorkflowRunMode.BACKTEST:
+        return account
+    if account is not None and account.broker_id != "PAPER":
+        return account
+    if override is not None and override.broker_id != "PAPER":
+        return override
+    return account
 
 
 def _provider_for_get_candles_node(node, get_candles_account: "BrokerAccount | None"):
@@ -198,6 +236,9 @@ def enumerate_candle_needs(
     on_candle_nodes = [n for n in nodes if n.type_id == "on-candle"]
     for node in on_candle_nodes:
         account = resolve_broker_account_for_on_candle(node, graph)
+        # En backtest, la fuente de datos elegida al lanzar cubre lo que el
+        # grafo no puede (típicamente: su Broker es `paperbroker`).
+        account = _data_account_for_backtest(mode, account, get_candles_broker_account)
         provider = account.broker_id.lower() if account and account.broker_id != "PAPER" else None
         add_need(provider, strategy_symbol, node.config.get("timeframe"), account, node)
 
@@ -364,6 +405,7 @@ def compile_strategy(
         return CompileResult(errors=errors, needs=needs)
     _report(on_progress, "validate_nodes", "ok")
 
+    recortes: list[datetime] = []
     for need in needs:
         step_key = _candle_step_key(need)
         _report(on_progress, step_key, "running")
@@ -380,7 +422,37 @@ def compile_strategy(
         if need.warmup_candles:
             warmup_start = start - candles_duration(need.timeframe, need.warmup_candles)
 
+        def cubierto_hasta_donde_haya() -> bool:
+            """¿Está completo hasta donde llegan los datos, aunque eso sea
+            antes del `end` pedido?
+
+            Faltar velas EN MEDIO sí invalida la corrida: los indicadores
+            calcularían sobre una serie con agujeros. Que la serie TERMINE
+            antes no invalida nada -- solo significa que el backtest acaba
+            antes. Y es lo normal, por motivos que no son un error: el
+            proveedor acaba de cerrar la vela y todavía no la publica, su
+            histórico llega hasta cierta fecha, o la descarga trajo hasta donde
+            pudo. Exigir el reloj hacía fallar corridas enteras por UNA vela
+            ("hay 231 de 232 esperadas") sobre meses de datos impecables.
+
+            Anota el recorte para que el bucle de velas termine ahí."""
+            ultima = last_cached_candle_open(need.provider, need.symbol, need.timeframe, end)
+            if ultima is None or ultima <= warmup_start:
+                return False
+            if not has_complete_coverage(need.provider, need.symbol, need.timeframe, warmup_start, ultima):
+                return False
+            recortes.append(ultima)
+            return True
+
         if has_complete_coverage(need.provider, need.symbol, need.timeframe, warmup_start, end):
+            _report(on_progress, step_key, "ok")
+            continue
+
+        # El recorte se intenta ANTES de exigir un broker que descargue: con
+        # "solo lo cacheado" (cuenta PAPER) no hay de dónde traer nada, pero si
+        # lo que ya está en la base cubre un rango completo, la corrida es
+        # perfectamente válida sobre ese rango. Antes se rechazaba de plano.
+        if cubierto_hasta_donde_haya():
             _report(on_progress, step_key, "ok")
             continue
 
@@ -395,7 +467,15 @@ def compile_strategy(
         ensure_full_coverage(need.broker_account, need.symbol, need.timeframe, warmup_start, end)
         if has_complete_coverage(need.provider, need.symbol, need.timeframe, warmup_start, end):
             _report(on_progress, step_key, "ok")
-        else:
-            _coverage_problem(step_key, _coverage_error(need, warmup_start, end))
+            continue
+        if cubierto_hasta_donde_haya():
+            _report(on_progress, step_key, "ok")
+            continue
 
-    return CompileResult(errors=errors, warnings=warnings, needs=needs)
+        _coverage_problem(step_key, _coverage_error(need, warmup_start, end))
+
+    # El recorte que manda es el MÁS RESTRICTIVO: si un need llega a julio y
+    # otro a mayo, la corrida solo puede llegar hasta mayo -- pasada esa fecha
+    # el segundo no tendría datos que dar.
+    effective_end = min(recortes) if recortes else None
+    return CompileResult(errors=errors, warnings=warnings, needs=needs, effective_end=effective_end)
