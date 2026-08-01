@@ -157,7 +157,8 @@ def _max_warmup_for_anchors(anchor_nodes: list, edges_by_source: dict, edges_by_
 
 
 def enumerate_candle_needs(
-    graph: "WorkflowGraph", mode: str, get_candles_broker_account: "BrokerAccount | None"
+    graph: "WorkflowGraph", mode: str, get_candles_broker_account: "BrokerAccount | None",
+    symbol: str | None = None,
 ) -> list[CandleNeed]:
     """Enumera, sin ejecutar nada, cada `(provider, symbol, timeframe)`
     único que el grafo necesita -- mismo patrón que
@@ -169,7 +170,12 @@ def enumerate_candle_needs(
     timeframe)`, invisible a un `get-candles` con símbolo distinto al de la
     estrategia -- ver el plan de perf) y cada need lleva además su
     `warmup_candles` (ver `_max_warmup_for_anchors`/`warmup.py`)."""
-    strategy_symbol = graph.strategy.symbol_id
+    # `symbol` (opcional) -- el par que va a operar la corrida, cuando NO es el
+    # de la estrategia. Lo pasa `PaperBacktestRunner` para poder probar la
+    # misma lógica sobre otro activo: sin esto se garantizaría la cobertura de
+    # velas del par de la estrategia y el backtest correría a ciegas sobre el
+    # que de verdad pidió el usuario. Ver `nodes/_shared.py::run_symbol`.
+    strategy_symbol = symbol or graph.strategy.symbol_id
     needs: dict[tuple, CandleNeed] = {}
     anchors_by_key: dict[tuple, list] = defaultdict(list)
 
@@ -288,6 +294,7 @@ def compile_strategy(
     end: datetime,
     get_candles_broker_account: "BrokerAccount | None" = None,
     on_progress: ProgressCallback | None = None,
+    symbol: str | None = None,
 ) -> CompileResult:
     """Prepara `graph` para correr en `mode` (`WorkflowRunMode.MANUAL`
     /`ON_CANDLE`/`BACKTEST`) -- Fase 1 valida (estructura + params
@@ -299,7 +306,7 @@ def compile_strategy(
     `on_progress`, si se pasa, se llama en cada paso -- ver
     `workflows/consumer.py`/`backtesting/consumer.py` para cómo esto llega
     al frontend en tiempo real."""
-    needs = enumerate_candle_needs(graph, mode, get_candles_broker_account)
+    needs = enumerate_candle_needs(graph, mode, get_candles_broker_account, symbol=symbol)
 
     steps = [
         CompileStep("validate_structure", "Validando estructura del workflow"),

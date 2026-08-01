@@ -64,6 +64,43 @@ def _cached_backtest_run(state: ExecutionState):
     return result
 
 
+def run_symbol(run) -> str:
+    """El par que opera ESTA corrida.
+
+    En un BACKTEST es el `symbol` del `BacktestRun` -- el que el usuario eligió
+    en el formulario de lanzamiento. En cualquier otro modo, el de la
+    `Strategy`. Mismo criterio que `resolve_capital` ya aplica al capital:
+    un backtest es un banco de pruebas, y sus parámetros de lanzamiento mandan
+    sobre los de la estrategia mientras dura.
+
+    Antes esto no existía y TODO leía `strategy.symbol_id`, lo que hacía
+    imposible probar una lógica sobre otro activo: las velas eran del par del
+    backtest pero las órdenes salían con el par de la estrategia, y el
+    `PaperBroker` no comprueba el símbolo al llenar -- rellenaba órdenes de LTC
+    con velas de BTC, y encima al precio del BTC la cantidad se redondeaba a
+    cero. Por eso había una validación que directamente prohibía elegir otro
+    par. Con este resolutor la validación sobra: el par del backtest es el par
+    de todo lo que pasa dentro del backtest.
+
+    Acepta un `WorkflowRun` (no un `ExecutionState`) para poder usarse también
+    desde `execution_report_bridge`, que no tiene estado de pasada."""
+    try:
+        backtest_run = run.backtest_runs.first()
+    except Exception:
+        backtest_run = None
+    if backtest_run is not None and backtest_run.symbol_id:
+        return backtest_run.symbol_id
+    return run.graph.strategy.symbol_id
+
+
+def resolve_run_symbol(state: ExecutionState) -> str:
+    """`run_symbol` desde una pasada, reusando la caché de `_cached_backtest_run`."""
+    backtest_run = _cached_backtest_run(state)
+    if backtest_run is not None and backtest_run.symbol_id:
+        return backtest_run.symbol_id
+    return state.run.graph.strategy.symbol_id
+
+
 def resolve_data_provider(state: ExecutionState) -> str | None:
     """El proveedor real (ej. "binance") para leer/escribir en `Candle` en
     esta corrida -- prefiere el `data_source_account` de un backtest (si no
@@ -164,7 +201,10 @@ def _fetch_higher_timeframe_df(node, state: ExecutionState, timeframe: str) -> p
     directo de `marketdata.services.get_history()` (mismo patrón que ya usa
     `PaperBacktestRunner`, sin `ensure_coverage` -- asume datos ya
     cacheados, igual que la ventana del propio trigger)."""
-    strategy = state.run.graph.strategy
+    # El par de la CORRIDA, no el de la estrategia: en un backtest sobre otro
+    # activo, traer aquí el marco superior del par de la estrategia mezclaría
+    # dos mercados distintos dentro de la misma decisión.
+    simbolo = resolve_run_symbol(state)
     # Cache en memoria por (symbol, timeframe, fecha del tick) sobre `state.run`
     # -- el mismo objeto WorkflowRun se reusa en TODAS las pasadas de un
     # backtest (ver PaperBacktestRunner.run()), así que sobrevive entre ticks
@@ -175,7 +215,7 @@ def _fetch_higher_timeframe_df(node, state: ExecutionState, timeframe: str) -> p
     if cache is None:
         cache = {}
         state.run._htf_df_cache = cache
-    cache_key = (strategy.symbol_id, timeframe, state.tick.open_time.date())
+    cache_key = (simbolo, timeframe, state.tick.open_time.date())
     if cache_key in cache:
         return cache[cache_key]
 
@@ -187,7 +227,7 @@ def _fetch_higher_timeframe_df(node, state: ExecutionState, timeframe: str) -> p
         provider = backtest_run.data_source_account.broker_id.lower()
 
     start = state.tick.open_time - pd.Timedelta(days=730)  # ventana amplia, suficiente para ATR/estructura anual
-    df = get_history(strategy.symbol_id, timeframe, start, state.tick.open_time, provider=provider)
+    df = get_history(simbolo, timeframe, start, state.tick.open_time, provider=provider)
     df = df.set_index("date", drop=False) if "date" in df.columns and df.index.name != "date" else df
     cache[cache_key] = df
     return df
@@ -552,7 +592,7 @@ def resolve_symbol(node, state: ExecutionState) -> str:
     "btcusdt" escrito a mano en el modal no debería ser la causa de un 400
     del broker."""
     configured = str(node.config.get("symbol") or "").strip().upper()
-    return configured or state.run.graph.strategy.symbol_id
+    return configured or resolve_run_symbol(state)
 
 
 def resolve_capital(state: ExecutionState) -> float:

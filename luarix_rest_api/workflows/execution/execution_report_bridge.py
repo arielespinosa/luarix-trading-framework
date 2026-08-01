@@ -119,7 +119,13 @@ def handle_execution_report(run: "WorkflowRun", broker: "Broker", report: dict) 
     # entrada que acaba de llenar, o el broker lo rechaza (o peor: lo acepta
     # sobre un par que no tiene posición). Fallback a la estrategia para
     # cualquier broker cuyo report no traiga "s".
-    symbol = report.get("s") or run.graph.strategy.symbol_id
+    # Fallback al par de la CORRIDA (no al de la estrategia): un backtest puede
+    # estar probando la lógica sobre otro activo -- ver `nodes/_shared.py::
+    # run_symbol`. El `PaperBroker` sí manda `s`, así que esto solo aplica a un
+    # broker cuyo report no lo traiga.
+    from workflows.execution.nodes._shared import run_symbol
+
+    symbol = report.get("s") or run_symbol(run)
 
     if oco_list_id is not None:
         return _handle_oco_exit_fill(run, broker, symbol, order_id, oco_list_id, report["o"], fill_price, event_time)

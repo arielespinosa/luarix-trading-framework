@@ -123,6 +123,11 @@ class PaperBacktestRunner:
             start=run.start_time,
             end=run_end,
             get_candles_broker_account=run.data_source_account,
+            # El par de ESTE backtest, que no tiene por qué ser el de la
+            # estrategia -- así la cobertura de velas se garantiza sobre el
+            # activo que de verdad se va a operar. Ver `nodes/_shared.py::
+            # run_symbol`.
+            symbol=run.symbol_id,
             on_progress=lambda step, status, message=None: (
                 async_to_sync(self.channel_layer.group_send)(
                     self.group_name,
@@ -220,7 +225,7 @@ class PaperBacktestRunner:
         # (setup de variables, etc.) se comporte igual en backtest que en
         # vivo. `as_of=run.start_time`, no "ahora" -- On Start debe ver el
         # mundo tal como estaba al inicio del período de prueba.
-        dispatch_on_start(self.graph, self.workflow_run, as_of=run.start_time)
+        dispatch_on_start(self.graph, self.workflow_run, as_of=run.start_time, symbol=run.symbol_id)
 
         run.status = BacktestRunStatus.RUNNING
         run.workflow_run = self.workflow_run

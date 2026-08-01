@@ -267,3 +267,83 @@ class ResolveDfTests(TestCase):
         df = resolve_df(node, state)
 
         self.assertEqual(list(df["close"]), [111.0])
+
+
+# --- El par que opera una corrida -------------------------------------------
+
+class _FakeBacktestRuns:
+    def __init__(self, item):
+        self._item = item
+
+    def first(self):
+        return self._item
+
+
+class _FakeBacktestRunSymbol:
+    def __init__(self, symbol_id):
+        self.symbol_id = symbol_id
+
+
+class _FakeStrategySymbol:
+    def __init__(self, symbol_id):
+        self.symbol_id = symbol_id
+
+
+class _FakeGraphSymbol:
+    def __init__(self, symbol_id):
+        self.strategy = _FakeStrategySymbol(symbol_id)
+
+
+class _FakeRunSymbol:
+    def __init__(self, strategy_symbol, backtest_symbol=None, revienta=False):
+        self.graph = _FakeGraphSymbol(strategy_symbol)
+        if revienta:
+            self.backtest_runs = property(lambda self: (_ for _ in ()).throw(RuntimeError))
+        else:
+            self.backtest_runs = _FakeBacktestRuns(
+                _FakeBacktestRunSymbol(backtest_symbol) if backtest_symbol else None
+            )
+
+
+class RunSymbolTests(TestCase):
+    """Qué par opera una corrida -- ver `_shared.run_symbol`.
+
+    Antes TODO leía `strategy.symbol_id`, y por eso un backtest sobre otro
+    activo estaba directamente prohibido por el serializer: las velas eran del
+    par elegido pero las órdenes salían con el de la estrategia, el
+    `PaperBroker` no comprueba el símbolo al llenar, y acababa rellenando
+    órdenes de LTC con velas de BTC.
+    """
+
+    def test_un_backtest_manda_sobre_el_par_de_la_estrategia(self):
+        from workflows.execution.nodes._shared import run_symbol
+        run = _FakeRunSymbol("BTCUSDT", backtest_symbol="LTCUSDT")
+        self.assertEqual(run_symbol(run), "LTCUSDT")
+
+    def test_sin_backtest_se_usa_el_de_la_estrategia(self):
+        from workflows.execution.nodes._shared import run_symbol
+        self.assertEqual(run_symbol(_FakeRunSymbol("BTCUSDT")), "BTCUSDT")
+
+    def test_un_backtest_sin_par_propio_cae_al_de_la_estrategia(self):
+        from workflows.execution.nodes._shared import run_symbol
+        run = _FakeRunSymbol("BTCUSDT", backtest_symbol=None)
+        self.assertEqual(run_symbol(run), "BTCUSDT")
+
+    def test_resolve_symbol_hereda_el_par_de_la_corrida(self):
+        # Un nodo de orden SIN símbolo propio (el 99% de los grafos) tiene que
+        # operar el par del backtest, no el de la estrategia.
+        from workflows.execution.nodes._shared import resolve_symbol
+        state = ExecutionState(
+            tick=None, df=None, run=_FakeRunSymbol("BTCUSDT", backtest_symbol="LTCUSDT"),
+            node_outputs={}, executed_nodes={},
+        )
+        self.assertEqual(resolve_symbol(_FakeExecutedNode("limit-order", {}), state), "LTCUSDT")
+
+    def test_un_simbolo_explicito_en_el_nodo_sigue_mandando_sobre_todo(self):
+        from workflows.execution.nodes._shared import resolve_symbol
+        state = ExecutionState(
+            tick=None, df=None, run=_FakeRunSymbol("BTCUSDT", backtest_symbol="LTCUSDT"),
+            node_outputs={}, executed_nodes={},
+        )
+        node = _FakeExecutedNode("limit-order", {"symbol": "ethusdt"})
+        self.assertEqual(resolve_symbol(node, state), "ETHUSDT")

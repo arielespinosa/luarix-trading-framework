@@ -74,24 +74,19 @@ class BacktestRunCreateSerializer(serializers.ModelSerializer):
                 )
             })
 
-        # Mismo espíritu que el chequeo de timeframe de arriba, y por un
-        # incidente real: se lanzó un backtest de BTCUSDT sobre una estrategia
-        # de LTCUSDT. El resultado no fue un error sino algo peor -- las velas
-        # eran de BTC, pero las órdenes llevaban el símbolo de la ESTRATEGIA
-        # (`resolve_symbol` lee `strategy.symbol_id`), y `PaperBroker` no
-        # comprueba el símbolo al llenar: rellenó órdenes de LTC con velas de
-        # BTC. Encima, al precio del BTC la cantidad se redondeaba a cero, así
-        # que el backtest "funcionó" sin operar nada.
+        # El `symbol` del formulario YA NO se valida contra el de la
+        # estrategia: un backtest puede correr sobre otro activo a propósito
+        # ("mi estrategia es de BTC, pero quiero ver cómo se comporta la lógica
+        # sobre la historia de otro par").
         #
-        # Un backtest opera el par de su estrategia. Que el campo exista es una
-        # comodidad del formulario, no una elección real.
-        symbol = attrs.get("symbol")
-        if symbol is not None and strategy.symbol_id != getattr(symbol, "pk", symbol):
-            raise serializers.ValidationError({
-                "symbol": (
-                    f"\"{getattr(symbol, 'pk', symbol)}\" no es el par de esta estrategia "
-                    f"({strategy.symbol_id}). Un backtest solo puede correr sobre el par de su "
-                    "estrategia -- cámbialo en los ajustes de la estrategia si quieres otro."
-                )
-            })
+        # Antes estaba prohibido, y con razón: las velas eran del par elegido
+        # pero las órdenes salían con el par de la ESTRATEGIA, el `PaperBroker`
+        # no comprueba el símbolo al llenar, y así rellenaba órdenes de LTC con
+        # velas de BTC -- con la cantidad redondeada a cero al precio del BTC,
+        # de modo que el backtest "funcionaba" sin operar nada.
+        #
+        # Eso se arregló en el origen: `nodes/_shared.py::run_symbol` hace que
+        # el par del `BacktestRun` mande sobre el de la estrategia DENTRO del
+        # backtest -- órdenes, marco temporal superior, On Start y cobertura de
+        # velas incluidos. Con una sola fuente de verdad, prohibirlo sobra.
         return attrs

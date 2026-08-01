@@ -11,10 +11,19 @@ from app.core.models.market import Candle
 
 
 def _parse_ts(val) -> datetime:
-    """Convierte timestamp (ms int o str ISO) a datetime."""
+    """Convierte a datetime un timestamp de Bitunix, en cualquiera de sus tres
+    formas: milisegundos como número, milisegundos como CADENA de dígitos, o
+    ISO-8601.
+
+    La segunda es la que falta detectar y la que rompía: el kline de futuros
+    manda `{"time": "1785585600000"}` -- dígitos, pero de tipo `str`, así que
+    caía en la rama ISO y reventaba con `month must be in 1..12`."""
     if isinstance(val, (int, float)):
         return datetime.fromtimestamp(val / 1000, tz=timezone.utc)
-    return datetime.fromisoformat(val.replace("Z", "+00:00"))
+    texto = str(val).strip()
+    if texto.isdigit():
+        return datetime.fromtimestamp(int(texto) / 1000, tz=timezone.utc)
+    return datetime.fromisoformat(texto.replace("Z", "+00:00"))
 
 
 class BitunixMarketDataProvider(MarketDataProvider):
@@ -82,34 +91,59 @@ class BitunixMarketDataProvider(MarketDataProvider):
     # cualquier rango razonable de backtest.
     MAX_PAGES = 500
 
-    def _kline_page(self, symbol: str, interval_code: str, start_ms: int | None, end_ms: int | None) -> list:
-        """Una página del kline, pidiendo el rango explícitamente.
+    #-- El kline de FUTUROS, que es el único de Bitunix que sabe acotar por
+    #-- tiempo. Es público (sin firma), así que no depende de la API key ni de
+    #-- la whitelist de IP.
+    #--
+    #-- Por qué no se usa el de spot para esto, comprobado contra la API real:
+    #-- `/api/spot/v1/market/kline` devuelve SIEMPRE las mismas 201 velas más
+    #-- recientes e ignora por completo `limit`, `startTime` y `endTime` --
+    #-- se le manden o no. Ese era exactamente el error que veía el usuario al
+    #-- pedir un backtest de un rango largo: "hay 201 de 923 esperadas,
+    #-- cubriendo de 2026-06-29 a 2026-08-01".
+    #--
+    #-- ⚠ Son precios de FUTUROS perpetuos, no de spot. Para el mismo par se
+    #-- mueven casi igual pero no son idénticos (base/funding). Es la única
+    #-- fuente de Bitunix con histórico paginable; si algún día su spot admite
+    #-- rangos, este es el sitio donde volver.
+    FUTURES_KLINE_URL = "https://fapi.bitunix.com/api/v1/futures/market/kline"
 
-        Se llama al `_get` genérico del cliente en vez de a
-        `client.get_kline_data(symbol, interval)`, porque ese método solo
-        manda `symbol` e `interval` -- ninguna forma de acotar el tiempo. Por
-        eso `get_historical_candles` ignoraba `start`/`end` por completo y
-        devolvía siempre las ~200 velas MÁS RECIENTES, dijera lo que dijera el
-        llamador. En un backtest eso significaba que la cobertura no se podía
-        completar nunca: `compile_strategy` pedía un rango histórico, recibía
-        la ventana reciente y concluía -- correctamente -- que faltaban velas.
+    #-- Los intervalos que acepta el kline de futuros, verificados uno a uno
+    #-- contra la API. Ojo: NO son los códigos numéricos del spot ("240"), que
+    #-- ahí devuelven `data` vacío -- son los nombres estándar.
+    FUTURES_INTERVALS = frozenset({
+        "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h",
+        "1d", "3d", "1w", "1M",
+    })
 
-        `startTime`/`endTime`/`limit` son los nombres de parámetro del kline
-        de Bitunix. Si esta versión de su API los ignorase, el filtrado por
-        rango de `get_historical_candles` lo detecta y avisa, en vez de
-        devolver datos de otra ventana como si fueran los pedidos."""
-        params: dict = {"symbol": symbol, "interval": interval_code, "limit": self.PAGE_SIZE}
-        if start_ms is not None:
-            params["startTime"] = start_ms
-        if end_ms is not None:
-            params["endTime"] = end_ms
-        raw = self.client._get(self.KLINE_ENDPOINT, params)
-        return unwrap(raw, "la consulta de velas históricas", on_null=[]) or []
+    def _futures_kline_page(self, symbol: str, interval: str, end_ms: int) -> list:
+        """Una página de hasta `PAGE_SIZE` velas que TERMINA en `end_ms`.
+
+        El endpoint ancla en `endTime` y devuelve hacia atrás -- por eso la
+        paginación de `get_historical_candles` retrocede en vez de avanzar."""
+        params = {"symbol": symbol, "interval": interval, "limit": self.PAGE_SIZE, "endTime": end_ms}
+        response = self.session.get(self.FUTURES_KLINE_URL, params=params, timeout=25)
+        response.raise_for_status()
+        return unwrap(response.json(), "la consulta de velas históricas de futuros", on_null=[]) or []
 
     def _to_candle(self, symbol: str, interval: str, item: dict) -> Candle | None:
-        ts_val = item.get("t") or item.get("ts")
+        """Una vela, venga del kline de spot o del de futuros.
+
+        Los dos endpoints devuelven formas DISTINTAS y hay que aceptar las dos:
+
+        · spot   -> `{"ts": "2026-08-01T16:00:00Z", "open": "44.11", ...,
+                      "volume": "137.149"}`  (timestamp ISO)
+        · futuros-> `{"time": "1785585600000", "open": "44.31", ...,
+                      "baseVol": "232675.4", "quoteVol": "5268.1"}`  (ms)
+
+        Sin `time`/`baseVol` en esta lista, toda vela de futuros se descartaba
+        en silencio (`ts_val` salía `None`) y el volumen quedaba en 0."""
+        ts_val = item.get("t") or item.get("ts") or item.get("time")
         if ts_val is None:
             return None
+        volumen = item.get("v")
+        if volumen is None:
+            volumen = item.get("volume", item.get("baseVol", 0))
         return Candle(
             symbol=symbol,
             timeframe=interval,
@@ -118,7 +152,7 @@ class BitunixMarketDataProvider(MarketDataProvider):
             high=float(item.get("h", item.get("high", 0))),
             low=float(item.get("l", item.get("low", 0))),
             close=float(item.get("c", item.get("close", 0))),
-            volume=float(item.get("v", item.get("volume", 0))),
+            volume=float(volumen or 0),
             close_time=_parse_ts(item.get("T") or item.get("ts") or ts_val),
             is_closed=True,
         )
@@ -147,11 +181,10 @@ class BitunixMarketDataProvider(MarketDataProvider):
             candles = self.get_last_candles(symbol, interval, limit or self.PAGE_SIZE)
             return candles if format == DataFormat.CANDLE else self._to_dataframe(candles)
 
-        interval_code = self.INTERVAL_MAP.get(interval)
-        if interval_code is None:
+        if interval not in self.FUTURES_INTERVALS:
             raise ValueError(
-                f"Bitunix no ofrece velas de {interval!r}. Intervalos disponibles: "
-                f"{', '.join(sorted(self.INTERVAL_MAP))}."
+                f"Bitunix no ofrece histórico paginable de {interval!r}. Intervalos "
+                f"disponibles: {', '.join(sorted(self.FUTURES_INTERVALS))}."
             )
 
         start = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
@@ -159,44 +192,54 @@ class BitunixMarketDataProvider(MarketDataProvider):
         end = end if end.tzinfo else end.replace(tzinfo=timezone.utc)
 
         por_tiempo: dict[datetime, Candle] = {}
-        cursor_ms = int(start.timestamp() * 1000)
-        end_ms = int(end.timestamp() * 1000)
+        start_ms = int(start.timestamp() * 1000)
+        cursor_end_ms = int(end.timestamp() * 1000)
         paginas = 0
 
-        while cursor_ms <= end_ms and paginas < self.MAX_PAGES:
+        # Se pagina HACIA ATRÁS. El kline de futuros ancla en `endTime` y
+        # devuelve las `limit` velas anteriores (más reciente primero), así que
+        # cada vuelta pide "las 200 anteriores a la más antigua que ya tengo".
+        # Verificado contra la API real: 6 páginas bastan para traer 1.200
+        # velas de 4h sin un solo hueco.
+        #
+        # Antes se paginaba hacia ADELANTE moviendo `startTime`, y eso no podía
+        # funcionar: `startTime` no lo respeta ningún kline de Bitunix. La
+        # primera página ya devolvía la ventana más reciente, el cursor saltaba
+        # a su último timestamp -- pasándose del final pedido -- y el bucle
+        # terminaba con una sola página. De ahí "201 de 923 esperadas".
+        while paginas < self.MAX_PAGES and cursor_end_ms >= start_ms:
             paginas += 1
-            page = self._kline_page(symbol, interval_code, cursor_ms, end_ms)
+            page = self._futures_kline_page(symbol, interval, cursor_end_ms)
             if not page:
                 break
 
-            nuevas_en_rango = 0
-            max_ts_ms = cursor_ms
+            ts_pagina: list[int] = []
             for item in page:
                 if not isinstance(item, dict):
                     continue
                 candle = self._to_candle(symbol, interval, item)
                 if candle is None:
                     continue
-                ts_ms = int(candle.open_time.timestamp() * 1000)
-                max_ts_ms = max(max_ts_ms, ts_ms)
+                ts_pagina.append(int(candle.open_time.timestamp() * 1000))
                 if start <= candle.open_time <= end and candle.open_time not in por_tiempo:
                     por_tiempo[candle.open_time] = candle
-                    nuevas_en_rango += 1
 
-            # El cursor avanza por el timestamp MÁS ALTO que trajo la página.
-            # Si no avanzó, el endpoint está devolviendo lo mismo una y otra
-            # vez (lo que pasa si ignora `startTime`) -- se corta en vez de
-            # girar en vacío hasta MAX_PAGES.
-            if max_ts_ms <= cursor_ms:
-                if nuevas_en_rango == 0:
-                    break
-                cursor_ms += 1
-            else:
-                cursor_ms = max_ts_ms + 1
+            if not ts_pagina:
+                break
+
+            siguiente = min(ts_pagina) - 1
+            # Si el cursor no RETROCEDE, el endpoint está devolviendo siempre
+            # lo mismo -- se corta en vez de girar en vacío hasta MAX_PAGES.
+            if siguiente >= cursor_end_ms:
+                break
+            cursor_end_ms = siguiente
 
             if limit is not None and len(por_tiempo) >= limit:
                 break
 
+        # Orden ascendente por tiempo: el resto del sistema (indicadores,
+        # `bulk_upsert_candles`, los gráficos) lo da por hecho, y estas páginas
+        # llegan de la más reciente a la más antigua.
         candles = [por_tiempo[t] for t in sorted(por_tiempo)]
         if limit is not None:
             candles = candles[:limit]

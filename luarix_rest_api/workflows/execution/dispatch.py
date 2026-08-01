@@ -94,7 +94,9 @@ def dispatch_manual(graph: WorkflowGraph, tick: Candle, df: pd.DataFrame) -> Wor
     return run
 
 
-def dispatch_on_start(graph: WorkflowGraph, run: WorkflowRun, as_of: datetime | None = None) -> None:
+def dispatch_on_start(
+    graph: WorkflowGraph, run: WorkflowRun, as_of: datetime | None = None, symbol: str | None = None,
+) -> None:
     """Dispara el nodo "On Start" del grafo (si existe) UNA sola vez -- llamado
     desde `lifecycle.py::_deploy_or_resume` solo en la rama que crea un
     `active_run` NUEVO (deploy fresco tras un stop(), o el primer deploy),
@@ -126,15 +128,20 @@ def dispatch_on_start(graph: WorkflowGraph, run: WorkflowRun, as_of: datetime | 
         timeframe = str(on_candle.config["timeframe"])
 
     reference_time = as_of or timezone.now()
+    # `symbol`, si se pasa, es el par de la corrida -- un backtest puede correr
+    # sobre otro activo distinto al de la estrategia (ver
+    # `nodes/_shared.py::run_symbol`). Sin esto, On Start vería el par de la
+    # estrategia y el resto de la corrida otro: dos mercados en la misma pasada.
+    simbolo = symbol or graph.strategy.symbol_id
     df = get_recent_history(
-        graph.strategy.symbol, timeframe, upto=reference_time, limit=_ON_START_LOOKBACK_CANDLES,
+        simbolo, timeframe, upto=reference_time, limit=_ON_START_LOOKBACK_CANDLES,
     )
     if df.empty:
         return
 
     last = df.iloc[-1]
     tick = Candle(
-        symbol=graph.strategy.symbol,
+        symbol=simbolo,
         timeframe=timeframe,
         open_time=last["date"],
         open=float(last["open"]),

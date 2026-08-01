@@ -592,3 +592,67 @@ if -> CORTA: 15.0 greater_or_equal 50.0 -> False
 if -> PASA: 0 less_than 1.0 -> True [and] 0 less_than 1.0 -> True
 weighted-score: 35.0 puntos
 ```
+
+---
+
+## Bitunix: el kline de SPOT ignora el rango — ARREGLADO 2026-08-01
+
+Síntoma al pedir cobertura de un backtest largo:
+
+> `Faltan velas de LTCUSDT 4h para el rango solicitado: hay 201 de 923 esperadas, cubriendo de
+> 2026-06-29 08:00 a 2026-08-01 16:00 UTC.`
+
+### Lo que pasa de verdad
+
+Comprobado contra la API real (el kline es público, no le afecta la whitelist de IP):
+
+| endpoint | `limit` | `startTime` | `endTime` | resultado |
+|---|---|---|---|---|
+| `openapi.bitunix.com/api/spot/v1/market/kline` | ignorado | **ignorado** | **ignorado** | SIEMPRE las mismas 201 velas más recientes |
+| `fapi.bitunix.com/api/v1/futures/market/kline` | respetado | ignorado | **respetado** | 200 velas que TERMINAN en `endTime`, más reciente primero |
+
+Las 201 velas del error son, literalmente, la única respuesta que el kline de spot sabe dar.
+Da igual lo que se le mande.
+
+El código ya tenía paginación (`PAGE_SIZE=200`, `MAX_PAGES=500`) pero avanzaba **hacia
+adelante** moviendo `startTime`, y `startTime` no lo respeta ningún kline de Bitunix: la
+primera página devolvía la ventana reciente, el cursor saltaba a su último timestamp —
+pasándose del final pedido — y el bucle terminaba con una sola página.
+
+### Arreglo
+
+1. **Se pagina hacia ATRÁS** contra el kline de **futuros**, anclando en `endTime`: cada vuelta
+   pide "las 200 anteriores a la más antigua que ya tengo". Verificado: 6 páginas → 1.200 velas
+   de 4h **sin un solo hueco**.
+2. `_to_candle` acepta las dos formas, que son distintas:
+   - spot: `{"ts": "2026-08-01T16:00:00Z", ..., "volume": "137.149"}` (ISO)
+   - futuros: `{"time": "1785585600000", ..., "baseVol": "232675.4"}` (ms **como cadena**)
+   Sin esto toda vela de futuros se descartaba en silencio (`ts_val` salía `None`).
+3. `_parse_ts` reconoce milisegundos en **cadena de dígitos**. Antes solo int/float o ISO, así
+   que `"1785585600000"` caía en la rama ISO y reventaba con `month must be in 1..12`.
+4. Eliminado `_kline_page` (la paginación de spot hacia adelante): ya no lo llamaba nadie y su
+   docstring afirmaba que `startTime` funcionaba.
+
+Resultado, con el provider real del repo:
+
+```
+LTCUSDT 4h: 1080 velas  2026-02-02 .. 2026-07-31  huecos=0
+LTCUSDT 1d:  360 velas  2025-08-06 .. 2026-07-31  huecos=0
+BTCUSDT 4h: 1080 velas  2026-02-02 .. 2026-07-31  huecos=0
+```
+
+### ⚠ Son precios de FUTUROS perpetuos
+
+Es la única fuente de Bitunix con histórico paginable. Para el mismo par se mueven casi igual
+que el spot, pero no son idénticos (base, funding). Para una estrategia que opera futuros en
+Bitunix —el caso de este usuario— es además la fuente correcta. Si algún día su spot admite
+rangos, el sitio donde volver está marcado en `FUTURES_KLINE_URL`.
+
+### Aparte: la cuenta de datos del backtest está fijada a PAPER
+
+`hooks/useBacktestRun.ts` manda siempre `data_source_account: ensurePaperBrokerAccount().id`.
+No hay selector en el formulario. Con PAPER, `compile_strategy` no puede descargar nada
+("no hay un broker real conectado que pueda completarlas") y solo sirve lo ya cacheado. Hoy la
+única vía para que descargue es poner un sub-nodo Broker real en el grafo (On Candle y/o
+Get Candles). Un selector de fuente de datos en el formulario de lanzamiento sería lo natural
+— pendiente, no hecho.
