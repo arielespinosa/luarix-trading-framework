@@ -440,7 +440,7 @@ class WorkflowEngine:
             state.executed_nodes[node.pk] = node
             pending_logs.append(NodeExecutionLog(
                 run=run, node=node, status=NodeExecutionLogStatus.SUCCESS,
-                output=self._safe_output(result.output), tick_time=_tick_time(),
+                output=self._log_output(result.output, run), tick_time=_tick_time(),
             ))
 
             if result.context_key:
@@ -477,6 +477,24 @@ class WorkflowEngine:
         run.status = WorkflowRunStatus.SUCCESS
         run.finished_at = timezone.now()
         run.save(update_fields=["status", "finished_at"])
+
+    @staticmethod
+    def _log_output(output, run):
+        """Lo que se guarda como `NodeExecutionLog.output`.
+
+        Igual que siempre fuera de BACKTEST. En backtest se recorta (ver
+        `log_utils.shrink_output_for_log`): ahí el mismo nodo escribe una fila
+        por vela, y guardar entero el output de un `get-candles` significaba
+        85 MB por corrida para alimentar renglones de 240 caracteres que
+        `_compact` truncaba igual -- hasta que la consulta final de
+        `curate_and_append_logs` se topó con el `statement timeout` de
+        Supabase y tumbó un backtest ya terminado."""
+        from workflows.execution.log_utils import shrink_output_for_log
+
+        safe = WorkflowEngine._safe_output(output)
+        if getattr(run, "run_mode", None) != WorkflowRunMode.BACKTEST:
+            return safe
+        return shrink_output_for_log(safe)
 
     @staticmethod
     def _safe_output(output):

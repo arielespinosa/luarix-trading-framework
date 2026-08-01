@@ -17,6 +17,97 @@ VALIDATION_DEDUP_WINDOW = 50
 # convierte cualquier registro real en inútil.
 MAX_LOG_PREVIEW = 240
 
+# Tope de lo que se guarda/transmite como `output` de un nodo en BACKTEST.
+# Generoso a propósito -- 8x lo que `_compact` llega a mostrar -- para que
+# quepa entero cualquier output normal y solo se recorten los patológicos.
+MAX_BACKTEST_OUTPUT_CHARS = 2000
+
+# A partir de cuántos elementos una lista dentro de un output se reemplaza por
+# su recuento. Un nodo `get-candles` devuelve 500 velas: eso son ~50 KB por
+# fila de `NodeExecutionLog`, guardados 1.764 veces en una sola corrida (85 MB
+# medidos) para producir un renglón de 240 caracteres que `_compact` iba a
+# truncar de todos modos.
+MAX_BACKTEST_LIST_ITEMS = 5
+
+# Nodos cuyo log NUNCA se recorta: son los que explican POR QUÉ la estrategia
+# hizo o dejó de hacer algo. Recortarlos deja un registro que no sirve para
+# decidir nada -- que es justo lo que el usuario pidió evitar: "los de
+# decisión, como if, weighted-score y esos, sí debo verlos para saber cómo
+# está decidiendo la estrategia".
+#
+# Lo que SÍ se recorta cuando sobra volumen son los indicadores y detectores
+# (EMA, RSI, estocástico, order blocks, divergencias...): producen una línea
+# por vela y por nodo, y su valor puntual no explica ninguna decisión por sí
+# solo -- ya llega resumido al `weighted-score` y al `if` que sí se conservan.
+ALWAYS_KEPT_NODE_TYPES = frozenset({
+    # Decisión y control de flujo
+    "if", "if-else", "weighted-score", "numeric-threshold",
+    "stop-workflow", "merge", "flow-join",
+    # Estructura que decide la dirección
+    "structure-trend",
+    # Órdenes y gestión de posición
+    "market-order", "limit-order", "stop-loss", "take-profit",
+    "cancel-all-orders", "open-orders", "open-positions", "balance",
+    # Guardas de riesgo
+    "fractal", "max-trades", "max-filled-operations",
+    # Salida explícita del usuario
+    "log", "assert", "debug-log", "print", "inspector", "breakpoint",
+})
+
+# Tope de entradas RECORTABLES que `curate_and_append_logs` vuelca en
+# `BacktestRun.logs`/`Strategy.logs`. Los FALLOS y los nodos de
+# `ALWAYS_KEPT_NODE_TYPES` quedan siempre fuera del tope.
+MAX_CURATED_ENTRIES = 2000
+
+# Por encima de esto, el lote curado NO se manda entrada por entrada al
+# WebSocket -- se lee por REST al recargar.
+MAX_BROADCAST_ENTRIES = 200
+
+
+def shrink_output_for_log(output):
+    """El `output` de un nodo, recortado a algo que quepa en un log.
+
+    Solo se usa en BACKTEST, donde el mismo nodo escribe una fila por vela y
+    los volúmenes dejan de ser anecdóticos. El caso real que lo motivó: la
+    corrida 129 (894 velas) dejó 29.346 filas de `NodeExecutionLog` con
+    **87 MB** de `output` acumulado, 85 MB de ellos de los dos `get-candles`.
+    `curate_and_append_logs`, al final de la corrida, intentaba traerse todo
+    eso en una sola consulta contra Supabase y moría con
+    `statement timeout` -- después de que el backtest ya hubiera terminado y
+    persistido sus resultados. Ver `docs/plans/backtest_perf_plan.md`.
+
+    Recorta CONSERVANDO la forma: un dict sigue siendo un dict con sus mismas
+    claves, y solo las listas largas se cambian por un marcador que dice
+    cuántos elementos había. Eso importa porque `summarize_log_entry` lee
+    claves concretas por tipo de nodo (`side`, `price`, `exchange_order_id`,
+    ...) para narrar la línea; aplanar el output a un string rompería esas
+    narraciones. Un marcador que dice "500 elementos" tampoco miente: es
+    exactamente lo que un log tiene que decir.
+    """
+    if isinstance(output, dict):
+        recortado = {
+            clave: (
+                f"<{len(valor)} elementos omitidos>"
+                if isinstance(valor, list) and len(valor) > MAX_BACKTEST_LIST_ITEMS
+                else valor
+            )
+            for clave, valor in output.items()
+        }
+    elif isinstance(output, list) and len(output) > MAX_BACKTEST_LIST_ITEMS:
+        recortado = output[:MAX_BACKTEST_LIST_ITEMS] + [f"<{len(output) - MAX_BACKTEST_LIST_ITEMS} más omitidos>"]
+    else:
+        recortado = output
+
+    # Segunda pasada por tamaño: cubre lo que la primera no vio (un dict con
+    # muchas claves, listas anidadas, un string enorme).
+    try:
+        texto = json.dumps(recortado, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return _compact(recortado)
+    if len(texto) <= MAX_BACKTEST_OUTPUT_CHARS:
+        return recortado
+    return texto[: MAX_BACKTEST_OUTPUT_CHARS - 1] + "…"
+
 
 def _compact(value) -> str:
     try:
@@ -75,6 +166,24 @@ def summarize_log_entry(node_type_id: str, output) -> str:
             preview_text = f"{preview:.2f}" if isinstance(preview, (int, float)) else str(preview)
             return f"{label} armado ({output.get('kind', 'percent')} {output.get('value')}) — ≈{preview_text} al cierre actual, se fija al llenar la entrada"
         return f"{label} calculado en {output}"
+    if node_type_id in ("if", "if-else") and isinstance(output, dict):
+        # Un IF es el nodo que DECIDE si la estrategia opera o se queda
+        # quieta, así que su log tiene que decir con qué números decidió, no
+        # solo que decidió. `IfExecutor` ya arma `conditions` como una lista
+        # de "<izq> <operador> <der> -> <resultado>" -- exactamente lo que
+        # hace falta para entender qué cortó el flujo; lo que faltaba era una
+        # plantilla que la sacara a la superficie. Sin esto, la salida caía
+        # al genérico `_compact()`, que trunca a 240 caracteres y en la
+        # práctica se los comía el dict `upstream` que va detrás.
+        veredicto = "PASA" if output.get("result") else "CORTA"
+        condiciones = output.get("conditions") or []
+        detalle = f" [{output.get('logic', 'and')}] " .join(str(c) for c in condiciones) if condiciones else "sin condiciones"
+        return f"if -> {veredicto}: {detalle}"
+    if node_type_id == "weighted-score":
+        # El output es el número pelado (ver `WeightedScoreExecutor`), y sin
+        # plantilla propia se narraba como un escalar suelto sin decir qué
+        # es. Es el valor contra el que después compara el IF de entrada.
+        return f"weighted-score: {output} puntos"
     if node_type_id == "performance-timer":
         return f"Performance timer: {output}s elapsed"
     if node_type_id == "log" and isinstance(output, dict):
@@ -144,9 +253,32 @@ def curate_and_append_logs(run: WorkflowRun, target, field_name: str = "logs") -
         )
         .select_related("node")
         .order_by("id")
+        # `.iterator()` y no la evaluación normal del queryset: esto puede ser
+        # decenas de miles de filas y antes se materializaban TODAS en memoria
+        # de una sola vez. En la corrida 129 (894 velas, 29.346 filas) esa
+        # única consulta murió con `statement timeout` contra Supabase, y se
+        # llevó por delante un backtest que ya había terminado bien.
+        .iterator(chunk_size=500)
     )
     new_entries = []
+    omitidas = 0
+    recortables = 0
     for log in logs_qs:
+        # Tope duro de entradas curadas. Sin él, una corrida larga genera una
+        # entrada por nodo y por vela -- 23.611 en la corrida 129 -- que van a
+        # parar a un JSONField y, una por una, al WebSocket. Eso no es un log
+        # que nadie pueda leer: es lo que hacía reventar la pestaña del
+        # navegador. Los FALLOS nunca se recortan (son los que importan); lo
+        # que se acota son los éxitos.
+        es_decisivo = (
+            log.status == NodeExecutionLogStatus.FAILED
+            or getattr(log.node, "type_id", None) in ALWAYS_KEPT_NODE_TYPES
+        )
+        if recortables >= MAX_CURATED_ENTRIES and not es_decisivo:
+            omitidas += 1
+            continue
+        if not es_decisivo:
+            recortables += 1
         entry_time = log.tick_time.isoformat() if getattr(log, "tick_time", None) else timezone.now().isoformat()
         if log.status == NodeExecutionLogStatus.FAILED:
             level = _normalize_level("error")
@@ -166,11 +298,33 @@ def curate_and_append_logs(run: WorkflowRun, target, field_name: str = "logs") -
                 "node_client_id": getattr(log.node, "client_id", None),
                 "message": f"[{log.node.client_id}] {summarize_log_entry(log.node.type_id, log.output)}",
             })
+    if omitidas:
+        # Un log que se recorta tiene que DECIR que se recortó, y cuánto --
+        # si no, parece que la corrida hizo menos de lo que hizo.
+        new_entries.append({
+            "id": uuid.uuid4().hex,
+            "time": timezone.now().isoformat(),
+            "level": "info",
+            "node_client_id": None,
+            "message": (
+                f"[logs] Se omitieron {omitidas} líneas de indicadores/detectores por superar el "
+                f"tope de {MAX_CURATED_ENTRIES} por corrida (producen una por vela y por nodo). "
+                f"Se conservan TODOS los fallos y todos los nodos de decisión "
+                f"(if, weighted-score, órdenes, guardas de riesgo)."
+            ),
+        })
     if new_entries:
         setattr(target, field_name, getattr(target, field_name) + new_entries)
         target.save(update_fields=[field_name])
-        for entry in new_entries:
-            broadcast_workflow_run_event(run.pk, "workflow_log", entry)
+        # Un `group_send` por entrada eran 23.611 publicaciones a Redis
+        # seguidas al terminar una corrida. Con el tope de arriba esto ya está
+        # acotado, pero además se salta cuando el lote es grande: quien mira
+        # esos logs los recibe igual por REST al recargar (`BacktestRun.logs`
+        # acaba de guardarse arriba), y el WS es para novedades en vivo, no
+        # para volcar un histórico entero de golpe.
+        if len(new_entries) <= MAX_BROADCAST_ENTRIES:
+            for entry in new_entries:
+                broadcast_workflow_run_event(run.pk, "workflow_log", entry)
     NodeExecutionLog.objects.filter(run=run).delete()
 
 

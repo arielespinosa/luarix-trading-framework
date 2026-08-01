@@ -370,3 +370,79 @@ irrelevante aquí, porque los números son idénticos; el criterio "más velas" 
 
 **No hace falta borrar nada.** Si se quisiera recuperar espacio, la partición redundante se
 puede tirar -- pero es destructivo y no es necesario para que el backtest sea correcto.
+
+---
+
+## 9. Por qué el backtest rápido dejó de TERMINAR (2026-08-01)
+
+Con A1-A3 la corrida 129 (894 velas) computó bien y rápido... y murió al final, en
+`_build_and_save_logs`, con `psycopg2.errors.QueryCanceled: statement timeout`. La pestaña del
+navegador se caía en paralelo. **Dos fallos distintos con la misma raíz: A5 (el volumen de
+`NodeExecutionLog`), que había quedado pendiente y pasó a ser el cuello de botella.**
+
+### 9.1 El backend: 87 MB en una sola consulta
+
+Medido sobre el run 248 (el `WorkflowRun` del backtest 129):
+
+| nodo | filas | `output` acumulado | media/fila |
+|---|---|---|---|
+| `get-candles` | 1.764 | **85 MB** | 50 kB |
+| `if` | 4.146 | 465 kB | 115 B |
+| resto | ~23.400 | ~1 MB | ~150 B |
+| **total** | **29.346** | **87 MB** | |
+
+`curate_and_append_logs` se traía las 29.346 filas **con su `output`** en un único queryset
+materializado. 87 MB por un enlace remoto → `statement timeout`.
+
+Lo absurdo: el único consumidor de ese `output` es `summarize_log_entry`, que para
+`get-candles` no tiene plantilla propia y acaba en `_compact()`... que **trunca a 240
+caracteres**. Se guardaban 50 kB por fila para imprimir 240 caracteres.
+
+### 9.2 El navegador: 23.611 entradas y outputs crudos por WebSocket
+
+Dos causas sumadas:
+
+1. `curate_and_append_logs` generaba **23.611 entradas**, todas a un JSONField y **una por una
+   al WebSocket** (`broadcast_workflow_run_event` en bucle).
+2. `_send_node_events` mandaba el `output` **crudo** de cada nodo. Un `get-candles` son ~50 kB,
+   y `useRunStore` los acumulaba **sin ningún tope** (`nodeEvents: [...s.nodeEvents, event]`,
+   que además reconstruye el array entero en cada evento: coste cuadrático). Con el backtest
+   lento esto nunca se notó; ya rápido, la pestaña se muere.
+
+### 9.3 Arreglos
+
+**Backend** (`log_utils.shrink_output_for_log`, solo backtest):
+recorta el `output` conservando la FORMA — un dict sigue siendo un dict con sus claves, y solo
+las listas de más de 5 elementos se sustituyen por `<N elementos omitidos>`. Importa conservar
+la forma porque `summarize_log_entry` lee claves concretas por tipo de nodo (`side`, `price`,
+`exchange_order_id`...) para narrar la línea; aplanar a string habría roto esas narraciones.
+Aplicado en `engine._log_output` (persistencia) y en `paper_runner._send_node_events` (WS).
+
+**Backend** (`curate_and_append_logs`, todos los modos, puramente defensivo):
+`.iterator(chunk_size=500)` en vez de materializar todo; tope de `MAX_CURATED_ENTRIES = 2000`
+entradas curadas (**los fallos nunca se recortan**); y si el lote supera
+`MAX_BROADCAST_ENTRIES = 200` no se emite entrada por entrada al WS — se lee por REST al
+recargar, que es donde ya está guardado. Cuando se recorta, se añade una línea que dice cuántas
+entradas se omitieron y por qué: un log que se recorta en silencio miente sobre lo que hizo la
+corrida.
+
+**Frontend** (`lib/run-store.ts`): techos en las cinco listas que crecían sin límite —
+`nodeEvents` (500), `log` (1000), `serverLogs` (2000), `liveTrades` (2000),
+`positionsOpened`/`ordersCancelled` (2000). Se recorta por el principio (lo viejo es lo que
+deja de importar). `equitySeries` NO se recorta: es una curva y perdería su forma.
+
+### 9.4 Deuda que queda en la BD
+
+`workflows_nodeexecutionlog` tiene hoy **112.537 filas / 104 MB** de corridas que murieron
+antes de curar (el `DELETE` solo ocurre al final de una curación exitosa). No estorba a las
+corridas nuevas — todo se filtra por `run_id` — pero no se limpia solo. Los peores:
+
+| run | modo | estado | filas | `output` |
+|---|---|---|---|---|
+| 247 | backtest | success | 41.736 | 131 MB |
+| 248 | backtest | success | 29.346 | 87 MB |
+| 238 | backtest | running | 23.627 | 119 MB |
+| 246 | backtest | running | 11.029 | 55 MB |
+
+Borrarlas es seguro pero destructivo, así que queda como decisión del usuario:
+`NodeExecutionLog.objects.filter(run__run_mode="backtest").delete()`, o acotado a esos ids.

@@ -510,3 +510,85 @@ no autorizada). Si la IP del servidor que corre el backend no está en la whitel
 consultas de estado fallan; `_reconcile_order` se las traga correctamente (un error de red no
 es un fill), pero entonces nada se reconcilia nunca. Con el cambio 5 de arriba eso ya se ve en
 la UI en vez de reportarse como "todo al día".
+
+---
+
+## El backtest "ganaba" dinero con 0 operaciones cerradas — ARREGLADO 2026-08-01
+
+Síntoma: una corrida termina con `0 trades`, `Win/Loss split: no trades yet`,
+`Long/Short split: no trades yet`... y sin embargo `final_capital = 12.998,46` sobre 10.000
+iniciales, `total_pnl = 2.998,46`, `total_fees = 2.998,46` (el MISMO número) y un APR del
+198,82%.
+
+### Causa 1 — el capital era la CAJA, no el patrimonio
+
+`paper_runner` hacía `stats.update_capital(broker.get_balance()["USDT"])`. Eso no es el
+capital: es el efectivo. El `PaperBroker` simula al contado, así que **vender acredita el
+importe en USDT en el acto** y comprar lo debita (`app/brokers/paper.py::_fill`). Una posición
+corta todavía abierta deja la caja inflada con el producto de una venta que aún no se ha
+recomprado — y `get_balance()` devuelve solo `{"USDT": ...}`, sin el activo debido.
+
+La corrida terminó con UN corto abierto de 0,045 BTC @ 66.699,07. Reproducido con esos
+números exactos:
+
+| | |
+|---|---|
+| caja (lo que se informaba como capital) | **12.998,46** |
+| equity real (posición valorada a mercado) | **9.997,00** |
+| P&L real | **−3,00** |
+| comisión realmente pagada | **3,00** |
+
+Los 2.998,46 de "beneficio" eran, al céntimo, `0,045 × 66.699,07`: el importe de la venta
+pendiente de recomprar. Dinero que no existía.
+
+**Arreglo:** `PaperBacktestRunner._equity(price)` = efectivo + valor de mercado de lo abierto
+(un largo SUMA `qty × precio`, un corto lo RESTA; la caja ya lleva la pata contraria de la
+entrada, así que se compensan y queda el no realizado como única diferencia). Verificado en
+ambos sentidos: abrir deja el equity en `inicial − comisión`, y un movimiento de +3.000 puntos
+da `+300` en largo y `−300` en corto sobre 0,1 BTC. Solo se valoran posiciones del par de la
+corrida; un grafo multi-par necesitaría un precio por símbolo.
+
+Esto arregla de paso `total_pnl`, `total_pnl_pct`, `apr`, la curva de equity y
+`max_drawdown`, que salían todos del mismo número inflado.
+
+### Causa 2 — `total_fees` no son comisiones
+
+`app/rendering/stats.py`:
+
+```python
+total_fees = self._trade_pnl_sum - self.total_pnl   # residuo, no comisiones
+total_fees_abs = abs(total_fees)
+```
+
+Es un **residuo de cuadre** entre la suma de P&L de operaciones cerradas y la variación de
+capital. Solo coincide con las comisiones cuando no queda nada abierto. Con 0 operaciones
+cerradas, `_trade_pnl_sum = 0` y el "fee" pasa a ser la variación de capital entera — de ahí
+que `total_fees` y `total_pnl` fueran idénticos.
+
+**Arreglo:** `PaperBacktestRunner._fees_paid` acumula la comisión REAL de cada fill desde el
+execution report (`n` = comisión en activo base × `L` = precio de ejecución, que es el mismo
+`commission_quote` que el broker descuenta del balance). `app/rendering/stats.py` no se toca
+—convención del repo—; el runner usa su propio contador al persistir y al emitir por WS.
+
+### Causa 3 — "0 trades" no decía que había algo abierto
+
+`n_trades` cuenta solo operaciones CERRADAS, lo cual es correcto, pero el log final no
+mencionaba las abiertas. El resultado era indistinguible de "no pasó nada". Ahora la línea
+final dice cuántas quedaron abiertas al cerrar el período, y las comisiones pagadas.
+
+### Además: los logs de decisión ya no se recortan
+
+El tope de 2.000 entradas de `curate_and_append_logs` recortaba por orden de llegada, así que
+se comía los `if`/`weighted-score` que explican POR QUÉ la estrategia decidió. Ahora
+`ALWAYS_KEPT_NODE_TYPES` deja siempre pasar los nodos de decisión (if, weighted-score,
+numeric-threshold, structure-trend, órdenes, guardas de riesgo, stop-workflow, log/assert) y
+el tope se aplica solo a indicadores y detectores, que producen una línea por vela y por nodo.
+
+Y se añadieron plantillas de narración para `if`/`if-else` y `weighted-score`, que no tenían y
+caían al genérico truncado a 240 caracteres:
+
+```
+if -> CORTA: 15.0 greater_or_equal 50.0 -> False
+if -> PASA: 0 less_than 1.0 -> True [and] 0 less_than 1.0 -> True
+weighted-score: 35.0 puntos
+```

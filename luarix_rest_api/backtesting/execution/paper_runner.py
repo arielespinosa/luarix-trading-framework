@@ -30,7 +30,7 @@ from workflows.execution.compile import compile_strategy
 from workflows.execution.dispatch import dispatch_on_start
 from workflows.execution.engine import WorkflowEngine
 from workflows.execution.execution_report_bridge import handle_execution_report
-from workflows.execution.log_utils import curate_and_append_logs
+from workflows.execution.log_utils import curate_and_append_logs, shrink_output_for_log
 from workflows.models import WorkflowRunMode
 
 logger = logging.getLogger(__name__)
@@ -86,6 +86,12 @@ class PaperBacktestRunner:
         # Último decil de progreso (0-10) ya logueado -- ver el log de
         # milestones dentro del loop principal, más abajo.
         self._last_progress_decile = -1
+        # Comisiones REALES cobradas por el PaperBroker (0,1% por fill, ver
+        # `app/brokers/paper.py::_fill`). Se acumulan de los execution reports
+        # porque `BacktestStats.total_fees` NO son comisiones: es el residuo
+        # `suma_de_pnl_cerrados - variacion_de_capital`, que solo coincide con
+        # las comisiones cuando no queda nada abierto. Ver `_on_execution_report`.
+        self._fees_paid = 0.0
 
     def _log(self, level: str, message: str) -> None:
         """Atajo sobre `append_run_log` que reusa el channel_layer/group_name
@@ -274,7 +280,7 @@ class PaperBacktestRunner:
                     if real_i % progress_every == 0:
                         self._send_node_events(state, tick)
 
-                self.stats.update_capital(self.broker.get_balance()["USDT"], timestamp=tick.open_time)
+                self.stats.update_capital(self._equity(float(tick.close)), timestamp=tick.open_time)
                 if real_i % progress_every == 0:
                     progress_pct = round(real_i / real_total_ticks * 100, 2)
                     self._send_progress(tick, progress_pct)
@@ -288,10 +294,21 @@ class PaperBacktestRunner:
             engine.finish_run(self.workflow_run)
             self._persist_results(cancelled=cancelled)
             self._build_and_save_logs()
+            # Se dice explícitamente cuántas posiciones quedaron ABIERTAS.
+            # Sin eso, "0 trades" con el capital movido parecía dinero salido
+            # de la nada: las operaciones cerradas son las únicas que cuentan
+            # como trade, pero una abierta sí mueve el capital valorado a
+            # mercado.
+            abiertas = sum(
+                1 for p in self.broker.state.positions
+                if not p.closed and p.symbol.upper() == run.symbol_id.upper()
+            )
+            cola_abiertas = f", {abiertas} posición(es) todavía abierta(s) al cerrar el período" if abiertas else ""
             self._log(
                 "success",
-                f"Backtest {run.status} — {self.stats.n_trades} trades, "
-                f"win rate {_r(self.stats.win_rate)}%, final capital {_r(self.stats.final_capital)}",
+                f"Backtest {run.status} — {self.stats.n_trades} trades cerrados, "
+                f"win rate {_r(self.stats.win_rate)}%, capital final {_r(self.stats.final_capital)} "
+                f"(comisiones {_r(self._fees_paid)}){cola_abiertas}",
             )
             self._send_final_metrics(run.status)
         except Exception as exc:
@@ -302,6 +319,47 @@ class PaperBacktestRunner:
             self._build_and_save_logs()
             self._send_failure()
             raise
+
+    # --- Capital real ---------------------------------------------------------
+
+    def _equity(self, price: float) -> float:
+        """El capital de verdad: efectivo MÁS el valor de mercado de lo que
+        sigue abierto.
+
+        Antes esto era `broker.get_balance()["USDT"]` a secas, y eso no es el
+        capital: es la caja. El `PaperBroker` simula al contado, así que
+        VENDER acredita el importe en USDT en el acto y COMPRAR lo debita
+        (`_fill`). Una posición corta todavía abierta deja por tanto la caja
+        inflada con el producto de una venta que aún no se ha recomprado.
+
+        El caso real que lo destapó: una corrida que terminó con UN corto
+        abierto de 0,045 BTC @ 66.699 informaba `final_capital = 12.998` sobre
+        10.000 iniciales -- +30% y un APR del 198% con **cero operaciones
+        cerradas**. Esos 2.998 eran, exactamente, 0,045 × 66.699: el importe de
+        la venta pendiente de recomprar. Dinero que no existía.
+
+        Con la posición valorada a precio de mercado, esa misma corrida da
+        ~9.997: los 10.000 menos la comisión de abrir. Que es lo correcto --
+        abrir una posición no gana ni pierde nada todavía.
+
+        `price` es el cierre de la vela actual. Solo se valoran las posiciones
+        del par de la corrida: un grafo multi-par necesitaría el precio de cada
+        uno, y valorarlas con el precio ajeno sería peor que no valorarlas.
+        Hoy ningún grafo hace eso -- si algún día lo hace, esto necesita un
+        precio por símbolo."""
+        efectivo = self.broker.get_balance()["USDT"]
+        simbolo = self.backtest_run.symbol_id.upper()
+        exposicion = 0.0
+        for posicion in self.broker.state.positions:
+            if posicion.closed or posicion.symbol.upper() != simbolo:
+                continue
+            cantidad = float(posicion.quantity)
+            lado = str(getattr(posicion.side, "value", posicion.side)).upper()
+            # Un largo TIENE el activo (suma); un corto lo DEBE (resta). La
+            # caja ya lleva la pata contraria de la entrada, así que esto la
+            # compensa y deja el no realizado como única diferencia.
+            exposicion += cantidad * price if lado == "BUY" else -cantidad * price
+        return efectivo + exposicion
 
     # --- Precarga de velas ----------------------------------------------------
 
@@ -444,6 +502,15 @@ class PaperBacktestRunner:
         if exec_type != "TRADE":
             return
 
+        # La comisión que el broker acaba de cobrar por ESTE fill. `n` viene
+        # en el activo base (BTC) y `L` es el precio de ejecución, así que el
+        # producto es lo que de verdad salió de la caja en USDT -- el mismo
+        # `commission_quote` que `PaperBroker._fill` descuenta del balance.
+        try:
+            self._fees_paid += float(report.get("n") or 0) * float(report.get("L") or 0)
+        except (TypeError, ValueError):
+            pass
+
         outcome = handle_execution_report(self.workflow_run, self.broker, report)
 
         if outcome.kind == "entry_fill":
@@ -505,7 +572,11 @@ class PaperBacktestRunner:
             "total_pnl": _r(stats.total_pnl),
             "total_pnl_pct": _r(stats.total_pnl_pct),
             "trade_pnl": _r(stats._trade_pnl_sum),
-            "total_fees": _r(stats.total_fees_abs),
+            # Comisiones REALES acumuladas, no `stats.total_fees_abs` -- ver
+            # `self._fees_paid`. Ese residuo, con una posición abierta al
+            # final, informaba como "comisiones" el importe entero de la venta
+            # sin recomprar (2.998 USD de "fees" sobre 10.000 de capital).
+            "total_fees": _r(self._fees_paid),
             "n_trades": stats.n_trades,
             "n_tp": stats.n_tp,
             "n_sl": stats.n_sl,
@@ -577,6 +648,14 @@ class PaperBacktestRunner:
             result = state.node_outputs.get(node.pk)
             raw_output = result.output if result else None
             output = raw_output if isinstance(raw_output, (dict, list, str, int, float, bool, type(None))) else str(raw_output)
+            # Recortado ANTES de salir por el WebSocket. Un `get-candles`
+            # devuelve 500 velas (~50 KB); mandarlas por cada nodo y cada tick
+            # muestreado llenaba de megabytes el store del navegador
+            # (`useRunStore.nodeEvents` acumula sin tope), y con el backtest ya
+            # rápido eso terminaba en la pestaña muriéndose. El pulso del
+            # canvas solo necesita saber QUÉ nodo corrió y un resumen de lo que
+            # produjo. Ver `docs/plans/backtest_perf_plan.md`.
+            output = shrink_output_for_log(output)
             async_to_sync(self.channel_layer.group_send)(self.group_name, {
                 "type": "backtest_node",
                 "data": {
@@ -772,7 +851,7 @@ class PaperBacktestRunner:
         run.total_pnl = _r(stats.total_pnl)
         run.total_pnl_pct = _r(stats.total_pnl_pct)
         run.trade_pnl = _r(stats._trade_pnl_sum)
-        run.total_fees = _r(stats.total_fees_abs)
+        run.total_fees = _r(self._fees_paid)
         run.n_trades = stats.n_trades
         run.n_tp = stats.n_tp
         run.n_sl = stats.n_sl
