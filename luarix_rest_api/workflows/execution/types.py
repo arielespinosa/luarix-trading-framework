@@ -101,3 +101,24 @@ class ExecutionState:
     # `engine.py::_should_skip_node` ya usaba para `db_edges`.
     edges_by_target: dict[int, list] | None = None
     edges_by_source: dict[int, list] | None = None
+    # Historia de velas YA CARGADA en memoria, por `(symbol, timeframe)` --
+    # la usa `GetCandlesExecutor` en vez de ir a la BD en cada vela.
+    #
+    # La historia de un backtest es ESTÁTICA: entre una vela y la siguiente no
+    # cambia ni una fila, solo avanza el corte temporal. Aun así, cada
+    # `get-candles` disparaba su propio `get_recent_history(limit=500)` contra
+    # Postgres en CADA tick -- en el grafo IPDAFractals son 2 nodos, o sea 2
+    # consultas remotas y 1.000 filas transferidas por vela, ~1.300 veces por
+    # corrida. `PaperBacktestRunner` ahora carga cada `(symbol, timeframe)`
+    # una sola vez antes del bucle (a partir de `compile_result.needs`, que ya
+    # enumera exactamente qué necesita el grafo) y pasa este diccionario a
+    # cada `engine.execute()`, igual que ya hacía con `nodes`/`edges`.
+    #
+    # Cada DataFrame trae la ventana COMPLETA de la corrida, warm-up incluido;
+    # recortar hasta la vela actual es responsabilidad del executor, no de
+    # quien llena esta caché. Ver `docs/plans/backtest_perf_plan.md`.
+    #
+    # `None` (default) = sin precarga, ir a la BD como siempre: es lo que
+    # siguen haciendo el camino en vivo, el "Execute" del builder y cualquier
+    # test que construya un `ExecutionState` a mano.
+    candle_cache: dict[tuple[str, str], pd.DataFrame] | None = None

@@ -480,3 +480,135 @@ class GetCandlesExecutorTests(TestCase):
             GetCandlesExecutor().execute(FakeNode(config={"symbol": "BTCUSDT"}), _state_no_tick())
 
         self.assertEqual(mock_history.call_args.kwargs.get("upto"), fixed_now)
+
+
+def _cache_history_df(n=1000, start="2026-01-01", freq="4h"):
+    """Historia precargada tal como la deja `PaperBacktestRunner.
+    _preload_candle_cache`: la ventana COMPLETA de la corrida, sin recortar."""
+    fechas = pd.date_range(start=start, periods=n, freq=freq, tz="UTC")
+    return pd.DataFrame({
+        "date": fechas,
+        "open": range(n), "high": range(n), "low": range(n),
+        "close": [100.0 + i for i in range(n)],
+        "volume": [1.0] * n,
+        "close_time": fechas,
+    })
+
+
+def _state_with_cache(cache, tick=None, run=None):
+    return ExecutionState(
+        tick=tick or _FakeTick(), df=None, run=run or _FakeRun(),
+        node_outputs={}, executed_nodes={}, candle_cache=cache,
+    )
+
+
+class GetCandlesPreloadedCacheTests(TestCase):
+    """`get-candles` resolviendo contra la historia YA cargada en memoria en
+    vez de ir a la BD en cada vela (ver `docs/plans/backtest_perf_plan.md`).
+
+    Lo que se está protegiendo acá no es la velocidad -- eso se mide, no se
+    testea -- sino que el recorte en memoria devuelva EXACTAMENTE la misma
+    ventana que devolvía la consulta, y sobre todo que no se cuele una vela
+    del futuro."""
+
+    def setUp(self):
+        self.full = _cache_history_df()
+        self.cache = {("BTCUSDT", "4h"): self.full}
+
+    def _tick_en(self, i):
+        tick = _FakeTick(timeframe="4h")
+        tick.open_time = self.full["date"].iloc[i].to_pydatetime()
+        return tick
+
+    def test_no_toca_la_base_de_datos_cuando_hay_precarga(self):
+        state = _state_with_cache(self.cache, tick=self._tick_en(300))
+        with patch("workflows.execution.nodes.database.get_recent_history") as mock_recent, \
+             patch("workflows.execution.nodes.database.get_history") as mock_range:
+            result = GetCandlesExecutor().execute(FakeNode(config={"timeframe": "4h"}), state)
+
+        self.assertEqual(result.output["status"], "success")
+        mock_recent.assert_not_called()
+        mock_range.assert_not_called()
+
+    def test_nunca_devuelve_una_vela_posterior_al_tick(self):
+        # LA garantía del backtest. Precargar el rango completo sería
+        # look-ahead bias puro si el recorte no se aplicara.
+        tick = self._tick_en(300)
+        state = _state_with_cache(self.cache, tick=tick)
+        result = GetCandlesExecutor().execute(FakeNode(config={"timeframe": "4h", "limit": 5000}), state)
+
+        tiempos = [pd.Timestamp(c["date"]) for c in result.output["candles"]]
+        self.assertEqual(max(tiempos), pd.Timestamp(tick.open_time))
+        self.assertEqual(len(tiempos), 301)  # 0..300 inclusive
+
+    def test_devuelve_la_misma_ventana_que_la_consulta_a_la_bd(self):
+        # Equivalencia con `get_recent_history(upto=tick, limit=N)`: las
+        # últimas N velas con `time <= tick`, en orden ascendente.
+        for i in (0, 1, 250, 499, 999):
+            for limit in (1, 50, 500):
+                tick = self._tick_en(i)
+                state = _state_with_cache(self.cache, tick=tick)
+                result = GetCandlesExecutor().execute(
+                    FakeNode(config={"timeframe": "4h", "limit": limit}), state)
+                esperado = (
+                    self.full[self.full["date"] <= tick.open_time]
+                    .sort_values("date").tail(limit).reset_index(drop=True)
+                )
+                obtenido = [pd.Timestamp(c["date"]) for c in result.output["candles"]]
+                self.assertEqual(
+                    obtenido, list(esperado["date"]),
+                    f"ventana distinta en i={i}, limit={limit}",
+                )
+
+    def test_start_date_acota_tambien_por_abajo(self):
+        inicio = self.full["date"].iloc[100]
+        tick = self._tick_en(300)
+        state = _state_with_cache(self.cache, tick=tick)
+        result = GetCandlesExecutor().execute(
+            FakeNode(config={"timeframe": "4h", "limit": 5000,
+                             "start_date": inicio.strftime("%Y-%m-%dT%H:%M:%S")}),
+            state,
+        )
+        tiempos = [pd.Timestamp(c["date"]) for c in result.output["candles"]]
+        self.assertEqual(min(tiempos), inicio)
+        self.assertEqual(max(tiempos), pd.Timestamp(tick.open_time))
+        self.assertEqual(len(tiempos), 201)
+
+    def test_un_timeframe_sin_precargar_cae_a_la_base_de_datos(self):
+        # La caché es por `(symbol, timeframe)`: un nodo que pida algo que no
+        # se precargó debe seguir funcionando, no quedarse sin datos.
+        state = _state_with_cache(self.cache, tick=self._tick_en(10))
+        with patch("workflows.execution.nodes.database.get_recent_history",
+                   return_value=_sample_history_df()) as mock_recent:
+            result = GetCandlesExecutor().execute(FakeNode(config={"timeframe": "1d"}), state)
+
+        self.assertEqual(result.output["status"], "success")
+        mock_recent.assert_called_once()
+
+    def test_sin_precarga_el_comportamiento_es_el_de_siempre(self):
+        # El camino en vivo y el "Execute" del builder nunca traen caché.
+        with patch("workflows.execution.nodes.database.get_recent_history",
+                   return_value=_sample_history_df()) as mock_recent:
+            result = GetCandlesExecutor().execute(FakeNode(), _state())
+
+        self.assertEqual(result.output["status"], "success")
+        mock_recent.assert_called_once()
+
+    def test_una_cache_vacia_no_se_confunde_con_ausencia_de_cache(self):
+        state = _state_with_cache({("BTCUSDT", "4h"): pd.DataFrame()}, tick=self._tick_en(0))
+        with patch("workflows.execution.nodes.database.get_recent_history",
+                   return_value=_sample_history_df()) as mock_recent:
+            GetCandlesExecutor().execute(FakeNode(config={"timeframe": "4h"}), state)
+        mock_recent.assert_called_once()
+
+    def test_los_nodos_aguas_abajo_no_contaminan_la_cache(self):
+        # pandas_ta/pandas_luarix escriben columnas sobre el DataFrame que
+        # reciben; una vista de la caché compartida se ensuciaría entre velas.
+        state = _state_with_cache(self.cache, tick=self._tick_en(300))
+        ventana = GetCandlesExecutor._from_cache(
+            state, "BTCUSDT", "4h", None, state.tick.open_time, 500)
+        ventana["ema_20"] = 1.0
+        ventana.loc[0, "close"] = -999.0
+
+        self.assertNotIn("ema_20", self.full.columns)
+        self.assertEqual(self.full["close"].iloc[0], 100.0)

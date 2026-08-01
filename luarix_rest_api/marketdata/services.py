@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone as dt_timezone
+from functools import lru_cache
 
 import pandas as pd
+from django.db.models import Count
 from app.brokers.base import Broker
 from app.brokers.binance import BinanceBroker
 from app.brokers.bitunix import BitunixBroker
@@ -34,6 +36,55 @@ def dedupe_candles_by_time(qs, *group_fields: str):
     `(*group_fields, time)`, deterministically (`DISTINCT ON`, first by
     `provider` name) instead of an arbitrary/unstable one."""
     return qs.order_by(*group_fields, "time", "provider").distinct(*group_fields, "time")
+
+
+@lru_cache(maxsize=512)
+def resolve_cached_provider(symbol: str, timeframe: str) -> str | None:
+    """Qué proveedor tiene REALMENTE velas cacheadas de este
+    `(symbol, timeframe)`, o `None` si ninguno.
+
+    Existe para poder convertir un `provider=None` ("lo que haya cacheado,
+    venga de donde venga") en un proveedor concreto ANTES de consultar. La
+    diferencia no es cosmética -- `marketdata_candle` está particionada por
+    `provider_symbol`, así que filtrar por `symbol` a secas impide la poda de
+    particiones:
+
+        symbol='BTCUSDT'                   -> Parallel Append sobre 23
+                                              particiones, Seq Scan en la
+                                              mayoría, ~107 ms de servidor
+        provider_symbol='binance_btcusdt'  -> Index Scan sobre 1 partición,
+                                              ~0,03 ms de servidor
+
+    Y, sobre todo, arregla un problema de CORRECCIÓN: si dos proveedores
+    tienen la misma vela (los límites de 4h/1d son de calendario, así que
+    coinciden siempre), la lectura por símbolo devuelve las dos. Medido en
+    esta BD: `limit=500` sobre BTCUSDT 4h devolvía 500 filas que eran solo
+    **250 velas distintas**, cada una duplicada entre `binance` y `bitunix` e
+    intercalada. Todo indicador aguas abajo (Bollinger, estocástico, order
+    blocks, divergencias) calculaba sobre esa serie doblada. Ver
+    `docs/plans/backtest_perf_plan.md`.
+
+    Criterio de elección: el proveedor con MÁS velas para ese par/timeframe y,
+    a igualdad, el primero por orden alfabético -- determinista, para que dos
+    corridas de la misma estrategia no lean de fuentes distintas.
+
+    Cacheado en proceso: qué proveedor tiene datos de un par no cambia
+    dentro de la vida útil de un worker. Tras un backfill que estrene un
+    proveedor nuevo, `resolve_cached_provider.cache_clear()`."""
+    row = (
+        Candle.objects.filter(symbol=symbol, interval_code=timeframe)
+        .values("provider_symbol")
+        .annotate(n=Count("provider_symbol"))
+        .order_by("-n", "provider_symbol")
+        .first()
+    )
+    if not row:
+        return None
+    # `provider_symbol` es `f"{provider}_{symbol}".lower()` (ver
+    # `partition_utils.partition_key`) -- se le quita el sufijo del símbolo en
+    # vez de partir por "_", que rompería con cualquier proveedor que llevara
+    # un guión bajo en el nombre.
+    return row["provider_symbol"].removesuffix(f"_{symbol.lower()}") or None
 
 
 def instantiate_broker(broker_account: BrokerAccount) -> Broker:
@@ -303,9 +354,27 @@ def get_recent_history(
         return df.tail(limit).reset_index(drop=True)
 
     filters: dict = {"interval_code": timeframe, "time__lte": upto}
-    if provider:
-        filters["provider_symbol"] = partition_key(provider, symbol)
+    # Sin `provider` explícito se intenta resolver UNO concreto antes de
+    # consultar. `get_history` (su hermana por rango) ya se protegía del caso
+    # multi-proveedor con `dedupe_candles_by_time`, pero esta función NO -- y
+    # es la que usan `GetCandlesExecutor`, `dispatch_on_start` y
+    # `live_manager`. El resultado era que un `limit=500` sobre un par que dos
+    # proveedores tienen cacheado devolvía 500 filas = 250 velas duplicadas,
+    # intercaladas, alimentando así a todos los indicadores. Ver
+    # `resolve_cached_provider`, que además habilita la poda de particiones.
+    #
+    # `DISTINCT ON` no sirve acá como sí sirve en `get_history`: exige ordenar
+    # por la columna distinta primero (ascendente), y esta función necesita
+    # las ÚLTIMAS `limit` filas -- habría que materializar la serie entera
+    # para recortar el final. Resolver el proveedor evita el problema de raíz:
+    # dentro de una sola partición, `(provider_symbol, interval_code, time)`
+    # es la PK, así que no puede haber duplicados por construcción.
+    effective_provider = provider or resolve_cached_provider(symbol, timeframe)
+    if effective_provider:
+        filters["provider_symbol"] = partition_key(effective_provider, symbol)
     else:
+        # Ningún proveedor tiene velas de este par/timeframe: se conserva el
+        # camino de siempre (que devolverá vacío) en vez de inventar nada.
         filters["symbol"] = symbol
     rows = list(
         Candle.objects.filter(**filters)

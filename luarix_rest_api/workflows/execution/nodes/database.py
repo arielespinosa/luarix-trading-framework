@@ -125,6 +125,45 @@ class SaveCandleExecutor(NodeExecutor):
 class GetCandlesExecutor(NodeExecutor):
     type_key = "get-candles"
 
+    @staticmethod
+    def _from_cache(state: ExecutionState, symbol: str, timeframe: str,
+                    start, effective_end, limit: int):
+        """La misma ventana que devolvería la BD, pero recortada de la
+        historia YA cargada en memoria (`state.candle_cache`).
+
+        Existe porque la historia de un backtest es ESTÁTICA: entre una vela y
+        la siguiente no cambia ni una fila, solo avanza el corte. Aun así,
+        cada `get-candles` disparaba su propio `get_recent_history(limit=500)`
+        contra Postgres en CADA tick. En el grafo IPDAFractals eso son 2
+        consultas remotas y 1.000 filas por vela, ~1.300 veces por corrida.
+        Ver `docs/plans/backtest_perf_plan.md`.
+
+        `None` si no hay precarga para este `(symbol, timeframe)` -- el
+        llamador sigue por el camino de siempre. El camino en vivo y el
+        "Execute" del builder nunca traen caché, así que no cambian en nada.
+
+        ⚠ El recorte `date <= effective_end` se aplica IGUAL que en el camino
+        de BD (donde lo hace `time__lte`). Es lo único que impide el
+        look-ahead bias: `effective_end` es `tick.open_time`, así que la
+        ventana nunca puede incluir una vela que la corrida todavía no
+        alcanzó. Sin eso, precargar el rango completo haría que el backtest
+        viera el futuro y sus resultados no valdrían nada."""
+        cache = state.candle_cache
+        if not cache:
+            return None
+        df = cache.get((symbol, timeframe))
+        if df is None or df.empty:
+            return None
+        window = df[df["date"] <= effective_end]
+        if start is not None:
+            window = window[window["date"] >= start]
+        if limit:
+            window = window.tail(limit)
+        # Copia: los nodos aguas abajo (pandas_ta / pandas_luarix) escriben
+        # columnas sobre el DataFrame que reciben, y una vista de la caché
+        # compartida se contaminaría entre velas -- y entre nodos.
+        return window.reset_index(drop=True).copy()
+
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
         tick = state.tick
         try:
@@ -168,8 +207,14 @@ class GetCandlesExecutor(NodeExecutor):
                 configured_end = datetime.fromisoformat(end_date_str).replace(tzinfo=dt_timezone.utc)
                 effective_end = min(configured_end, effective_end)
 
-            if start_date_str:
-                start = datetime.fromisoformat(start_date_str).replace(tzinfo=dt_timezone.utc)
+            start = (
+                datetime.fromisoformat(start_date_str).replace(tzinfo=dt_timezone.utc)
+                if start_date_str else None
+            )
+            cached = self._from_cache(state, symbol, timeframe, start, effective_end, limit)
+            if cached is not None:
+                df = cached
+            elif start is not None:
                 df = get_history(symbol, timeframe, start, effective_end, provider=provider)
                 if limit:
                     df = df.tail(limit)

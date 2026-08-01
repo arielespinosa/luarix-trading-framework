@@ -71,6 +71,13 @@ def unwrap(raw: Any, action: str, *, on_null: Any = _RAISE) -> Any:
     hints = {
         "100011": "IP no autorizada (whitelist) o credenciales incorrectas.",
         "100012": "Credenciales inválidas o API key desactivada.",
+        "10004": (
+            "IP de origen no autorizada para esta API key (la key SÍ es válida). "
+            "La IP a poner en la whitelist es la que devuelve "
+            "`curl https://fapi.bitunix.com/cdn-cgi/trace` (campo `ip=`), NO la de un "
+            "'what is my IP' genérico -- pueden no coincidir."
+        ),
+        "10003": "API key inexistente o mal copiada (Bitunix no reconoce el token).",
     }
     hint = ""
     for c, h in hints.items():

@@ -5,6 +5,7 @@ import time
 from collections import defaultdict
 from datetime import datetime, timezone as dt_timezone
 
+import pandas as pd
 from app.brokers.paper import PaperBroker
 from app.core.models.market import Candle as FrameworkCandle
 from app.rendering.stats import BacktestStats
@@ -183,6 +184,10 @@ class PaperBacktestRunner:
             provider=provider,
         )
 
+        # Historia de TODOS los `get-candles`/`on-candle` del grafo, cargada
+        # de una sola vez -- ver `_preload_candle_cache`.
+        candle_cache = self._preload_candle_cache(compile_result.needs, fetch_start, run_end)
+
         self.broker = PaperBroker(initial_balance=run.initial_capital)
         self.broker.on_kline = lambda tick: None
         self.broker.on_execution_report = self._on_execution_report
@@ -263,7 +268,7 @@ class PaperBacktestRunner:
                 for trigger in trigger_nodes:
                     state = engine.execute(
                         self.workflow_run, trigger, tick, window, broker=self.broker,
-                        nodes=graph_nodes, edges=graph_edges,
+                        nodes=graph_nodes, edges=graph_edges, candle_cache=candle_cache,
                     )
                     self._track_entry_nodes(state)
                     if real_i % progress_every == 0:
@@ -297,6 +302,68 @@ class PaperBacktestRunner:
             self._build_and_save_logs()
             self._send_failure()
             raise
+
+    # --- Precarga de velas ----------------------------------------------------
+
+    def _preload_candle_cache(self, needs, fetch_start, run_end) -> dict[tuple[str, str], "pd.DataFrame"]:
+        """Trae de la BD, UNA sola vez, la historia de cada `(symbol,
+        timeframe)` que el grafo va a pedir durante la corrida.
+
+        Antes, cada nodo `get-candles` disparaba su propio
+        `get_recent_history(limit=500)` en CADA vela. En el grafo IPDAFractals
+        (dos `get-candles`, 1d y 4h) eso eran 2 consultas remotas y 1.000
+        filas transferidas por vela, unas 1.300 veces por corrida -- para leer
+        siempre exactamente las mismas filas, porque la historia de un
+        backtest no cambia: lo único que avanza es hasta dónde se puede mirar.
+        Ese recorte lo hace ahora `GetCandlesExecutor._from_cache` con
+        `date <= tick.open_time`, así que la protección contra look-ahead es
+        la misma de siempre.
+
+        `needs` es `compile_result.needs`: `compile_strategy` ya enumeró cada
+        `(provider, symbol, timeframe)` del grafo y GARANTIZÓ su cobertura
+        antes de llegar acá, así que esta precarga no puede encontrarse con
+        huecos que no se hayan reportado ya.
+
+        El rango es el mismo `[fetch_start, run_end]` que usa la serie
+        principal -- `fetch_start` ya incluye el warm-up, así que la ventana
+        del primer tick real trae toda la historia de calentamiento, igual que
+        antes.
+
+        Un `provider` en `None` (cuenta PAPER: "lo que haya cacheado, venga de
+        donde venga") se resuelve acá a uno CONCRETO. No es solo por velocidad
+        -- que también, porque habilita la poda de particiones -- sino por
+        corrección: leer por símbolo a secas devuelve la misma vela una vez
+        por cada proveedor que la tenga. Medido en esta BD: 500 filas que eran
+        250 velas duplicadas. Ver `marketdata.services.resolve_cached_provider`.
+
+        No es fatal que falle: si un `(symbol, timeframe)` no se puede
+        precargar, se deja fuera de la caché y ese nodo vuelve al camino de
+        BD de siempre. Lento, pero correcto."""
+        from marketdata.services import resolve_cached_provider
+
+        cache: dict[tuple[str, str], pd.DataFrame] = {}
+        for need in needs:
+            clave = (need.symbol, need.timeframe)
+            if clave in cache:
+                continue
+            provider = need.provider or resolve_cached_provider(need.symbol, need.timeframe)
+            try:
+                df = get_history(need.symbol, need.timeframe, fetch_start, run_end, provider=provider)
+            except Exception:
+                logger.exception(
+                    "No se pudo precargar %s %s -- ese nodo leerá de la BD vela a vela.",
+                    need.symbol, need.timeframe,
+                )
+                continue
+            if df.empty:
+                continue
+            cache[clave] = df
+            self._log(
+                "info",
+                f"Preloaded {len(df)} {need.timeframe} candles of {need.symbol} "
+                f"from {provider or 'any provider'} — {fetch_start.date()} to {run_end.date()}",
+            )
+        return cache
 
     # --- Pausa/resume real ---------------------------------------------------
 

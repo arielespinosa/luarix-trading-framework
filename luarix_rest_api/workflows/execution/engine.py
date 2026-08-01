@@ -21,8 +21,74 @@ from workflows.models import (
     WorkflowGraph,
     WorkflowNode,
     WorkflowRun,
+    WorkflowRunMode,
     WorkflowRunStatus,
 )
+
+
+#-- Dónde viven, entre pasadas, los outputs ya calculados de cada nodo.
+#--
+#-- En vivo/draft van dentro de `WorkflowRun.context_data`, o sea PERSISTIDOS:
+#-- hace falta, porque cada "Execute" del builder llega en un request HTTP
+#-- distinto y necesita releer de la BD lo que produjeron los nodos de arriba.
+#--
+#-- En BACKTEST no hace falta y sale carísimo. La corrida entera comparte UN
+#-- solo objeto `WorkflowRun` en memoria (`PaperBacktestRunner.workflow_run`,
+#-- pasado a cada `engine.execute()`), así que el diccionario en RAM ya cumple
+#-- exactamente la misma función entre velas. Persistirlo significaba un
+#-- UPDATE por vela de un jsonb que, medido en la BD real, era
+#-- **184 KB de los cuales 182 KB (99,2%) eran esto** -- y de esos, 178 KB
+#-- eran las 500 velas de cada nodo `get-candles` serializadas, o sea las
+#-- mismas filas que se acababan de leer de esa misma base de datos. Unos
+#-- 240 MB de JSON empujados a un Postgres remoto por corrida.
+#--
+#-- Ver `docs/plans/backtest_perf_plan.md` (A1).
+_CACHED_OUTPUTS_KEY = "__cached_outputs__"
+_CACHED_PRODUCED_AT_KEY = "__cached_outputs_produced_at__"
+
+
+def _backtest_cache(run) -> tuple[dict, dict]:
+    """Los dos diccionarios en memoria de un run de backtest, creados al
+    vuelo la primera vez. Colgados del propio objeto `WorkflowRun`, que vive
+    toda la corrida -- misma vida útil que tenía `context_data`, sin la BD."""
+    store = getattr(run, "_backtest_cached_outputs", None)
+    if store is None:
+        store = ({}, {})
+        run._backtest_cached_outputs = store
+    return store
+
+
+def _cached_outputs_for_read(run) -> tuple[dict, dict]:
+    """Lo ya calculado en pasadas anteriores, para sembrar `state.node_outputs`.
+
+    Se sigue sembrando en TODOS los modos, backtest incluido: hay
+    comportamiento que depende de ello -- `MergeExecutor` compara
+    `produced_at` contra `pass_time` justamente para distinguir "esto llegó en
+    esta pasada" de "esto es un resto de la anterior", y un
+    `{{ $node["x"].json.y }}` cuyo nodo no corrió en esta pasada resuelve
+    contra el valor cacheado. Lo único que cambia con A1 es DÓNDE se guarda,
+    nunca QUÉ se ve."""
+    # `getattr` y no `run.run_mode` a secas: varios tests construyen runs
+    # falsos con solo lo que su executor mira, y un `AttributeError` acá los
+    # rompería sin que tengan nada que ver con el cacheo.
+    if getattr(run, "run_mode", None) == WorkflowRunMode.BACKTEST:
+        return _backtest_cache(run)
+    return (
+        run.context_data.get(_CACHED_OUTPUTS_KEY, {}),
+        run.context_data.get(_CACHED_PRODUCED_AT_KEY, {}),
+    )
+
+
+def _cached_outputs_for_write(run) -> tuple[dict, dict]:
+    """Los mismos dos diccionarios, listos para escribir. En backtest son los
+    de memoria; en el resto, los de `context_data` (que el `run.save()` de
+    después persiste, exactamente igual que siempre)."""
+    if getattr(run, "run_mode", None) == WorkflowRunMode.BACKTEST:
+        return _backtest_cache(run)
+    return (
+        run.context_data.setdefault(_CACHED_OUTPUTS_KEY, {}),
+        run.context_data.setdefault(_CACHED_PRODUCED_AT_KEY, {}),
+    )
 
 
 class WorkflowEngine:
@@ -58,6 +124,7 @@ class WorkflowEngine:
         nodes: list | None = None,
         resolve_trigger_data: Callable[[WorkflowNode], tuple[Candle, pd.DataFrame]] | None = None,
         allow_real_broker: bool = False,
+        candle_cache: dict[tuple[str, str], pd.DataFrame] | None = None,
     ) -> ExecutionState:
         """Una pasada sobre un `run` ya existente.
 
@@ -83,8 +150,11 @@ class WorkflowEngine:
 
         Muta `run.context_data` in-place (con su propio save al final) y agrega
         NodeExecutionLog. No crea ni cierra el WorkflowRun. Los outputs de cada
-        nodo ejecutado se guardan en `run.context_data["__cached_outputs__"]`
-        (por client_id) para reuso en ejecuciones single posteriores.
+        nodo ejecutado se guardan por client_id para reuso en pasadas
+        posteriores -- en `run.context_data["__cached_outputs__"]` (persistido)
+        salvo en BACKTEST, donde viven solo en memoria; ver
+        `_cached_outputs_for_read`/`_cached_outputs_for_write`, que es lo único
+        que cambia entre modos (QUÉ se ve es idéntico, cambia DÓNDE se guarda).
         `edges` (opcional) — lista de `WorkflowEdge` ya traída por el
         caller (ej. `WorkflowNodeExecuteView`, que ya la necesita para
         resolver el trigger antes de llamar acá) — si se pasa, evita que
@@ -99,9 +169,20 @@ class WorkflowEngine:
         `execute()` sobre el MISMO grafo) -- un caller como `paper_runner.py`
         puede construir ambos UNA vez, antes de su loop de velas, y pasarlos
         en cada tick. Ver el plan de perf.
+
+        `candle_cache` (opcional) -- mismo criterio que `nodes`/`edges`, pero
+        para los DATOS: la historia de velas que los nodos `get-candles` van a
+        pedir, ya cargada en memoria y llaveada por `(symbol, timeframe)`. En
+        un backtest esa historia es estática, así que volver a pedirla a la BD
+        en cada vela es puro desperdicio (2 consultas remotas y 1.000 filas
+        por vela en un grafo de complejidad media). Sin este parámetro el
+        comportamiento es el de siempre -- ir a la BD -- que es lo que siguen
+        haciendo el camino en vivo y el "Execute" del builder. Ver
+        `ExecutionState.candle_cache` y `docs/plans/backtest_perf_plan.md`.
         """
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker,
-                               allow_real_broker=allow_real_broker)
+                               allow_real_broker=allow_real_broker,
+                               candle_cache=candle_cache)
         # Hora de referencia de ESTA pasada -- la vela simulada/real si hay
         # una, si no el reloj real. Calculada UNA sola vez acá (no per-nodo):
         # todo nodo que corra en este mismo loop comparte el mismo
@@ -130,8 +211,7 @@ class WorkflowEngine:
         all_nodes_by_pk = {n.pk: n for n in all_db_nodes}
 
         # ---- Pre-load cached outputs into state (all modes) ----
-        cached = run.context_data.get("__cached_outputs__", {})
-        cached_produced_at = run.context_data.get("__cached_outputs_produced_at__", {})
+        cached, cached_produced_at = _cached_outputs_for_read(run)
         for client_id, output in cached.items():
             node = nodes_by_client_id.get(client_id)
             if node is not None:
@@ -382,8 +462,7 @@ class WorkflowEngine:
             NodeExecutionLog.objects.bulk_create(pending_logs)
 
         # ---- Save outputs to cache (by client_id, stable across syncs) ----
-        cached = run.context_data.setdefault("__cached_outputs__", {})
-        cached_produced_at = run.context_data.setdefault("__cached_outputs_produced_at__", {})
+        cached, cached_produced_at = _cached_outputs_for_write(run)
         for pk, result in state.node_outputs.items():
             node = nodes_by_pk.get(pk)
             if node is not None:
