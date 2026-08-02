@@ -12,6 +12,15 @@ def nodes_to_json(graph) -> list[dict]:
     return [
         {
             "id": node.client_id,
+            # PK real de Django, expuesto SOLO para que el frontend pueda
+            # mostrar "NODE {n}" de forma consistente en nodos con
+            # `client_id` no estándar (heredados de grafos armados a mano
+            # antes de que el builder generara siempre `node_N` -- ver
+            # `luarix/06-patterns/how-to-create-a-node.md` y el frontend,
+            # `lib/builder-nodes.ts::formatNodeDisplayId`). Nunca se usa para
+            # identificar el nodo en el grafo (eso sigue siendo `client_id`
+            # en `id`/aristas/expresiones) -- puramente de despliegue.
+            "numericId": node.pk,
             "type": node.type_id,
             # `node.label` es un override manual (rename) -- si nunca se puso
             # uno, se calcula al vuelo desde el template del catálogo + el

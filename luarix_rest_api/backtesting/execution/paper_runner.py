@@ -232,6 +232,12 @@ class PaperBacktestRunner:
         # ~30 queries/vela, ~7s de BD/vela -- ver el plan de perf.
         graph_nodes = list(self.graph.nodes.select_related("type").all())
         graph_edges = list(self.graph.edges.select_related("source_node__type", "target_node__type").all())
+        # Igual criterio para "qué cuenta/broker le toca a cada nodo"
+        # (Balance/Open Orders/Cancel Orders, ver
+        # `nodes/execution.py::_account_context`) -- tampoco cambia durante
+        # el backtest, y sin este caché confirmado con profiling: hasta 2
+        # queries remotas por nodo, EN CADA vela.
+        account_context_cache: dict[int, tuple] = {}
         trigger_nodes = [
             node for node in graph_nodes
             if node.type_id == "on-candle" and str(node.config.get("timeframe", "")).lower() == run.timeframe.lower()
@@ -298,6 +304,7 @@ class PaperBacktestRunner:
                     state = engine.execute(
                         self.workflow_run, trigger, tick, window, broker=self.broker,
                         nodes=graph_nodes, edges=graph_edges, candle_cache=candle_cache,
+                        account_context_cache=account_context_cache,
                     )
                     self._track_entry_nodes(state)
                     if real_i % progress_every == 0:

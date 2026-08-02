@@ -125,6 +125,7 @@ class WorkflowEngine:
         resolve_trigger_data: Callable[[WorkflowNode], tuple[Candle, pd.DataFrame]] | None = None,
         allow_real_broker: bool = False,
         candle_cache: dict[tuple[str, str], pd.DataFrame] | None = None,
+        account_context_cache: dict[int, tuple] | None = None,
     ) -> ExecutionState:
         """Una pasada sobre un `run` ya existente.
 
@@ -179,10 +180,16 @@ class WorkflowEngine:
         comportamiento es el de siempre -- ir a la BD -- que es lo que siguen
         haciendo el camino en vivo y el "Execute" del builder. Ver
         `ExecutionState.candle_cache` y `docs/plans/backtest_perf_plan.md`.
+
+        `account_context_cache` (opcional) -- mismo criterio, para la
+        resolución de "qué cuenta/broker le toca a este nodo"
+        (`nodes/execution.py::_account_context`), llaveada por `node.pk`. Ver
+        `ExecutionState.account_context_cache`.
         """
         state = ExecutionState(tick=tick, df=df, run=run, broker=broker,
                                allow_real_broker=allow_real_broker,
-                               candle_cache=candle_cache)
+                               candle_cache=candle_cache,
+                               account_context_cache=account_context_cache)
         # Hora de referencia de ESTA pasada -- la vela simulada/real si hay
         # una, si no el reloj real. Calculada UNA sola vez acá (no per-nodo):
         # todo nodo que corra en este mismo loop comparte el mismo
@@ -397,7 +404,14 @@ class WorkflowEngine:
                 # `resolve_trigger_data`) nunca entran acá.
                 if state.tick is None and node.type.category_id == "events" and resolve_trigger_data is not None:
                     state.tick, state.df = resolve_trigger_data(node)
-                result = executor.execute(node, state)
+                # `execute_backtest()` en vez de `execute()` durante un
+                # backtest -- por defecto son el mismo método
+                # (`NodeExecutor.execute_backtest` delega a `execute()`), así
+                # que esto no cambia nada para los executors que no lo
+                # sobreescriben. Ver `base.py::NodeExecutor.execute_backtest`.
+                run_backtest = run.run_mode == WorkflowRunMode.BACKTEST
+                method = executor.execute_backtest if run_backtest else executor.execute
+                result = method(node, state)
             except WorkflowHalt as halt:
                 # `str(halt)`, no un texto hardcodeado -- el mensaje real lo
                 # decide quien lanza (`StopWorkflowExecutor`, hoy el único

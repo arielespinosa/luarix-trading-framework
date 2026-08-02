@@ -34,6 +34,11 @@ class _FakeWorkflowNode:
 class _FakeStrategy:
     def __init__(self, symbol="BTCUSDT"):
         self.symbol = symbol
+        # `dispatch.py::dispatch_on_start` lee `.symbol_id` (el accessor de FK
+        # cruda de Django, ver `Strategy.symbol`) -- en el modelo real,
+        # `Instrument.symbol` es la propia PK, así que `symbol_id` es el mismo
+        # string que `.symbol` acá.
+        self.symbol_id = symbol
         self.owner = None
 
 

@@ -10,6 +10,7 @@ from config import settings
 
 from app.core.models.orders import OrderRequest
 from app.core.models.signals import Side
+from app.core.sizing import calc_quantity
 from app.tradingview.bbands import bb50
 from app.tradingview.types import OrderBlock, Pivot, SwingType
 from config.settings import ATR_FACTOR
@@ -18,17 +19,6 @@ from app.contexts import Entry, StrategyContext
 
 stop_loss_percent = settings.STOP_LOSS_PERCENT
 stop_limit_percent = settings.STOP_LIMIT_PERCENT
-
-
-def calc_quantity(price: float, capital: float, percent: float):
-    if not 0 < percent < 1:
-        raise ValueError("Percent must be between (0, 1)")
-    raw = (capital * percent) / price
-    if price >= 10000:
-        return round(raw, 4)
-    elif price >= 1000:
-        return round(raw, 3)
-    return round(raw, 2)
 
 
 def tick_broke_fractal(tick: Candle, fractal: Fractal) -> bool:

@@ -22,6 +22,24 @@ class NodeExecutor(ABC):
     @abstractmethod
     def execute(self, node: "WorkflowNode", state: ExecutionState) -> NodeExecutionResult: ...
 
+    def execute_backtest(self, node: "WorkflowNode", state: ExecutionState) -> NodeExecutionResult:
+        """Comportamiento en un pase de BACKTEST. Default: idéntico a
+        `execute()` -- la gran mayoría de los nodos (indicadores, lógica,
+        gestión de riesgo) no tiene ninguna razón para comportarse distinto
+        durante una repetición histórica. `engine.py` llama a este método en
+        vez de `execute()` cuando `state.run.run_mode == WorkflowRunMode.BACKTEST`
+        (ver el loop de despacho).
+
+        Override SOLO en nodos con un efecto externo real (red, email,
+        mensajería, escritura no idempotente) que no debe dispararse durante
+        un backtest -- el dato que ese efecto habría escrito/enviado ya
+        existe o ya se sabe, así que repetirlo en cada vela es puro
+        desperdicio (o, para mensajería, directamente indeseable: nadie
+        quiere recibir un Telegram por cada operación histórica de un
+        backtest). Ver `nodes/database.py::SaveCandleExecutor` como
+        implementación de referencia."""
+        return self.execute(node, state)
+
     def validate(self, node: "WorkflowNode", graph: "WorkflowGraph") -> list[str]:
         """Validación semántica propia de este tipo de nodo, más allá de lo
         genérico ya cubierto por `workflows/execution/validation.py`

@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 from core.choices import TimeframeChoices
 from core.models import OwnedModel, TimestampedModel
@@ -11,6 +12,9 @@ class BacktestRunStatus(models.TextChoices):
     COMPLETED = "completed", "Completed"
     FAILED = "failed", "Failed"
     CANCELLED = "cancelled", "Cancelled"
+
+
+_TERMINAL_STATUSES = {BacktestRunStatus.COMPLETED, BacktestRunStatus.FAILED, BacktestRunStatus.CANCELLED}
 
 
 class BacktestRun(OwnedModel, TimestampedModel):
@@ -31,9 +35,20 @@ class BacktestRun(OwnedModel, TimestampedModel):
     timeframe = models.CharField(max_length=4, choices=TimeframeChoices.choices)
     initial_capital = models.FloatField()
     final_capital = models.FloatField(null=True, blank=True)
+    # `start_time`/`end_time`: la ventana de datos SIMULADA (velas históricas),
+    # no reloj real -- para "cuándo terminó de procesar de verdad" y "cuánto
+    # tardó", ver `completed_at`/`duration` abajo.
     start_time = models.DateTimeField()
     end_time = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=10, choices=BacktestRunStatus.choices, default=BacktestRunStatus.PENDING)
+    # Reloj real -- cuándo el run llegó a un estado terminal (COMPLETED/
+    # FAILED/CANCELLED), sea cual sea el camino (éxito, excepción, cancelado
+    # por el usuario, reap-eado por estar atascado). Se estampa sola en
+    # `save()` (ver abajo) la primera vez que `status` es terminal, así que
+    # ninguno de los ~5 call sites reales que hacen esa transición
+    # (`paper_runner.py`, `staleness.py`, `viewsets/run.py`) necesita
+    # acordarse de setearla a mano -- ni los futuros que aparezcan.
+    completed_at = models.DateTimeField(null=True, blank=True)
     # Avance 0-100 mientras `status=RUNNING`. Existe porque el progreso solo
     # viajaba por WebSocket (`PaperBacktestRunner._send_progress`) y no se
     # guardaba en ningún sitio: al salir de la vista Live no había forma de
@@ -76,6 +91,29 @@ class BacktestRun(OwnedModel, TimestampedModel):
     apr = models.FloatField(null=True, blank=True)
     max_drawdown = models.FloatField(null=True, blank=True)
     max_drawdown_pct = models.FloatField(null=True, blank=True)
+
+    def save(self, *args, **kwargs):
+        if self.status in _TERMINAL_STATUSES and self.completed_at is None:
+            self.completed_at = timezone.now()
+            # `update_fields` (pasado por la mayoría de los call sites reales,
+            # ej. `run.save(update_fields=["status"])`) restringe qué columnas
+            # se escriben de verdad -- sin agregar "completed_at" acá, el
+            # valor quedaría seteado en el objeto Python pero NUNCA persistido.
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                kwargs["update_fields"] = {*update_fields, "completed_at"}
+        super().save(*args, **kwargs)
+
+    @property
+    def duration(self):
+        """Cuánto tardó de verdad en procesar (reloj real), no la duración de
+        la ventana de datos simulada (`end_time - start_time`, que es sobre
+        velas históricas, no tiempo de ejecución). Property, no columna --
+        se deriva de `completed_at`/`created_at`, ambos ya reales. `None`
+        mientras el run sigue en curso (`completed_at` todavía sin estampar)."""
+        if self.completed_at is None:
+            return None
+        return self.completed_at - self.created_at
 
     def __str__(self):
         return f"BacktestRun({self.symbol}, {self.start_time:%Y-%m-%d})"

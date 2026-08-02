@@ -16,11 +16,25 @@ class FakeNodeType:
 
 
 class FakeSourceNode:
-    def __init__(self, client_id: str, type_id: str = "", node_kind: str = "standard", config=None):
+    def __init__(self, client_id: str, type_id: str = "", node_kind: str = "standard", config=None, pk=None):
         self.client_id = client_id
         self.type_id = type_id
         self.type = FakeNodeType(node_kind)
         self.config = config or {}
+        # `nodes/execution.py::_upstream_order_side` llavea por `source.pk`
+        # (dedup + lookup en `state.node_outputs`) -- default `None` en vez de
+        # exigirlo siempre para no romper construcciones directas de
+        # `FakeSourceNode` que no lo necesitan; `FakeEdge` de abajo sí lo pasa
+        # siempre, tomándolo de `source_node_id`.
+        self.pk = pk
+        # La misma función hace BFS más de un salto hacia atrás (el cableado
+        # normal encadena limit-order -> take-profit -> stop-loss) -- sin
+        # esto, un `FakeSourceNode` sin más padres (el caso normal, un nodo
+        # hoja tipo indicador/estructura) revienta con `AttributeError` en vez
+        # de simplemente no tener más aristas que recorrer. Vacío por
+        # defecto -- pasar `incoming_edges=[...]` solo si un test necesita un
+        # grafo de más de un salto.
+        self.incoming_edges = FakeEdgeQuerySet([])
 
 
 class FakeEdge:
@@ -32,7 +46,9 @@ class FakeEdge:
         self.source_node_id = source_node_id
         self.source_port = source_port
         self.target_port = target_port
-        self.source_node = FakeSourceNode(client_id, type_id=type_id, node_kind=node_kind, config=config)
+        self.source_node = FakeSourceNode(
+            client_id, type_id=type_id, node_kind=node_kind, config=config, pk=source_node_id,
+        )
 
 
 class FakeEdgeQuerySet:
@@ -60,7 +76,7 @@ class FakeNode:
     criterio antiguo de mirar TODAS las aristas -- lo que mantiene válidos los
     tests que no se ocupan de puertos. Los que sí, la pasan."""
 
-    def __init__(self, config=None, incoming_edges=None, inputs=None, client_id="fake_node"):
+    def __init__(self, config=None, incoming_edges=None, inputs=None, client_id="fake_node", pk=1):
         self.config = config or {}
         self.incoming_edges = FakeEdgeQuerySet(incoming_edges or [])
         self.type = FakeNodeType(inputs=inputs)
@@ -68,6 +84,11 @@ class FakeNode:
         # nada porque..."), así que un doble sin `client_id` reventaba en el
         # camino de aviso -- justo el que se quiere poder testear.
         self.client_id = client_id
+        # `nodes/execution.py::_account_context` llavea su caché opcional por
+        # `node.pk` -- un doble sin él revienta SOLO cuando un test pasa
+        # `account_context_cache` explícito (los que no, nunca tocan esta
+        # rama). Default `1`, distinto por test cuando hace falta distinguir.
+        self.pk = pk
 
 
 class FakeNodeQuerySet:

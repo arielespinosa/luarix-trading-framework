@@ -1,11 +1,17 @@
+from datetime import datetime
 from unittest import TestCase
 from unittest.mock import MagicMock, call, patch
 
 from workflows.execution.compile import CandleNeed, compile_strategy
 from workflows.models import WorkflowRunMode
 
-_START = "2024-01-01T00:00:00Z"
-_END = "2024-01-02T00:00:00Z"
+# `compile_strategy(start: datetime, end: datetime, ...)` exige objetos
+# `datetime` reales -- strings ISO (lo que había acá antes) solo pasaban
+# desapercibidos en los tests que mockean toda la fase de cobertura; los que
+# de verdad llegan a `last_cached_candle_open`/`aware()` (coverage.py) revientan
+# con `'str' object has no attribute 'utcoffset'`.
+_START = datetime.fromisoformat("2024-01-01T00:00:00+00:00")
+_END = datetime.fromisoformat("2024-01-02T00:00:00+00:00")
 
 
 def _patched(**overrides):
@@ -200,7 +206,7 @@ class CompileStrategyModeAndProgressTests(TestCase):
                 get_candles_broker_account=data_account,
             )
 
-        mock_enumerate.assert_called_once_with(graph, WorkflowRunMode.BACKTEST, data_account)
+        mock_enumerate.assert_called_once_with(graph, WorkflowRunMode.BACKTEST, data_account, symbol=None)
 
     def test_manual_and_on_candle_modes_pass_none_when_not_given(self):
         graph = MagicMock()
@@ -212,7 +218,7 @@ class CompileStrategyModeAndProgressTests(TestCase):
              patches["has_complete_coverage"], patches["ensure_full_coverage"]:
             compile_strategy(graph, WorkflowRunMode.ON_CANDLE, start=_START, end=_END)
 
-        mock_enumerate.assert_called_once_with(graph, WorkflowRunMode.ON_CANDLE, None)
+        mock_enumerate.assert_called_once_with(graph, WorkflowRunMode.ON_CANDLE, None, symbol=None)
 
     def test_progress_callback_sends_plan_then_running_then_ok_for_each_step(self):
         graph = MagicMock()

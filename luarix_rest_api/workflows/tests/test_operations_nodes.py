@@ -197,6 +197,30 @@ class AccountContextTests(TestCase):
         BalanceExecutor().execute(node, _state(broker=broker))
         self.assertEqual(broker.market_pedido, "futures")
 
+    def test_con_cache_provisto_la_segunda_llamada_no_vuelve_a_resolver(self):
+        # El caché lo llena PaperBacktestRunner una sola vez por corrida (ver
+        # ExecutionState.account_context_cache) -- sin él (`_state()` normal,
+        # ver el resto de esta clase) el comportamiento es el de siempre,
+        # resolver cada vez. Acá se prueba explícitamente que, CON caché, una
+        # segunda resolución para el MISMO node.pk devuelve lo cacheado en
+        # vez de recalcular -- se demuestra reconectando el nodo a un
+        # sub-nodo con un `market` distinto entre llamadas y confirmando que
+        # el segundo resultado sigue siendo el del primero.
+        cache: dict[int, tuple] = {}
+        state = ExecutionState(
+            tick=None, df=None, run=FakeRun(), broker=None, node_outputs={},
+            account_context_cache=cache,
+        )
+        node = FakeNode(pk=42, incoming_edges=[_paper_subnode_edge({"market": "spot"})])
+
+        first_market = _account_context(node, state)[1]
+        self.assertEqual(first_market, "spot")
+        self.assertIn(42, cache)
+
+        node.incoming_edges = FakeNode(incoming_edges=[_paper_subnode_edge({"market": "futures"})]).incoming_edges
+        second_market = _account_context(node, state)[1]
+        self.assertEqual(second_market, "spot", "debió devolver lo cacheado, no re-resolver contra el nuevo cableado")
+
 
 class OpenOrdersSymbolTests(TestCase):
     """`symbol` opcional: vacio = el par de la estrategia, escrito = ese par.

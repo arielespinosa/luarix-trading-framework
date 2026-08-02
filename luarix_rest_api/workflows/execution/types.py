@@ -122,3 +122,14 @@ class ExecutionState:
     # siguen haciendo el camino en vivo, el "Execute" del builder y cualquier
     # test que construya un `ExecutionState` a mano.
     candle_cache: dict[tuple[str, str], pd.DataFrame] | None = None
+    # Resolución de "qué cuenta/broker le toca a este nodo" (ver
+    # `nodes/execution.py::_account_context`), cacheada por `node.pk`. Esa
+    # resolución no cambia entre velas de la misma corrida -- depende solo
+    # del cableado del grafo y de `allow_real_broker`, ambos estáticos
+    # durante un run. Sin este caché, Balance/Open Orders/Cancel Orders
+    # repetían, EN CADA VELA, hasta dos queries remotas cada uno (buscar el
+    # sub-nodo Broker de este nodo, y si no hay, el del trigger) -- confirmado
+    # con profiling contra Supabase remoto (ver `docs/plans/backtest_perf_plan.md`).
+    # `None` (default) = sin caché, resolver siempre -- camino en vivo y
+    # "Execute" del builder, sin cambios.
+    account_context_cache: dict[int, tuple] | None = None

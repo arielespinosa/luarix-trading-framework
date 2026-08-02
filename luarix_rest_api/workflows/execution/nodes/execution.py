@@ -2,7 +2,7 @@ import logging
 
 from app.core.models.orders import OrderRequest, OrderType
 from app.core.models.signals import Side
-from app.strategy_conditions import calc_quantity
+from app.core.sizing import calc_quantity
 from workflows.execution import position_manager
 from workflows.execution.base import NodeExecutor
 from workflows.execution.context_ns import internal_ns
@@ -598,7 +598,18 @@ def _account_context(node, state: ExecutionState):
     el ciclo revienta en cuanto algo importa `live_manager` primero (el
     gestor de feeds en vivo lo hace al arrancar). Mismo patrón que
     `_shared.py::resolve_df` con `get_history`.
+
+    Cacheada en `state.account_context_cache` por `node.pk` cuando el caller
+    lo provee (hoy solo `PaperBacktestRunner`) -- esta resolución no cambia
+    entre velas de la misma corrida (depende solo del cableado del grafo y de
+    `allow_real_broker`, ambos estáticos durante un run), así que recalcularla
+    en cada vela era puro desperdicio de round-trips remotos. Ver
+    `ExecutionState.account_context_cache`.
     """
+    cache = state.account_context_cache
+    if cache is not None and node.pk in cache:
+        return cache[node.pk]
+
     from marketdata.services import instantiate_broker
     from workflows.execution.live_manager import (
         connected_broker_subnode,
@@ -625,28 +636,32 @@ def _account_context(node, state: ExecutionState):
     market = (subnode.config.get("market") if subnode is not None else None) or "spot"
 
     if subnode is None or subnode.type_id == "paperbroker":
-        return "paper", market, state.broker
-
+        result = ("paper", market, state.broker)
     # El interruptor "Use real broker" manda por encima del cableado: un
     # borrador que se está armando NO habla con el exchange aunque tenga la
     # cuenta enchufada. Se enciende a mano en el modal de Execute, y siempre
     # en un despliegue en vivo (`dispatch.py`). Sin él, todo -- saldos,
     # órdenes vivas, cancelaciones y colocaciones -- va al simulador.
-    if not state.allow_real_broker:
-        return "paper", market, state.broker
+    elif not state.allow_real_broker:
+        result = ("paper", market, state.broker)
+    else:
+        account = resolve_broker_account_for_on_candle(owner, state.run.graph)
+        if account is None:
+            result = ("paper", market, state.broker)
+        else:
+            # Sin try/except a propósito: si las credenciales están mal, la IP
+            # no está en la whitelist o el broker no responde, se propaga y el
+            # motor marca el nodo FAILED con el motivo real visible en el tab
+            # Logs. Con una lista vacía en silencio, la causa más común de
+            # fallo (credenciales) sería indistinguible de "la cuenta está
+            # limpia" -- justo la conclusión equivocada. Si en un grafo
+            # concreto interesa que esto no corte la pasada, para eso está el
+            # `On Error = Continue` del nodo.
+            result = (f"{account.broker_id}:{account.name} ({market})", market, instantiate_broker(account))
 
-    account = resolve_broker_account_for_on_candle(owner, state.run.graph)
-    if account is None:
-        return "paper", market, state.broker
-
-    # Sin try/except a propósito: si las credenciales están mal, la IP no
-    # está en la whitelist o el broker no responde, se propaga y el motor
-    # marca el nodo FAILED con el motivo real visible en el tab Logs. Con una
-    # lista vacía en silencio, la causa más común de fallo (credenciales)
-    # sería indistinguible de "la cuenta está limpia" -- justo la conclusión
-    # equivocada. Si en un grafo concreto interesa que esto no corte la
-    # pasada, para eso está el `On Error = Continue` del nodo.
-    return f"{account.broker_id}:{account.name} ({market})", market, instantiate_broker(account)
+    if cache is not None:
+        cache[node.pk] = result
+    return result
 
 
 def _execution_broker(node, state: ExecutionState):

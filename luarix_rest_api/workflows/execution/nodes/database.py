@@ -51,9 +51,27 @@ _BATCH_SOURCE_TYPES = ("get-candles",)
 
 @register_executor
 class SaveCandleExecutor(NodeExecutor):
+    """`execute_backtest()` (ver `base.py::NodeExecutor`) es la implementación
+    de referencia de "nodo con efecto externo real que se salta SOLO su
+    escritura en backtest" -- en BACKTEST la vela que este nodo "guardaría"
+    ya viene de la misma tabla (`compile_strategy`/`ensure_full_coverage`
+    garantizan cobertura completa ANTES de que el backtest arranque -- ver
+    `docs/plans/backtest_perf_plan.md`), así que reescribirla en cada vela es
+    puro desperdicio de un round-trip remoto sobre un dato idéntico ya
+    persistido. Confirmado con profiling: era, por sí solo, el segundo mayor
+    contribuyente al tiempo de `select.select` de un backtest real. En
+    vivo/paper/draft (`execute()`) el comportamiento no cambia -- ahí la vela
+    sí puede ser nueva de verdad."""
+
     type_key = "save-candle"
 
     def execute(self, node, state: ExecutionState) -> NodeExecutionResult:
+        return self._execute(node, state, skip_write=False)
+
+    def execute_backtest(self, node, state: ExecutionState) -> NodeExecutionResult:
+        return self._execute(node, state, skip_write=True)
+
+    def _execute(self, node, state: ExecutionState, skip_write: bool) -> NodeExecutionResult:
         provider = resolve_data_provider(state)
         if provider is None:
             return NodeExecutionResult(output={
@@ -72,7 +90,7 @@ class SaveCandleExecutor(NodeExecutor):
         # comportamiento es exactamente el de siempre (una vela = el tick).
         upstream = upstream_output_by_type(node, state, _BATCH_SOURCE_TYPES)
         if upstream is not None:
-            return self._save_batch(provider, upstream)
+            return self._save_batch(provider, upstream, skip_write=skip_write)
 
         tick = state.tick
         if tick is None:
@@ -81,22 +99,23 @@ class SaveCandleExecutor(NodeExecutor):
                 "message": "No candle to save in this pass -- run this node downstream of a "
                             "trigger, or wire a Get Candles node into its input to save a batch.",
             })
-        try:
-            df = pd.DataFrame([{
-                "date": tick.open_time, "open": tick.open, "high": tick.high,
-                "low": tick.low, "close": tick.close, "volume": tick.volume,
-                "close_time": tick.close_time,
-            }])
-            bulk_upsert_candles(provider, tick.symbol, tick.timeframe, df)
-        except Exception as exc:
-            return NodeExecutionResult(output={"status": "error", "message": str(exc)})
+        if not skip_write:
+            try:
+                df = pd.DataFrame([{
+                    "date": tick.open_time, "open": tick.open, "high": tick.high,
+                    "low": tick.low, "close": tick.close, "volume": tick.volume,
+                    "close_time": tick.close_time,
+                }])
+                bulk_upsert_candles(provider, tick.symbol, tick.timeframe, df)
+            except Exception as exc:
+                return NodeExecutionResult(output={"status": "error", "message": str(exc)})
         return NodeExecutionResult(output={
             "status": "success", "symbol": tick.symbol, "timeframe": tick.timeframe,
             "time": tick.open_time.isoformat(), "provider": provider,
         })
 
     @staticmethod
-    def _save_batch(provider: str, upstream: dict) -> NodeExecutionResult:
+    def _save_batch(provider: str, upstream: dict, skip_write: bool = False) -> NodeExecutionResult:
         if not isinstance(upstream, dict) or upstream.get("status") == "error":
             message = upstream.get("message", "unknown error") if isinstance(upstream, dict) else "unknown error"
             return NodeExecutionResult(output={
@@ -109,6 +128,11 @@ class SaveCandleExecutor(NodeExecutor):
             return NodeExecutionResult(output={
                 "status": "success", "symbol": symbol, "timeframe": timeframe,
                 "count": 0, "provider": provider,
+            })
+        if skip_write:
+            return NodeExecutionResult(output={
+                "status": "success", "symbol": symbol, "timeframe": timeframe,
+                "count": len(candles), "provider": provider,
             })
         try:
             df = dataframe_from_candle_records(candles)

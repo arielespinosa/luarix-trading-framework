@@ -17,6 +17,7 @@ trabajo (a pedido explícito), queda para cuando el usuario lo indique.
 """
 
 from datetime import datetime, timezone as dt_timezone
+from unittest.mock import patch
 
 import pandas as pd
 from django.contrib.auth import get_user_model
@@ -27,6 +28,7 @@ from app.core.models.market import Candle
 from core.models import Instrument
 from strategies.models import Strategy
 from workflows.execution.engine import WorkflowEngine
+from workflows.execution.types import NodeExecutionResult
 from workflows.models import NodeDefinition, WorkflowEdge, WorkflowGraph, WorkflowNode
 from workflows.models.execution import (
     NodeExecutionLog,
@@ -247,3 +249,62 @@ class ExecuteModesTestCase(TestCase):
         # nodeB corre normal aunque su padre nodeY (fuera de esta pasada)
         # nunca haya corrido.
         self.assertEqual(statuses["nodeB"][0], NodeExecutionLogStatus.SUCCESS)
+
+
+class ExecuteBacktestDispatchTests(TestCase):
+    """`engine.py` debe llamar `executor.execute_backtest()` en vez de
+    `executor.execute()` cuando `run.run_mode == BACKTEST`, y `execute()` en
+    cualquier otro modo -- ver `base.py::NodeExecutor.execute_backtest` y su
+    implementación de referencia, `SaveCandleExecutor`. Se prueba el
+    despacho REAL de `engine.py` (no una copia de su lógica), parcheando
+    `get_executor` para devolver un doble con ambos métodos rastreables.
+
+    Fixture propia y mínima (un solo nodo trigger) en vez de heredar de
+    `ExecuteModesTestCase` -- heredar de una `TestCase` con métodos `test_*`
+    propios re-corre TODOS esos métodos también bajo esta subclase (duplica
+    la suite entera), no solo comparte `setUp()`."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.user, _ = User.objects.get_or_create(username="execute-backtest-dispatch-test-user", defaults={"password": "x"})
+        self.instrument, _ = Instrument.objects.get_or_create(symbol="BTCUSDT")
+        self.strategy = Strategy.objects.create(
+            owner=self.user, name="Execute Backtest Dispatch Test Strategy", symbol=self.instrument,
+            capital=1000.0, start=timezone.now(),
+        )
+        self.graph = WorkflowGraph.objects.create(strategy=self.strategy, name="Execute Backtest Dispatch Test Graph")
+        self.run = WorkflowRun.objects.create(
+            graph=self.graph, run_mode=WorkflowRunMode.MANUAL,
+            status=WorkflowRunStatus.RUNNING, started_at=timezone.now(),
+        )
+        trigger_type = NodeDefinition.objects.get(pk="manual-trigger")
+        self.trigger1 = WorkflowNode.objects.create(graph=self.graph, client_id="trigger1", type=trigger_type)
+        self.all_edges = list(self.graph.edges.all())
+
+    def _stub_executor(self):
+        stub = type("_StubExecutor", (), {})()
+        stub.execute = lambda node, state: NodeExecutionResult(output="live")
+        stub.execute_backtest = lambda node, state: NodeExecutionResult(output="backtest")
+        return stub
+
+    def test_manual_mode_calls_execute_not_execute_backtest(self):
+        stub = self._stub_executor()
+        with patch("workflows.execution.engine.get_executor", return_value=stub):
+            engine = WorkflowEngine(self.graph)
+            state = engine.execute(
+                self.run, self.trigger1, None, None,
+                mode="cascade", target_node_pk=self.trigger1.pk, edges=self.all_edges,
+            )
+        self.assertEqual(state.node_outputs[self.trigger1.pk].output, "live")
+
+    def test_backtest_mode_calls_execute_backtest_not_execute(self):
+        self.run.run_mode = WorkflowRunMode.BACKTEST
+        self.run.save(update_fields=["run_mode"])
+        stub = self._stub_executor()
+        with patch("workflows.execution.engine.get_executor", return_value=stub):
+            engine = WorkflowEngine(self.graph)
+            state = engine.execute(
+                self.run, self.trigger1, None, None,
+                mode="cascade", target_node_pk=self.trigger1.pk, edges=self.all_edges,
+            )
+        self.assertEqual(state.node_outputs[self.trigger1.pk].output, "backtest")

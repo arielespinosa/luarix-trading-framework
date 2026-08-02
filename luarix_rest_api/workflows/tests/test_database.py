@@ -7,6 +7,7 @@ import pandas as pd
 from workflows.execution.nodes._shared import resolve_data_provider
 from workflows.execution.nodes.database import GetCandlesExecutor, SaveCandleExecutor
 from workflows.execution.types import ExecutionState, NodeExecutionResult
+from workflows.models import WorkflowRunMode
 from workflows.tests._fakes import FakeEdge, FakeNode
 
 UTC = timezone.utc
@@ -36,9 +37,14 @@ class _FakeBacktestRun:
 
 
 class _FakeRun:
-    def __init__(self, graph=None, backtest_runs=None):
+    def __init__(self, graph=None, backtest_runs=None, run_mode=WorkflowRunMode.ON_CANDLE):
         self.graph = graph if graph is not None else _FakeGraph()
         self.backtest_runs = _FakeBacktestRunsQuerySet(backtest_runs or [])
+        # Default NOT backtest -- these tests exercise SaveCandleExecutor's
+        # normal (live/draft) write path. `SaveCandleExecutorTests` cases
+        # that specifically want the backtest skip pass `run_mode=BACKTEST`
+        # explicitly instead.
+        self.run_mode = run_mode
 
 
 class _FakeTick:
@@ -123,6 +129,25 @@ class SaveCandleExecutorTests(TestCase):
         self.assertEqual(result.output["provider"], "binance")
         mock_upsert.assert_called_once()
 
+    def test_execute_backtest_skips_the_write_but_still_reports_success(self):
+        """The candle a backtest would "save" already came from this same
+        table (`compile_strategy` guarantees full coverage before a backtest
+        starts) -- re-upserting it every tick is a redundant remote
+        round-trip, confirmed as a real, measurable cost by profiling.
+        `engine.py` calls `execute_backtest()` instead of `execute()` when
+        `run_mode == BACKTEST` -- this test exercises that method directly,
+        the same as any other `NodeExecutor.execute_backtest()` override.
+        `execute()` itself (live/paper/draft) is unaffected -- see
+        `test_success_with_resolved_provider`."""
+        run = _FakeRun(graph=_FakeGraph(data_broker_account=_FakeBrokerAccount("BINANCE")))
+        with patch("workflows.execution.nodes.database.bulk_upsert_candles") as mock_upsert:
+            result = SaveCandleExecutor().execute_backtest(FakeNode(), _state(run=run))
+
+        self.assertEqual(result.output["status"], "success")
+        self.assertEqual(result.output["symbol"], "BTCUSDT")
+        self.assertEqual(result.output["provider"], "binance")
+        mock_upsert.assert_not_called()
+
     def test_error_when_no_provider_resolvable(self):
         run = _FakeRun(graph=_FakeGraph(data_broker_account=None))
         with patch("workflows.execution.nodes.database.bulk_upsert_candles") as mock_upsert:
@@ -188,6 +213,34 @@ class SaveCandleExecutorTests(TestCase):
         self.assertEqual(args[1], "ETHUSDT")
         self.assertEqual(args[2], "1h")
         self.assertEqual(len(args[3]), 2)
+
+    def test_execute_backtest_skips_the_batch_write_but_still_reports_count(self):
+        """Same skip as the single-tick path, for the batch (`get-candles`
+        wired in) mode -- `count` still reflects the real batch size even
+        though nothing was written, since it already exists in the table."""
+        run = _FakeRun(graph=_FakeGraph(data_broker_account=_FakeBrokerAccount("BINANCE")))
+        node = _node_with_upstream()
+        upstream_output = {
+            "status": "success", "symbol": "ETHUSDT", "timeframe": "1h",
+            "candles": [
+                {"date": "2024-01-01T00:00:00+00:00", "open": 1, "high": 2, "low": 0.5, "close": 1.5,
+                 "volume": 100, "close_time": "2024-01-01T01:00:00+00:00"},
+                {"date": "2024-01-01T01:00:00+00:00", "open": 1.5, "high": 2.5, "low": 1, "close": 2,
+                 "volume": 120, "close_time": "2024-01-01T02:00:00+00:00"},
+            ],
+        }
+        state = _state(
+            run=run, node_outputs={1: NodeExecutionResult(output=upstream_output)},
+            executed_nodes={1: _FakeExecutedNode("get-candles")},
+        )
+        with patch("workflows.execution.nodes.database.bulk_upsert_candles") as mock_upsert:
+            result = SaveCandleExecutor().execute_backtest(node, state)
+
+        self.assertEqual(result.output["status"], "success")
+        self.assertEqual(result.output["symbol"], "ETHUSDT")
+        self.assertEqual(result.output["timeframe"], "1h")
+        self.assertEqual(result.output["count"], 2)
+        mock_upsert.assert_not_called()
 
     def test_upstream_get_candles_with_no_candles_found_is_a_clean_no_op(self):
         """Upstream ran fine but the requested range had nothing (Scenario A
