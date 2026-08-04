@@ -99,7 +99,6 @@ INSTALLED_APPS = [
     "security",
     "strategies",
     "workflows",
-    "administration",
 ]
 
 AUTH_USER_MODEL = "security.User"

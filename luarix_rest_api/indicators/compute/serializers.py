@@ -102,6 +102,33 @@ class EqualLevelQuerySerializer(OHLCVQuerySerializer):
     defaults del accessor (ver `EqualHighComputeView`/`EqualLowComputeView`)."""
 
 
+class SwingClassificationQuerySerializer(OHLCVQuerySerializer):
+    """HH/LL/HL/LH -- mismo default (`lookback=5`) que los nodos del workflow
+    (`HhExecutor`/`LlExecutor`/`HlExecutor`/`LhExecutor`,
+    `workflows/execution/nodes/market_structure.py`), NO el default propio de
+    `swing_high()`/`swing_low()` (50) -- la clasificación en sí se reusa de
+    ahí mismo (`_filter_by_swing_classification`), ver `views.py`."""
+
+    length = serializers.IntegerField(default=5)
+
+
+class ExpansionQuerySerializer(OHLCVQuerySerializer):
+    """Mismos defaults que `ExpansionExecutor` -- que a su vez son los mismos
+    de `df.smc.expansion()`."""
+
+    atr_period = serializers.IntegerField(default=200)
+    multiplier = serializers.FloatField(default=2.0)
+
+
+class ConsolidationQuerySerializer(OHLCVQuerySerializer):
+    """Mismos defaults que `ConsolidationExecutor` -- que a su vez son los
+    mismos de `df.smc.consolidation()`."""
+
+    window = serializers.IntegerField(default=10)
+    atr_period = serializers.IntegerField(default=200)
+    multiplier = serializers.FloatField(default=1.0)
+
+
 class DemandZoneQuerySerializer(OHLCVQuerySerializer):
     """Mismos defaults que `df.smc.demand_zone()` -- el nodo del workflow los
     resuelve desde un sub-nodo "Origin" conectado en el grafo; acá, sin

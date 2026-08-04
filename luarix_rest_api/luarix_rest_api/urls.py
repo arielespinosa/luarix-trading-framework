@@ -42,7 +42,6 @@ urlpatterns = [
     path(API, include('security.urls')),
     path(API, include('strategies.urls')),
     path(API, include('workflows.urls')),
-    #path(API, include('administration.urls')),
 ]
 
 if settings.DEBUG:

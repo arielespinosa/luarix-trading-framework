@@ -48,11 +48,6 @@ class SideChoices(models.TextChoices):
     SELL = "SELL", "Sell"
 
 
-class TrendChoices(models.IntegerChoices):
-    BEARISH = -1, "Bearish"
-    BULLISH = 1, "Bullish"
-
-
 class DirectionChoices(models.IntegerChoices):
     BULLISH = 1, "Bullish"
     BEARISH = -1, "Bearish"

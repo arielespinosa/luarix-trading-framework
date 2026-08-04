@@ -11,19 +11,23 @@ from indicators.compute.serializers import (
     AtrQuerySerializer,
     Bb50QuerySerializer,
     BosChochQuerySerializer,
+    ConsolidationQuerySerializer,
     DemandZoneQuerySerializer,
     DivergenceQuerySerializer,
     EmaQuerySerializer,
     EqualLevelQuerySerializer,
+    ExpansionQuerySerializer,
     FairValueGapsQuerySerializer,
     FractalQuerySerializer,
     LiquiditySweepQuerySerializer,
     OrderBlocksQuerySerializer,
     RsiQuerySerializer,
     StochasticQuerySerializer,
+    SwingClassificationQuerySerializer,
     SwingsQuerySerializer,
 )
 from marketdata.services import ensure_coverage, get_history
+from workflows.execution.nodes.market_structure import _filter_by_swing_classification
 
 
 class BaseIndicatorComputeView(APIView):
@@ -62,7 +66,16 @@ class BaseIndicatorComputeView(APIView):
         # como columna, no como índice, hay que indexarlo acá.
         df = df.set_index("date")
 
-        elements = self.compute(df, params)
+        try:
+            elements = self.compute(df, params)
+        except ValueError:
+            # Menos filas que las que el indicador necesita para su warm-up
+            # (p. ej. `atr_period=200` sobre un rango corto) -- mismo
+            # criterio que ya usan los NodeExecutor equivalentes
+            # (`ExpansionExecutor`/`ConsolidationExecutor`/etc.,
+            # `workflows/execution/nodes/market_structure.py`): no hay
+            # suficiente historia todavía, no es un error del cliente.
+            elements = []
         return Response(viz.elements_response(elements, indicator_id=self.indicator_id))
 
     def compute(self, df, params: dict) -> list[dict]:
@@ -219,6 +232,80 @@ class EqualLowComputeView(BaseIndicatorComputeView):
     def compute(self, df, params):
         records = df.smc.equal_low(as_records=True)
         return viz.convert_equal_levels(records, "equal-low")
+
+
+class HhComputeView(BaseIndicatorComputeView):
+    """Misma función que `HhExecutor` -- `df.smc.swing_high()` +
+    `_filter_by_swing_classification` (importada del propio executor, no
+    reimplementada -- ver `workflows/execution/nodes/market_structure.py`)."""
+
+    query_serializer_class = SwingClassificationQuerySerializer
+    indicator_id = "hh"
+
+    def compute(self, df, params):
+        swing_high = df.smc.swing_high(length=params["length"])
+        classified = _filter_by_swing_classification(swing_high, "high", higher=True)
+        return viz.convert_swing_classification(classified, "hh", "high")
+
+
+class LlComputeView(BaseIndicatorComputeView):
+    """Misma función que `LlExecutor`."""
+
+    query_serializer_class = SwingClassificationQuerySerializer
+    indicator_id = "ll"
+
+    def compute(self, df, params):
+        swing_low = df.smc.swing_low(length=params["length"])
+        classified = _filter_by_swing_classification(swing_low, "low", higher=False)
+        return viz.convert_swing_classification(classified, "ll", "low")
+
+
+class HlComputeView(BaseIndicatorComputeView):
+    """Misma función que `HlExecutor` -- swing LOW más alto que el anterior."""
+
+    query_serializer_class = SwingClassificationQuerySerializer
+    indicator_id = "hl"
+
+    def compute(self, df, params):
+        swing_low = df.smc.swing_low(length=params["length"])
+        classified = _filter_by_swing_classification(swing_low, "low", higher=True)
+        return viz.convert_swing_classification(classified, "hl", "low")
+
+
+class LhComputeView(BaseIndicatorComputeView):
+    """Misma función que `LhExecutor` -- swing HIGH más bajo que el anterior."""
+
+    query_serializer_class = SwingClassificationQuerySerializer
+    indicator_id = "lh"
+
+    def compute(self, df, params):
+        swing_high = df.smc.swing_high(length=params["length"])
+        classified = _filter_by_swing_classification(swing_high, "high", higher=False)
+        return viz.convert_swing_classification(classified, "lh", "high")
+
+
+class ExpansionComputeView(BaseIndicatorComputeView):
+    """Misma función que `ExpansionExecutor` -- `df.smc.expansion()`."""
+
+    query_serializer_class = ExpansionQuerySerializer
+    indicator_id = "expansion"
+
+    def compute(self, df, params):
+        return viz.convert_expansion(df.smc.expansion(**params))
+
+
+class ConsolidationComputeView(BaseIndicatorComputeView):
+    """Misma función que `ConsolidationExecutor` -- `df.smc.consolidation()`.
+    A diferencia de las demás vistas, pasa el `df` completo (sin filtrar) a
+    `convert_consolidation` además del resultado -- necesario para agrupar
+    corridas consecutivas en zonas (ver `elements.py`)."""
+
+    query_serializer_class = ConsolidationQuerySerializer
+    indicator_id = "consolidation"
+
+    def compute(self, df, params):
+        consolidated = df.smc.consolidation(**params)
+        return viz.convert_consolidation(df, consolidated)
 
 
 class DemandZoneComputeView(BaseIndicatorComputeView):

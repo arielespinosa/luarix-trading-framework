@@ -177,6 +177,46 @@ def convert_equal_levels(records: list[dict], sub_kind: str) -> list[dict]:
     return [_line(r["first_time"], r["price"], r["second_time"], r["price"], sub_kind) for r in records]
 
 
+def convert_swing_classification(df: pd.DataFrame, sub_kind: str, price_col: str) -> list[dict]:
+    """HH/LH usan `price_col="high"` (vienen de `swing_high()`); HL/LL usan
+    `price_col="low"` (vienen de `swing_low()`) -- mismas 2 columnas que
+    `convert_swings` ya lee, la única diferencia real es el filtro de
+    clasificación ya aplicado aguas arriba (ver `views.py`)."""
+    return [_marker(time, row[price_col], sub_kind) for time, row in df.iterrows()]
+
+
+def convert_expansion(df: pd.DataFrame) -> list[dict]:
+    """Una vela por fila -- se marca en su `high`, mismo criterio visual que
+    un swing-high (referencia arriba del cuerpo de la vela)."""
+    return [_marker(time, row["high"], "expansion") for time, row in df.iterrows()]
+
+
+def convert_consolidation(full_df: pd.DataFrame, consolidated: pd.DataFrame) -> list[dict]:
+    """`consolidated` trae SOLO las velas que califican -- filas no
+    necesariamente contiguas entre sí en tiempo. Se agrupan corridas
+    consecutivas (misma corrida = posiciones consecutivas en `full_df`, el
+    DataFrame ORIGINAL sin filtrar) en una sola caja por corrida (zona), no
+    una caja por vela -- necesita `full_df` para saber qué filas de
+    `consolidated` eran realmente adyacentes antes del filtro."""
+    if consolidated.empty:
+        return []
+    positions = full_df.index.get_indexer(consolidated.index)
+    elements = []
+    start = 0
+    for i in range(1, len(positions) + 1):
+        if i == len(positions) or positions[i] != positions[i - 1] + 1:
+            group = consolidated.iloc[start:i]
+            elements.append(
+                _box(
+                    group.index[0], group["high"].max(),
+                    group.index[-1], group["low"].min(),
+                    "consolidation", direction=0,
+                )
+            )
+            start = i
+    return elements
+
+
 def convert_demand_zone(df: pd.DataFrame) -> list[dict]:
     elements = []
     for time, row in df.iterrows():
