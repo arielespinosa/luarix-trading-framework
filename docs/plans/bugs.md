@@ -551,6 +551,14 @@ corrida; un grafo multi-par necesitaría un precio por símbolo.
 Esto arregla de paso `total_pnl`, `total_pnl_pct`, `apr`, la curva de equity y
 `max_drawdown`, que salían todos del mismo número inflado.
 
+**Actualización:** este cálculo ahora vive acá, en este repo, como
+`brokers/paper.py::PaperBroker.mark_to_market_equity(symbol, price)` (mismo
+cuerpo, mismo docstring) -- se extrajo de `luarix-web-server/backtesting/execution/paper_runner.py::PaperBacktestRunner._equity`,
+que ya no existe (ese runner ahora llama directo a este método). Es lógica
+de trading pura sobre el estado del `PaperBroker`, no tenía por qué vivir en
+Django. Test de regresión con estos mismos números en
+`test_paper_broker_mark_to_market_equity.py` (raíz de este repo).
+
 ### Causa 2 — `total_fees` no son comisiones
 
 `app/rendering/stats.py`:

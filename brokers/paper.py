@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from time import sleep
@@ -186,6 +186,65 @@ def _fmt(value) -> str:
     return str(value)
 
 
+@dataclass(frozen=True, slots=True)
+class ParsedExecutionReport:
+    """Un execution report (mismo shape Binance que emite
+    `ExecutionReportFactory.build`) traducido a campos tipados -- evita que
+    cada consumidor (backtesting, dispatch en vivo) tenga que acordarse de
+    las claves de una letra del wire format.
+
+    Parameters
+    ----------
+    execution_type:
+        Tipo de evento (``"NEW"``, ``"TRADE"``, ``"CANCELED"``, ...).
+    order_id:
+        Identificador de la orden en el broker (simulado o real).
+    oco_list_id:
+        Identificador del grupo OCO al que pertenece esta orden, `None` si
+        no es parte de uno.
+    side:
+        Lado de la orden tal como lo reporta el broker (``"BUY"``/``"SELL"``).
+    direction:
+        `side` traducido a la nomenclatura de posición (``"LONG"``/``"SHORT"``).
+    order_type:
+        Tipo de orden (``"MARKET"``, ``"LIMIT"``, ...).
+    event_time:
+        Instante del evento, en UTC.
+    commission_paid:
+        Comisión real cobrada en este evento, en la moneda de cotización.
+        `0.0` en eventos que no representan un fill (``NEW``/``CANCELED``).
+    """
+
+    execution_type: str
+    order_id: str
+    oco_list_id: str | None
+    side: str
+    direction: str
+    order_type: str
+    event_time: datetime
+    commission_paid: float
+
+    @property
+    def is_new_entry_signal(self) -> bool:
+        """`True` si este evento es la apertura de una orden nueva que no
+        forma parte de un OCO -- la señal de entrada de un trade.
+        """
+        return self.execution_type == "NEW" and self.oco_list_id is None
+
+    @property
+    def is_oco_leg_cancellation(self) -> bool:
+        """`True` si este evento es la cancelación automática de la pata
+        perdedora de un OCO (el TP o SL que no se ejecutó porque la otra
+        pata ya cerró la posición).
+        """
+        return self.execution_type == "CANCELED" and self.oco_list_id is not None
+
+    @property
+    def is_trade_fill(self) -> bool:
+        """`True` si este evento es un fill real (entrada o salida)."""
+        return self.execution_type == "TRADE"
+
+
 class ExecutionReportFactory:
     """Genera el mismo diccionario que envía Binance mediante el UserDataStream."""
 
@@ -233,6 +292,34 @@ class ExecutionReportFactory:
             "W": int((order.working_time or event_time).timestamp() * 1000),
             "V": "NONE",
         }
+
+    @staticmethod
+    def parse(report: dict) -> ParsedExecutionReport:
+        """El inverso de `build()`: traduce un execution report ya emitido de
+        vuelta a un `ParsedExecutionReport` tipado.
+
+        La comisión (`commission_paid`) se deriva de `n` (comisión en el
+        activo base) × `L` (precio de ejecución) -- lo que de verdad salió
+        de la caja en la moneda de cotización, igual que `_fill` la
+        descuenta del balance. Vale `0.0` en reports que no representan un
+        fill (`n` viene en `"0"` para esos, ver `build()`).
+        """
+        side = report["S"]
+        oco_list_id = str(report["g"]) if report.get("g") not in (-1, None) else None
+        try:
+            commission_paid = float(report.get("n") or 0) * float(report.get("L") or 0)
+        except (TypeError, ValueError):
+            commission_paid = 0.0
+        return ParsedExecutionReport(
+            execution_type=report["x"],
+            order_id=str(report["i"]),
+            oco_list_id=oco_list_id,
+            side=side,
+            direction="LONG" if side == "BUY" else "SHORT",
+            order_type=report["o"],
+            event_time=datetime.fromtimestamp(report["T"] / 1000, tz=timezone.utc),
+            commission_paid=commission_paid,
+        )
 
     @staticmethod
     def new(order: PaperOrder):
@@ -350,6 +437,45 @@ class PaperBroker(Broker):
 
     def get_positions(self) -> dict:
         return {p.symbol: float(p.quantity) for p in self.state.positions if not p.closed}
+
+    def mark_to_market_equity(self, symbol: str, price: float) -> float:
+        """El capital de verdad: efectivo MÁS el valor de mercado de lo que
+        sigue abierto para `symbol`, valorado a `price`.
+
+        `get_balance()["USDT"]` a secas NO es el capital: es la caja. Este
+        simulador opera al contado, así que VENDER acredita el importe en
+        USDT en el acto y COMPRAR lo debita (`_fill`). Una posición corta
+        todavía abierta deja por tanto la caja inflada con el producto de
+        una venta que aún no se ha recomprado.
+
+        Caso real que lo destapó: una corrida que terminó con UN corto
+        abierto de 0,045 BTC @ 66.699 informaba `final_capital = 12.998`
+        sobre 10.000 iniciales -- +30% y un APR del 198% con **cero
+        operaciones cerradas**. Esos 2.998 eran, exactamente, 0,045 ×
+        66.699: el importe de la venta pendiente de recomprar. Dinero que no
+        existía.
+
+        Con la posición valorada a precio de mercado, esa misma corrida da
+        ~9.997: los 10.000 menos la comisión de abrir. Que es lo correcto --
+        abrir una posición no gana ni pierde nada todavía.
+
+        `price` es el cierre de la vela actual. Solo se valoran las
+        posiciones de `symbol`: un consumidor multi-par necesita el precio
+        de cada uno y llamar esto una vez por símbolo.
+        """
+        efectivo = self._balance
+        simbolo = symbol.upper()
+        exposicion = 0.0
+        for posicion in self.state.positions:
+            if posicion.closed or posicion.symbol.upper() != simbolo:
+                continue
+            cantidad = float(posicion.quantity)
+            lado = str(getattr(posicion.side, "value", posicion.side)).upper()
+            # Un largo TIENE el activo (suma); un corto lo DEBE (resta). La
+            # caja ya lleva la pata contraria de la entrada, así que esto la
+            # compensa y deja el no realizado como única diferencia.
+            exposicion += cantidad * price if lado == "BUY" else -cantidad * price
+        return efectivo + exposicion
 
     # ── Broker ABC: órdenes ───────────────────────────────────────────────────
 
