@@ -359,3 +359,405 @@ entraban al array.
 Arreglo: `seen` se alimenta con cada id aceptado dentro del propio bucle. No se tocó el
 backend — `Strategy.logs` es un histórico append-only y que contenga el mismo aviso dos veces
 en momentos distintos es legítimo.
+
+---
+
+## Operaciones reales de una estrategia: dónde viven y por qué no se veían — 2026-07-31
+
+Síntoma reportado: `/strategy/<id>/executions` y el bloque "Recent Executions" del resumen
+mostraban datos estáticos, y el tab **Operations** del builder decía siempre
+`No closed operations yet` aunque en BD había operaciones (canceladas, de pruebas contra el
+broker con "Execute up to" + interruptor de broker real).
+
+### Qué tabla es la buena
+
+Hay TRES cosas que se llaman "trade" y no son la misma:
+
+| Modelo | Qué es | Vive mientras |
+|---|---|---|
+| `backtesting.Trade` | operación VIRTUAL de un backtest | siempre, por corrida de backtest |
+| `WorkflowRun.pending_orders/open_positions/closed_trades` | snapshot JSON del `PaperBroker` del run activo (`operations_snapshot.py`) | dura lo que dura el `active_run`; se sobreescribe entero cada vela |
+| `workflows.models.trade.Trade` + `Order` | la orden REAL que un nodo colocó | persistida, sobrevive a stop/redeploy/reinicio |
+
+La fuente para "las operaciones de esta estrategia" es la tercera. La escribe
+`nodes/execution.py::_record_entry` en el momento de COLOCAR la orden (en todos los modos,
+no solo `order_mode="independent"`), y lleva `metadata.venue` = `"real"` | `"paper"` para
+distinguir lo que salió al exchange de lo que recibió el simulador.
+
+El backtest se excluye por `workflow_run.run_mode != "backtest"`, no por heurística.
+
+### Por qué el estado se quedaba en NEW
+
+Los brokers reales no empujan cambios de estado: Bitunix no tiene stream de usuario y el
+`start_user_socket` de Binance está comentado (ver el docstring de `order_tracker.py`). El
+único que preguntaba era el worker `run_live_market_feeds`, y ese solo mira grafos en estado
+LIVE. Una orden colocada desde el builder y cancelada A MANO en el exchange se quedaba en
+`NEW` en la BD para siempre.
+
+De ahí el endpoint `POST /api/v1/workflows/strategies/<id>/trades/resync/`
+(`order_tracker.resync_strategy`), que reconcilia bajo demanda sin exigir que el grafo esté
+LIVE y recorre TODOS los runs no-backtest de la estrategia, no solo `active_run`.
+
+⚠ **No es de solo lectura.** Reutiliza `_reconcile_order`, así que una entrada que el
+exchange reporte como FILLED pasa por `handle_execution_report` y eso COLOCA el TP/SL reales,
+igual que haría el worker. Es deliberado (una posición abierta y desprotegida es peor que
+unas salidas colocadas tarde), pero significa que el botón "Re-sync broker" del frontend es
+una acción de escritura y nunca debe ponerse en un `refetchInterval`.
+
+### Trampa: a qué cuenta se le pregunta
+
+`order_tracker.real_broker_account_for_graph(graph, node=None)` resuelve, en este orden: el
+sub-nodo Broker del nodo que colocó la orden (`Trade.entry_node`) → el de cualquier On Candle
+→ `graph.data_broker_account`. El primer paso es nuevo y es el que hace funcionar el patrón
+"Execute up to" del builder, donde el broker va cableado al nodo de orden y el On Candle
+puede no tener ninguno.
+
+Un sub-nodo `paperbroker` en el nodo de entrada CORTA la búsqueda y devuelve `None`: seguir
+buscando acabaría preguntándole a Bitunix por la orden `"1"` del PaperBroker, que responde
+"no la encuentro" y `_reconcile_order` lee como LLENADA — el mismo `10002 Parameter error`
+de más arriba, pero ahora disparado desde un botón.
+
+### Lo que el snapshot en vivo sigue siendo el único en saber
+
+La ENTRADA sí se escribe en los dos modos: `_handle_entry_fill` llama a
+`position_manager.mark_entry_filled` siempre (pasa a ACTIVE con el `entry_price` real), y con
+OCO nativo además guarda `tp_price`/`sl_price` y el `oco_list_id` en metadata.
+
+La SALIDA no. En `order_mode="oco"` (el camino por defecto/legacy),
+`_handle_oco_exit_fill` resuelve el cierre dentro del estado del `PaperBroker` y **no lo
+escribe de vuelta en la fila de `Trade`**: el trade se queda en ACTIVE para siempre, con
+`exit_price`/`pnl`/`exit_time` en `null`, aunque el OCO ya cerrara. Por eso el tab Operations
+del builder conserva las dos fuentes con un selector "Broker" / "Run" en vez de sustituir una
+por la otra.
+
+Pendiente (no hecho en este cambio): que `_handle_oco_exit_fill` cierre su `Trade` como ya
+hace `_handle_independent_exit_fill` vía `position_manager.handle_exit_fill`. Cuando eso
+exista, el selector sobra y la tabla persistida pasa a ser la única fuente.
+
+---
+
+## Bitunix futuros daba por LLENADA toda orden cancelada a mano — ARREGLADO 2026-07-31
+
+Síntoma: la estrategia `test-oss` mostraba tres cortos de LTCUSDT como posición abierta
+(`Trade.status = ACTIVE`) cuando en la app de Bitunix constaban CANCELADOS y nunca se
+ejecutaron. El botón "Re-sync broker" contestaba "el broker dice lo mismo que la base de
+datos", que era falso.
+
+### Causa
+
+`BitunixBroker.get_order_status`, en el camino de futuros, no preguntaba por la orden:
+
+```python
+pendientes = self.account_data_provider.futures.pending_orders(symbol)
+sigue_viva = any(str(o.get("orderId")) == str(order_id) for o in pendientes)
+return OrderStatus.NEW if sigue_viva else OrderStatus.FILLED
+```
+
+`get_pending_orders` lista solo las órdenes VIVAS. Una orden cancelada a mano también
+desaparece de ahí, así que la inferencia "ausente ⇒ llenada" es sencillamente falsa.
+
+La cadena completa del daño:
+
+1. El worker `run_live_market_feeds` pregunta, recibe FILLED.
+2. `_reconcile_order` sintetiza un execution report → `handle_execution_report` →
+   `position_manager.mark_entry_filled` → `Order.status = FILLED`, `Trade.status = ACTIVE`.
+3. A partir de ahí la orden ya no está en `_LIVE_STATUSES`, así que **ninguna reconciliación
+   posterior vuelve a mirarla**. El estado falso queda congelado.
+
+Evidencia en BD (trades 1976/1977/1978, run 234): creados 17:20:16, 17:20:52 y 17:25:11, y
+"llenados" los tres entre 17:27:05 y 17:27:27 — 22 segundos, o sea una única pasada de
+polling, no tres fills independientes. `fill_price` coincide exacto con el precio límite de
+cada uno (45.42 / 45.39 / 45.38), que es lo que devuelve `_expected_fill_price`, no un precio
+de ejecución real. Ids de Bitunix: 2082878949264547840, 2082879103115870208,
+2082880194939265024.
+
+Descartado como causa: un error de API. `unwrap` levanta ante `code != "0"` con `data: null`,
+así que un `10004 Invalid IP` habría hecho fallar la consulta, no devolver lista vacía.
+
+### Arreglo
+
+1. `BitunixFuturesClient.order_detail(order_id)` → `GET /api/v1/futures/trade/get_order_detail`,
+   que responde por la orden concreta esté viva o cerrada. Estados: `INIT`, `NEW`,
+   `PART_FILLED`, `CANCELED`, `FILLED` (ojo: `PART_FILLED`, no `PARTIALLY_FILLED` — la
+   traducción está en `_FUTURES_STATUS`).
+2. `get_order_status` en futuros usa ese endpoint. Una orden que el exchange dice no conocer
+   devuelve **NEW, no FILLED**: la ignorancia no es un fill. Equivocarse hacia NEW cuesta otra
+   consulta; equivocarse hacia FILLED coloca un TP/SL real contra una posición inexistente.
+3. `position_manager.revert_phantom_entry_fill` — repara lo ya escrito: deshace el fill
+   (entrada a CANCELED sin `fill_price`/`filled_at`, `Trade` a CANCELLED) y cancela cualquier
+   TP/SL que se hubiera colocado apoyándose en él.
+4. `order_tracker._reverify_active_entry` — el re-sync ahora re-verifica también la entrada de
+   los trades ACTIVE, que es la única forma de que un estado falso ya congelado se pueda
+   reparar. Cuesta una llamada por trade abierto.
+5. `resync_strategy` devuelve `{"changes", "errors", "checked"}` en vez de una lista.
+   "Pregunté y no había cambios" y "no pude preguntar" ya no se ven iguales en la UI.
+
+Tests: `app/test_bitunix_order_status.py` (9, pasan).
+
+### Pendiente: el camino de SPOT tiene la misma inferencia
+
+`get_order_status` en spot sigue haciendo `if not data: return OrderStatus.FILLED`. Se dejó
+sin tocar A PROPÓSITO: no hay un endpoint de detalle de orden de spot comprobado contra la API
+real con el que sustituirla, y cambiarlo a ciegas dejaría los fills de spot sin detectar (y
+por tanto sin TP/SL). Antes de tocarlo hay que confirmar qué devuelve
+`query_matching_orders` para una orden NEW y para una CANCELED. Queda un `logger.warning` en
+ese camino para que se vea cuando ocurre.
+
+### Nota de operación: whitelist de IP
+
+Las API keys de Bitunix están restringidas por IP (`code=10004 Invalid IP` desde una máquina
+no autorizada). Si la IP del servidor que corre el backend no está en la whitelist, TODAS las
+consultas de estado fallan; `_reconcile_order` se las traga correctamente (un error de red no
+es un fill), pero entonces nada se reconcilia nunca. Con el cambio 5 de arriba eso ya se ve en
+la UI en vez de reportarse como "todo al día".
+
+---
+
+## El backtest "ganaba" dinero con 0 operaciones cerradas — ARREGLADO 2026-08-01
+
+Síntoma: una corrida termina con `0 trades`, `Win/Loss split: no trades yet`,
+`Long/Short split: no trades yet`... y sin embargo `final_capital = 12.998,46` sobre 10.000
+iniciales, `total_pnl = 2.998,46`, `total_fees = 2.998,46` (el MISMO número) y un APR del
+198,82%.
+
+### Causa 1 — el capital era la CAJA, no el patrimonio
+
+`paper_runner` hacía `stats.update_capital(broker.get_balance()["USDT"])`. Eso no es el
+capital: es el efectivo. El `PaperBroker` simula al contado, así que **vender acredita el
+importe en USDT en el acto** y comprar lo debita (`app/brokers/paper.py::_fill`). Una posición
+corta todavía abierta deja la caja inflada con el producto de una venta que aún no se ha
+recomprado — y `get_balance()` devuelve solo `{"USDT": ...}`, sin el activo debido.
+
+La corrida terminó con UN corto abierto de 0,045 BTC @ 66.699,07. Reproducido con esos
+números exactos:
+
+| | |
+|---|---|
+| caja (lo que se informaba como capital) | **12.998,46** |
+| equity real (posición valorada a mercado) | **9.997,00** |
+| P&L real | **−3,00** |
+| comisión realmente pagada | **3,00** |
+
+Los 2.998,46 de "beneficio" eran, al céntimo, `0,045 × 66.699,07`: el importe de la venta
+pendiente de recomprar. Dinero que no existía.
+
+**Arreglo:** `PaperBacktestRunner._equity(price)` = efectivo + valor de mercado de lo abierto
+(un largo SUMA `qty × precio`, un corto lo RESTA; la caja ya lleva la pata contraria de la
+entrada, así que se compensan y queda el no realizado como única diferencia). Verificado en
+ambos sentidos: abrir deja el equity en `inicial − comisión`, y un movimiento de +3.000 puntos
+da `+300` en largo y `−300` en corto sobre 0,1 BTC. Solo se valoran posiciones del par de la
+corrida; un grafo multi-par necesitaría un precio por símbolo.
+
+Esto arregla de paso `total_pnl`, `total_pnl_pct`, `apr`, la curva de equity y
+`max_drawdown`, que salían todos del mismo número inflado.
+
+**Actualización:** este cálculo ahora vive acá, en este repo, como
+`brokers/paper.py::PaperBroker.mark_to_market_equity(symbol, price)` (mismo
+cuerpo, mismo docstring) -- se extrajo de `luarix-web-server/backtesting/execution/paper_runner.py::PaperBacktestRunner._equity`,
+que ya no existe (ese runner ahora llama directo a este método). Es lógica
+de trading pura sobre el estado del `PaperBroker`, no tenía por qué vivir en
+Django. Test de regresión con estos mismos números en
+`test_paper_broker_mark_to_market_equity.py` (raíz de este repo).
+
+### Causa 2 — `total_fees` no son comisiones
+
+`app/rendering/stats.py`:
+
+```python
+total_fees = self._trade_pnl_sum - self.total_pnl   # residuo, no comisiones
+total_fees_abs = abs(total_fees)
+```
+
+Es un **residuo de cuadre** entre la suma de P&L de operaciones cerradas y la variación de
+capital. Solo coincide con las comisiones cuando no queda nada abierto. Con 0 operaciones
+cerradas, `_trade_pnl_sum = 0` y el "fee" pasa a ser la variación de capital entera — de ahí
+que `total_fees` y `total_pnl` fueran idénticos.
+
+**Arreglo:** `PaperBacktestRunner._fees_paid` acumula la comisión REAL de cada fill desde el
+execution report (`n` = comisión en activo base × `L` = precio de ejecución, que es el mismo
+`commission_quote` que el broker descuenta del balance). `app/rendering/stats.py` no se toca
+—convención del repo—; el runner usa su propio contador al persistir y al emitir por WS.
+
+### Causa 3 — "0 trades" no decía que había algo abierto
+
+`n_trades` cuenta solo operaciones CERRADAS, lo cual es correcto, pero el log final no
+mencionaba las abiertas. El resultado era indistinguible de "no pasó nada". Ahora la línea
+final dice cuántas quedaron abiertas al cerrar el período, y las comisiones pagadas.
+
+### Además: los logs de decisión ya no se recortan
+
+El tope de 2.000 entradas de `curate_and_append_logs` recortaba por orden de llegada, así que
+se comía los `if`/`weighted-score` que explican POR QUÉ la estrategia decidió. Ahora
+`ALWAYS_KEPT_NODE_TYPES` deja siempre pasar los nodos de decisión (if, weighted-score,
+numeric-threshold, structure-trend, órdenes, guardas de riesgo, stop-workflow, log/assert) y
+el tope se aplica solo a indicadores y detectores, que producen una línea por vela y por nodo.
+
+Y se añadieron plantillas de narración para `if`/`if-else` y `weighted-score`, que no tenían y
+caían al genérico truncado a 240 caracteres:
+
+```
+if -> CORTA: 15.0 greater_or_equal 50.0 -> False
+if -> PASA: 0 less_than 1.0 -> True [and] 0 less_than 1.0 -> True
+weighted-score: 35.0 puntos
+```
+
+---
+
+## Bitunix: el kline de SPOT ignora el rango — ARREGLADO 2026-08-01
+
+Síntoma al pedir cobertura de un backtest largo:
+
+> `Faltan velas de LTCUSDT 4h para el rango solicitado: hay 201 de 923 esperadas, cubriendo de
+> 2026-06-29 08:00 a 2026-08-01 16:00 UTC.`
+
+### Lo que pasa de verdad
+
+Comprobado contra la API real (el kline es público, no le afecta la whitelist de IP):
+
+| endpoint | `limit` | `startTime` | `endTime` | resultado |
+|---|---|---|---|---|
+| `openapi.bitunix.com/api/spot/v1/market/kline` | ignorado | **ignorado** | **ignorado** | SIEMPRE las mismas 201 velas más recientes |
+| `fapi.bitunix.com/api/v1/futures/market/kline` | respetado | ignorado | **respetado** | 200 velas que TERMINAN en `endTime`, más reciente primero |
+
+Las 201 velas del error son, literalmente, la única respuesta que el kline de spot sabe dar.
+Da igual lo que se le mande.
+
+El código ya tenía paginación (`PAGE_SIZE=200`, `MAX_PAGES=500`) pero avanzaba **hacia
+adelante** moviendo `startTime`, y `startTime` no lo respeta ningún kline de Bitunix: la
+primera página devolvía la ventana reciente, el cursor saltaba a su último timestamp —
+pasándose del final pedido — y el bucle terminaba con una sola página.
+
+### Arreglo
+
+1. **Se pagina hacia ATRÁS** contra el kline de **futuros**, anclando en `endTime`: cada vuelta
+   pide "las 200 anteriores a la más antigua que ya tengo". Verificado: 6 páginas → 1.200 velas
+   de 4h **sin un solo hueco**.
+2. `_to_candle` acepta las dos formas, que son distintas:
+   - spot: `{"ts": "2026-08-01T16:00:00Z", ..., "volume": "137.149"}` (ISO)
+   - futuros: `{"time": "1785585600000", ..., "baseVol": "232675.4"}` (ms **como cadena**)
+   Sin esto toda vela de futuros se descartaba en silencio (`ts_val` salía `None`).
+3. `_parse_ts` reconoce milisegundos en **cadena de dígitos**. Antes solo int/float o ISO, así
+   que `"1785585600000"` caía en la rama ISO y reventaba con `month must be in 1..12`.
+4. Eliminado `_kline_page` (la paginación de spot hacia adelante): ya no lo llamaba nadie y su
+   docstring afirmaba que `startTime` funcionaba.
+
+Resultado, con el provider real del repo:
+
+```
+LTCUSDT 4h: 1080 velas  2026-02-02 .. 2026-07-31  huecos=0
+LTCUSDT 1d:  360 velas  2025-08-06 .. 2026-07-31  huecos=0
+BTCUSDT 4h: 1080 velas  2026-02-02 .. 2026-07-31  huecos=0
+```
+
+### ⚠ Son precios de FUTUROS perpetuos
+
+Es la única fuente de Bitunix con histórico paginable. Para el mismo par se mueven casi igual
+que el spot, pero no son idénticos (base, funding). Para una estrategia que opera futuros en
+Bitunix —el caso de este usuario— es además la fuente correcta. Si algún día su spot admite
+rangos, el sitio donde volver está marcado en `FUTURES_KLINE_URL`.
+
+### Aparte: la cuenta de datos del backtest está fijada a PAPER
+
+`hooks/useBacktestRun.ts` manda siempre `data_source_account: ensurePaperBrokerAccount().id`.
+No hay selector en el formulario. Con PAPER, `compile_strategy` no puede descargar nada
+("no hay un broker real conectado que pueda completarlas") y solo sirve lo ya cacheado. Hoy la
+única vía para que descargue es poner un sub-nodo Broker real en el grafo (On Candle y/o
+Get Candles). Un selector de fuente de datos en el formulario de lanzamiento sería lo natural
+— pendiente, no hecho.
+
+---
+
+## "Faltan velas: hay N de N+1 esperadas" — el tope pedía el futuro (2026-08-01)
+
+Síntoma: un backtest de BTCUSDT 4h con fuente Bitunix se queda largo rato en "Verificando
+velas BTCUSDT 4h (bitunix)" y acaba con:
+
+> `hay 1291 de 1292 esperadas, cubriendo de 2025-12-29 12:00 a 2026-08-01 12:00 UTC`
+
+**Una sola vela**, la del final. No es la paginación de futuros: esa funcionó — dejó
+`bitunix_btcusdt` 4h con 19.613 velas hasta 2026-08-01, por delante de las 19.583 de
+`binance_btcusdt` (que se quedaba en 2026-07-27). Comprobado después: cero huecos en todo el
+rango.
+
+### Causa
+
+`last_closed_period_end(tf, now)` devuelve el INSTANTE en que cerró el último período. Para
+velas de 4h a las 14:44, eso son las 12:00 — que es, exactamente, el `open_time` de la vela
+**que se está formando ahora mismo** (12:00-16:00).
+
+`compile_strategy` usa ese valor como tope INCLUSIVO de un rango que se compara contra
+`open_time`, así que exigía esa vela. Nadie la tiene: no ha cerrado.
+
+```
+ahora                     2026-08-01 14:44
+last_closed_period_end    2026-08-01 12:00   <- open de la vela EN CURSO
+last_closed_candle_open   2026-08-01 08:00   <- última CERRADA (cerró a las 12:00)
+```
+
+Con el tope viejo se esperaba una vela más de las que puede haber; de ahí el "N de N+1"
+sistemático. Y no era determinista en apariencia: si el exchange ya había publicado la vela en
+curso (Bitunix lo hace, con valores parciales), la cuenta cuadraba y el backtest arrancaba...
+sobre una vela incompleta.
+
+### Arreglo
+
+`marketdata/coverage.py::last_closed_candle_open(timeframe, now)` — un período entero antes,
+con retroceso por calendario para "1M". `PaperBacktestRunner` lo usa para `run_end`.
+
+Resuelve las dos cosas a la vez: deja de pedir una vela inexistente, y deja de incluir la vela
+en curso (parcial) en el backtest.
+
+`last_closed_period_end` NO cambia — su semántica como "instante de cierre" es correcta y sus
+tests siguen valiendo. Solo tenía un llamador en producción, que era el que la usaba para algo
+que no era.
+
+Tests: `marketdata/tests/test_coverage.py::LastClosedCandleOpenTests` (6), incluidos el borde
+exacto y el cruce de año en mensual. Sin correr en esta máquina.
+
+---
+
+## El backtest se acota a los datos que existen, no al reloj (2026-08-01)
+
+Después de arreglar `last_closed_candle_open` (§ anterior), el 4h pasó pero el 1d seguía
+fallando con `hay 231 de 232 esperadas`. Comprobado contra la BD: **cero huecos** en el rango, y
+la vela "que faltaba" sí estaba... al mirarla después. Era una carrera: en el instante del
+chequeo, el proveedor todavía no había publicado la última vela.
+
+Ese patrón se repite por motivos que NO son un error:
+
+- el exchange acaba de cerrar la vela y tarda en publicarla;
+- su histórico llega hasta cierta fecha (todos los pares salvo BTCUSDT se cortan antes);
+- la descarga trajo hasta donde pudo.
+
+Y el usuario no puede cambiar la fecha tope: se calcula sola desde el reloj.
+
+### Criterio nuevo
+
+**Un hueco EN MEDIO invalida la corrida; que la serie TERMINE antes, no.** Lo primero deja a
+los indicadores calculando sobre agujeros; lo segundo solo significa que el backtest acaba
+antes.
+
+- `marketdata/coverage.py::last_cached_candle_open(provider, symbol, timeframe, upto)` — la
+  vela más reciente que ya está en la base.
+- `compile_strategy`: si el rango no llega hasta `end` pero SÍ está completo hasta la última
+  vela real, se acepta y se anota el recorte. `CompileResult.effective_end` es el más
+  restrictivo de todos los needs (si uno llega a julio y otro a mayo, la corrida termina en
+  mayo — pasada esa fecha el segundo no tendría datos).
+- `PaperBacktestRunner` termina su bucle en `effective_end` y lo DICE en el log
+  ("Datos disponibles hasta X, el reloj daba Y").
+
+El recorte se intenta **antes** de exigir un broker que descargue, así que "Only cached candles
+(no download)" ahora corre sobre el rango que haya en vez de rechazarse de plano. Era
+literalmente lo que pedía el usuario.
+
+### Verificado contra la BD real
+
+```
+tope del reloj  2026-08-01: hay 232 de 233 -> FALLA (así fallaba)
+recortado a la última real 2026-07-31: hay 232 de 232 -> PASA
+
+hueco EN MEDIO (rango que empieza antes del histórico):
+   hay 19.613 de 20.998 -> sigue FALLANDO, correcto
+```
+
+El recorte no tapa agujeros reales: solo deja de exigir el futuro.
