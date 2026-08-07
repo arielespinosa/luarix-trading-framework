@@ -197,6 +197,8 @@ class ParsedExecutionReport:
     ----------
     execution_type:
         Tipo de evento (``"NEW"``, ``"TRADE"``, ``"CANCELED"``, ...).
+    symbol:
+        El par operado (`s` del wire format).
     order_id:
         Identificador de la orden en el broker (simulado o real).
     oco_list_id:
@@ -213,9 +215,16 @@ class ParsedExecutionReport:
     commission_paid:
         Comisión real cobrada en este evento, en la moneda de cotización.
         `0.0` en eventos que no representan un fill (``NEW``/``CANCELED``).
+    fill_price:
+        Precio de ejecución de este evento (`L`, "last price" del wire
+        format). `0.0` en eventos que no representan un fill.
+    quantity:
+        Cantidad ejecutada acumulada de la orden (`z`, "cumulative filled
+        quantity"). `0.0` en eventos que no representan un fill.
     """
 
     execution_type: str
+    symbol: str
     order_id: str
     oco_list_id: str | None
     side: str
@@ -223,6 +232,8 @@ class ParsedExecutionReport:
     order_type: str
     event_time: datetime
     commission_paid: float
+    fill_price: float
+    quantity: float
 
     @property
     def is_new_entry_signal(self) -> bool:
@@ -307,11 +318,20 @@ class ExecutionReportFactory:
         side = report["S"]
         oco_list_id = str(report["g"]) if report.get("g") not in (-1, None) else None
         try:
-            commission_paid = float(report.get("n") or 0) * float(report.get("L") or 0)
+            fill_price = float(report.get("L") or 0)
+        except (TypeError, ValueError):
+            fill_price = 0.0
+        try:
+            quantity = float(report.get("z") or 0)
+        except (TypeError, ValueError):
+            quantity = 0.0
+        try:
+            commission_paid = float(report.get("n") or 0) * fill_price
         except (TypeError, ValueError):
             commission_paid = 0.0
         return ParsedExecutionReport(
             execution_type=report["x"],
+            symbol=report["s"],
             order_id=str(report["i"]),
             oco_list_id=oco_list_id,
             side=side,
@@ -319,6 +339,8 @@ class ExecutionReportFactory:
             order_type=report["o"],
             event_time=datetime.fromtimestamp(report["T"] / 1000, tz=timezone.utc),
             commission_paid=commission_paid,
+            fill_price=fill_price,
+            quantity=quantity,
         )
 
     @staticmethod
@@ -494,6 +516,17 @@ class PaperBroker(Broker):
             stop_price = Decimal(str(order.stop_price)) if order.stop_price is not None else None
         else:
             order_type = OrderType.LIMIT
+            if price is None:
+                # Una orden MARKET llega aca sin `price` (se trata como LIMIT
+                # interno, ver el comentario de arriba) -- `_filled()` hace
+                # `float(order.price)` sin resguardo para esta rama, asi que
+                # dejarlo en `None` revienta con TypeError en el primer
+                # `on_candle()` que la intente emparejar. `_last_close` es el
+                # cierre de la vela que se esta procesando AHORA MISMO (se
+                # setea al principio de `on_candle`, antes de la cola de
+                # matching) -- ejecutarla "a mercado" contra ese precio es
+                # exactamente lo que el nombre promete.
+                price = Decimal(str(self._last_close))
 
         paper_order = PaperOrder(
             symbol=order.symbol,
