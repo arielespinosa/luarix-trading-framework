@@ -87,6 +87,24 @@ class ExecutionReportFactoryParseTests(unittest.TestCase):
 
         self.assertEqual(parsed.commission_paid, 0.0)
 
+    def test_fill_carries_the_real_fill_price_and_quantity(self):
+        order = _order(fill_price=Decimal("66699"), executed_qty=Decimal("0.045"), status=OrderStatus.FILLED)
+        report = ExecutionReportFactory.fill(order)
+        parsed = ExecutionReportFactory.parse(report)
+
+        self.assertAlmostEqual(parsed.fill_price, 66699.0, places=4)
+        self.assertAlmostEqual(parsed.quantity, 0.045, places=8)
+
+    def test_new_order_has_zero_fill_price_and_quantity(self):
+        """Un report `NEW` todavía no ejecutó nada -- `L`/`z` vienen en
+        `"0"` (ver `build()`), y `parse()` no debe inventar un fill donde
+        no lo hay."""
+        report = ExecutionReportFactory.new(_order())
+        parsed = ExecutionReportFactory.parse(report)
+
+        self.assertEqual(parsed.fill_price, 0.0)
+        self.assertEqual(parsed.quantity, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -761,3 +761,40 @@ hueco EN MEDIO (rango que empieza antes del histórico):
 ```
 
 El recorte no tapa agujeros reales: solo deja de exigir el futuro.
+
+---
+
+## `PaperBroker.place_order` reventaba CUALQUIER orden MARKET al primer `on_candle` (2026-08-07)
+
+Descubierto verificando, con un `PaperBroker` real (no un doble de test), el trabajo de OCO/
+stop-loss/take-profit de `luarix-orchestator` (`workflow/backtesting/position_tracking.py`) --
+pero el bug es previo a esa sesión y afecta a CUALQUIER orden de mercado, no solo a las nuevas.
+
+`place_order()` (linea ~507) calculaba `price = Decimal(str(order.price)) if order.price else
+None`. Para una orden MARKET, `order.price` es `None` (nunca se pasa un precio) -- y el
+comentario ya existente en el propio método decía explícitamente que MARKET "también terminaba
+como LIMIT interno" (comportamiento pre-existente). El problema: `_filled()` (el matching de
+`on_candle()`) hace `float(order.price)` SIN resguardo para esa rama --
+
+```python
+if order.side == OrderSide.BUY:
+    return candle.low <= float(order.price)   # float(None) -> TypeError
+return candle.high >= float(order.price)
+```
+
+Reproducido con un `PaperBroker` real: `place_order` con una orden MARKET, seguido de un
+`on_candle()` -- revienta con `TypeError: float() argument must be a string or a real number,
+not 'NoneType'` en la primerísima vela que intenta emparejarla. Nunca se había ejercitado esta
+ruta con un broker real de punta a punta (los tests anteriores de `PlaceMarketOrderAction`
+usaban gateways falsos que no pasan por `_filled()`).
+
+**Fix** (`brokers/paper.py::place_order`, rama `else` que arma `order_type = OrderType.LIMIT`):
+si `price` sigue siendo `None` ahí, se rellena con `self._last_close` -- el cierre de la vela
+que `on_candle()` está procesando AHORA MISMO (se setea al principio de `on_candle`, antes de la
+cola de matching), que es exactamente lo que "ejecutar a mercado" significa. No toca la rama
+`STOP_LOSS_LIMIT`: esa usa `order.stop_price` para matching y fill (`_filled`/`_fill`), nunca
+`order.price`, así que dejarlo en `None` ahí sigue siendo inofensivo.
+
+Verificado con un `PaperBroker` real (shim `app.*`, ver la nota de estado en
+`luarix-orchestator/workflow/adapters/trading_framework_market_data_adapter.py`): orden MARKET
+BUY seguida de `on_candle()` ya no revienta y llena al `close` de esa vela.
