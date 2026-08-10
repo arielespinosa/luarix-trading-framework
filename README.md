@@ -12,6 +12,23 @@ revés — ellos lo consumen a él. Su hermano
 (indicadores y Smart Money Concepts sobre DataFrames), y este paquete
 deliberadamente **no** depende de aquel.
 
+## Quién lo usa
+
+```
+  luarix-web-server  ──gRPC──▶  luarix-orchestator
+                                        │
+                                ┌───────┴────────┐
+                                ▼                ▼
+                        ESTE REPO          pandas-luarix
+                     (brokers, órdenes,    (indicadores, SMC)
+                      velas, PaperBroker)
+```
+
+`luarix-orchestator` monta un `Broker` de aquí (real o `PaperBroker`) cuando
+ejecuta un grafo con nodos de orden, posiciones o velas. Este repo **no**
+conoce a ninguno de sus consumidores, y tampoco a `pandas-luarix`: la flecha
+va siempre hacia acá.
+
 ## Estructura
 
 ```
