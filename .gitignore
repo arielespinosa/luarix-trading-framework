@@ -1,7 +1,11 @@
 env/
 .env
-venv
+venv/
+.venv/
 logs/
-__pycache__
+__pycache__/
+*.pyc
 *.egg-info/
-docs-site/site/
+build/
+dist/
+.pytest_cache/
