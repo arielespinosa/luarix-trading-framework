@@ -798,3 +798,62 @@ cola de matching), que es exactamente lo que "ejecutar a mercado" significa. No 
 Verificado con un `PaperBroker` real (shim `app.*`, ver la nota de estado en
 `luarix-orchestator/workflow/adapters/trading_framework_market_data_adapter.py`): orden MARKET
 BUY seguida de `on_candle()` ya no revienta y llena al `close` de esa vela.
+
+## El paquete no importaba en absoluto: `app/` era bytecode huérfano -- ARREGLADO 2026-08-10
+
+Encontrado al empezar la limpieza de la rama `ossuan_cleaning`. Los 53
+imports internos de `brokers/` y `core/` seguían apuntando a `app.*`
+(`from app.brokers.base import Broker`), pero `app/` **ya no contenía
+ningún `.py`**: 47 archivos, todos `.pyc` dentro de `__pycache__`, sobras
+de un checkout anterior al aplanado del árbol. Lo mismo pasaba con
+`backtesting/`, `pandas_luarix/` y `luarix_rest_api/` -- cero fuentes,
+solo bytecode.
+
+Por eso `git status` daba limpio y el problema era invisible:
+`__pycache__` está en `.gitignore`, y una carpeta que solo contiene
+archivos ignorados no aparece como untracked. Ninguna de esas 4 carpetas
+estaba en `git ls-tree HEAD`.
+
+**Consecuencia**: `import brokers.paper` reventaba con
+`ModuleNotFoundError: No module named 'app.brokers.base'`. El paquete
+estaba roto en HEAD y nadie lo notaba porque el único consumidor
+(`luarix-orchestator`) protege esos imports con
+`pytest.importorskip("brokers.paper")` -- sus tests contra el `PaperBroker`
+real se estaban SALTEANDO en silencio, no pasando.
+
+**Arreglo**: borradas las 4 carpetas fantasma; los 53 `from app.` →
+`from luarix_trading.`; verificado importando los 28 módulos del paquete
+uno por uno (cero rotos) y los 39 tests en verde.
+
+## Por qué el paquete es `luarix_trading.*` y no `brokers`/`core` planos (2026-08-10)
+
+Instalar `brokers` y `core` como paquetes top-level en `site-packages` es
+pedir una colisión de nombres: cualquier otra librería que se llame igual
+gana o pierde según el orden de `sys.path`. Es exactamente el bug que ya
+mordió a `luarix-orchestator`, donde una carpeta `grpc/` en la raíz del
+repo tapaba a la librería `grpcio` instalada (ver `docs/plans/bugs.md` de
+ese repo). Decidido con el usuario: un único paquete raíz
+`luarix_trading/`, con `brokers/` y `core/` como subpaquetes.
+
+**Los consumidores tienen que actualizar sus imports** --
+`luarix-orchestator` usa 6 (`brokers.paper`, `core.models.orders`,
+`core.models.signals`, y `app.rendering.stats`).
+
+## `Trend` se define en `core/models/market.py`, ya no se importa (2026-08-10)
+
+`core/models/market.py` importaba `Trend` de `tradingview/types.py`, el
+port del indicador SMC de LuxAlgo. Era la ÚNICA dependencia de `brokers/`+
+`core/` hacia cualquier otra carpeta del repo: arrastraba 362 líneas de
+estructuras SMC por un enum de dos valores. Como `tradingview/` es lógica
+de indicadores (territorio de `pandas-luarix`, no de un paquete de
+brokers), se eliminó del repo y `Trend` se define local, con los mismos
+valores (-1/1) para no romper nada ya serializado.
+
+## `rendering/stats.py` → `core/stats.py` (2026-08-10)
+
+462 líneas de stdlib puro (`TradeRecord`, `BacktestStats`) que no
+renderizan nada: son estadísticas de trades cerrados. Estaban bajo
+`rendering/` por accidente histórico. Se movieron a `core/stats.py` y el
+resto de `rendering/` se borró. `luarix-orchestator` las importa en
+`workflow/backtesting/backtest_runner.py` -- ese import hay que
+actualizarlo (`app.rendering.stats` → `luarix_trading.core.stats`).

@@ -3,22 +3,37 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "nexora-app"
+name = "luarix-trading-framework"
 version = "0.1.0"
-description = "Nexora hand-rolled trading framework: brokers, indicators wrapper, tradingview SMC port, strategy conditions, rendering utilities."
+description = "Conectores de broker (Binance, Bitunix, MT5) detras de una interfaz unica, el PaperBroker de simulacion que implementa el mismo contrato, y los modelos de dominio que ambos intercambian."
+readme = "README.md"
 requires-python = ">=3.11"
+# Solo pandas: es lo unico que necesitan `core.models` y
+# `brokers.paper.PaperBroker` (la ruta que consumen luarix-orchestator y
+# luarix-web-server). Cada broker REAL arrastra su propio SDK, y ninguno es
+# obligatorio -- ver los extras de abajo.
 dependencies = [
-    "pandas>=3.0",
-    "numpy>=2.4",
-    "pandas_ta_classic>=0.5.44",
-    "pandas_luarix",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+binance = ["python-binance>=1.0.36"]
+bitunix = ["bitunix>=0.1.2", "requests>=2.31"]
+yahoo = ["yfinance>=1.4.1"]
+# MetaTrader5 solo publica ruedas para Windows -- por eso vive en su propio
+# extra y nunca en `all`, que debe poder instalarse en Linux (CI, Docker).
+mt5 = ["MetaTrader5>=5.0.45"]
+all = [
     "python-binance>=1.0.36",
     "bitunix>=0.1.2",
+    "requests>=2.31",
     "yfinance>=1.4.1",
-    "lightweight-charts>=2.1",
-    "matplotlib>=3.10",
 ]
+test = ["pytest>=8.0"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["app*"]
+include = ["luarix_trading*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
