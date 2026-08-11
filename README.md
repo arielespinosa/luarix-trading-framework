@@ -73,18 +73,88 @@ para Windows, y `all` tiene que poder instalarse en Linux (CI, Docker).
 ## Uso
 
 ```python
-from luarix_trading.brokers.paper import PaperBroker
-from luarix_trading.core.models.orders import OrderRequest
-from luarix_trading.core.models.signals import Side
+from luarix_trading.brokers.factory import AvailableBrokers, BrokerFactory
+from luarix_trading.brokers.credentials import BrokerCredentials
 
-broker = PaperBroker(initial_balance=10_000)
+broker = BrokerFactory.get_broker(
+    AvailableBrokers.BITUNIX,
+    credentials=BrokerCredentials(api_key="...", api_secret="..."),
+)
 ```
 
-Cambiar `PaperBroker` por `BinanceBroker` no cambia nada más del código que
-lo rodea: ambos implementan `brokers.base.Broker`.
+Sin `credentials`, se leen del entorno o del `.env` (`BITUNIX_API_KEY`,
+`BINANCE_API_KEY`...). Eso es para pruebas locales; en producción las pasa
+el backend, una por usuario. Ver `.env.example`.
+
+Cambiar `BITUNIX` por `BINANCE` o por `PAPER` no cambia nada más del código
+que lo rodea: los tres implementan `brokers.base.Broker`.
+
+### Lo que sabe hacer un `Broker`
+
+Todo acepta `market="spot"` o `market="futures"`.
+
+```python
+broker.get_last_candle("BTCUSDT", "1h", market="futures")
+broker.get_candles("BTCUSDT", "1h", limit=500, market="futures")
+broker.get_historical_candles("BTCUSDT", "4h", start=..., end=...)
+broker.get_ticker("BTCUSDT", market="futures")
+broker.get_order_book("BTCUSDT", limit=20)
+
+broker.get_balance(market="futures")                  # todos los activos
+broker.get_balance(market="futures", asset="USDT")    # uno solo
+broker.get_positions(market="futures")                # -> list[BrokerPosition]
+
+broker.get_open_orders(market="futures")              # -> list[OrderInfo]
+broker.get_order("BTCUSDT", order_id, market="futures")
+broker.get_order_status("BTCUSDT", order_id, market="futures")
+
+broker.place_order(OrderRequest(...))
+broker.update_order("BTCUSDT", order_id, price=..., quantity=...)
+broker.cancel_order("BTCUSDT", order_id, market="futures")
+broker.cancel_open_orders(market="futures", symbol="BTCUSDT")
+
+broker.set_leverage("BTCUSDT", 5)
+```
+
+`get_positions` y `get_open_orders` devuelven tipos **normalizados**
+(`BrokerPosition`, `OrderInfo`): los dos exchanges llaman distinto a los
+mismos campos, y Binance además firma la cantidad de una posición mientras
+Bitunix no. El diccionario original del exchange se conserva entero en
+`.raw`.
+
+Lo que un broker no sabe hacer **levanta**, nunca devuelve vacío: una lista
+vacía se leería como "no tienes posiciones", que es justo la conclusión
+equivocada.
+
+## Probarlo
+
+`notebooks/` tiene un cuaderno por bloque de operaciones — credenciales,
+velas, saldo y posiciones, órdenes. Empieza por
+`00_setup_y_credenciales.ipynb`, que distingue "no hay conexión" de "las
+credenciales o la whitelist de IP están mal".
+
+⚠ **Bitunix no tiene testnet**: lo que se coloque con esas claves es dinero
+real. Binance sí, con claves distintas (`BINANCE_TEST_API_KEY`).
 
 ## Tests
 
 ```bash
 pytest
 ```
+
+`tests/test_broker_contract.py` es el que importa: comprueba con clientes
+falsos que Binance y Bitunix responden **lo mismo** a las mismas preguntas,
+en spot y en futuros. Los dobles usan las respuestas reales de cada API,
+nombres de campo incluidos, que es donde estaban los bugs.
+
+## Estado y limitaciones conocidas
+
+`docs/plans/bugs.md` lleva el registro. Lo que hay que saber antes de operar:
+
+- El camino de **Binance futuros** está implementado pero **no validado
+  contra la API real** (restricción geográfica en la cuenta disponible).
+- Las API keys de **Bitunix están restringidas por IP**. Si la IP no está en
+  la whitelist, toda llamada firmada falla con `10004 Invalid IP` — los
+  klines siguen funcionando porque son públicos.
+- **Editar una orden en spot cambia su `order_id`** (no hay enmienda nativa:
+  es cancelar y recolocar, y no es atómico). En futuros sí la hay.
