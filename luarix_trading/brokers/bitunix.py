@@ -6,13 +6,28 @@ from luarix_trading.brokers.account_data.bitunix import BitunixAccountDataProvid
 from luarix_trading.brokers.base import Broker
 from luarix_trading.brokers.bitunix_response import BitunixApiError, unwrap
 from luarix_trading.brokers.market_data.bitunix import BitunixMarketDataProvider
-from luarix_trading.core.models.orders import Fill, OrderAck, OrderRequest, OrderStatus, OrderType
+from luarix_trading.core.models.brokers import BrokerPosition
+from luarix_trading.core.models.orders import (
+    Fill, OrderAck, OrderInfo, OrderRequest, OrderStatus, OrderType,
+)
 from luarix_trading.core.models.signals import Side
 
 logger = logging.getLogger(__name__)
 
 
 class BitunixBroker(Broker):
+    """Bitunix: spot y futuros perpetuos USDT-M.
+
+    Dos APIs distintas en dos hosts distintos. El paquete `bitunix` de PyPI
+    solo cubre el spot (`/api/spot/v1/...`); los futuros van por
+    `BitunixFuturesClient`, escrito en este repo. De ahí que casi todo lleve
+    un `market="spot"|"futures"`: no hay un endpoint común al que llamar.
+
+    Bitunix NO tiene testnet. `BrokerFactory` ignora el parámetro `testnet`
+    para este broker en vez de buscar unas credenciales de prueba que no
+    pueden existir.
+    """
+
     # Bitunix NO tiene OCO: `place_oco_order` levanta NotImplementedError más
     # abajo (su API no expone el endpoint, y el paquete `bitunix` de PyPI es
     # solo spot). Con `supports_oco = False` el motor deja de intentarlo y
@@ -29,6 +44,7 @@ class BitunixBroker(Broker):
     # y reventaba con TypeError en la primera cancelación real).
     supports_independent_orders = True
     supports_oco = False
+    supports_futures = True
 
     def __init__(
         self,
@@ -48,19 +64,66 @@ class BitunixBroker(Broker):
     def connect(self) -> None:
         pass
 
-    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
-        return self.market_data_provider.get_order_book(symbol, limit)
+    # ─────────────────────────────────────────────
+    # Market data
+    # ─────────────────────────────────────────────
 
-    def get_balance(self, market: str = "spot") -> dict[str, float]:
-        return self.account_data_provider.get_balance(market)
+    def get_order_book(self, symbol: str, limit: int = 20, market: str = "spot") -> dict:
+        return self.market_data_provider.get_order_book(symbol, limit, market=market)
 
-    def get_ticker(self, symbol: str) -> float:
-        return self.market_data_provider.get_last_price(symbol)
+    def get_ticker(self, symbol: str, market: str = "spot") -> float:
+        return self.market_data_provider.get_last_price(symbol, market=market)
+
+    def list_active(self) -> list:
+        """Los pares operables en SPOT.
+
+        Antes devolvía `[]` fijo, que se lee como "este broker no opera
+        nada". El paquete de PyPI sí tiene el endpoint
+        (`get_trading_pairs`), simplemente no se llamaba."""
+        data = unwrap(self.client.get_trading_pairs(), "la consulta de pares operables", on_null=[])
+        pares = []
+        for item in data or []:
+            if isinstance(item, dict):
+                simbolo = item.get("symbol") or item.get("pair")
+                if simbolo:
+                    pares.append(str(simbolo))
+            elif item:
+                pares.append(str(item))
+        return pares
+
+    # ─────────────────────────────────────────────
+    # Account data
+    # ─────────────────────────────────────────────
+
+    def get_balance(self, market: str = "spot", asset: str | None = None) -> dict[str, float]:
+        return self.account_data_provider.get_balance(market, asset)
+
+    def get_positions(self, market: str = "spot", symbol: str | None = None) -> list[BrokerPosition]:
+        """Posiciones abiertas.
+
+        Antes devolvía `{}` FIJO: este broker afirmaba no tener ninguna
+        posición abierta pasara lo que pasara, aunque la constante del
+        endpoint (`PENDING_POSITIONS`) llevara tiempo declarada y sin usar.
+        """
+        crudas = self.account_data_provider.get_positions(market, symbol)
+        if market == "futures":
+            posiciones = [BrokerPosition.from_bitunix_futures(p) for p in crudas]
+        else:
+            posiciones = [BrokerPosition.from_spot_balance(p["asset"], float(p["free"])) for p in crudas]
+        return [p for p in posiciones if p.quantity > 0]
+
+    def _to_order_info(self, raw: dict, market: str) -> OrderInfo:
+        return OrderInfo.from_bitunix(raw, market)
+
+    # ─────────────────────────────────────────────
+    # Order execution
+    # ─────────────────────────────────────────────
 
     _SIDE_MAP = {Side.BUY: 1, Side.SELL: 2}
     _TYPE_MAP = {OrderType.MARKET: 1, OrderType.LIMIT: 2}
 
     def place_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        self._validate_pre_trade()
         if order.market == "futures":
             return self._place_futures_order(order)
 
@@ -82,6 +145,19 @@ class BitunixBroker(Broker):
             raise BitunixApiError(f"Bitunix aceptó la orden pero no devolvió `orderId`: {data!r}")
         return self._ack(order_id, order, data), []
 
+    def _validate_pre_trade(self) -> None:
+        """El mismo candado doble que Binance: para operar en real hacen
+        falta `trading_mode="live"` Y `allow_live_trading=True`.
+
+        Faltaba por completo en este broker -- o sea que la protección
+        contra ejecutar con dinero real por un error de configuración
+        existía solo en Binance, mientras que Bitunix (el único de los dos
+        con el que el usuario opera de verdad) colocaba siempre."""
+        if self.trading_mode == "live" and not self.allow_live_trading:
+            raise RuntimeError(
+                "Live trading is blocked. Set ALLOW_LIVE_TRADING=true to enable."
+            )
+
     @staticmethod
     def _ack(order_id: str, order: OrderRequest, raw: dict) -> OrderAck:
         """`OrderAck` con los campos que la clase REALMENTE tiene.
@@ -93,8 +169,7 @@ class BitunixBroker(Broker):
         `TypeError: unexpected keyword argument 'order_id'` en cuanto se
         llamaba de verdad -- y como nadie lo llamaba (el motor colocaba
         siempre contra el PaperBroker), el bug llevaba ahí desde que se
-        escribió. Está anotado en el comentario de cabecera de la clase para
-        `cancel_order`/`update_order`, que siguen igual."""
+        escribió."""
         return OrderAck(
             exchange_order_id=order_id,
             client_order_id=order.client_order_id,
@@ -158,7 +233,7 @@ class BitunixBroker(Broker):
         )
 
     #-- Los estados que Bitunix devuelve en `get_order_detail`, traducidos a
-    #-- los nuestros (que son los de Binance, ver `app/core/models/orders.py`).
+    #-- los nuestros (que son los de Binance, ver `core/models/orders.py`).
     #-- `PART_FILLED` es el mismo concepto que `PARTIALLY_FILLED` con otro
     #-- nombre; `INIT` ("en preparación") todavía no llegó al libro, así que
     #-- para el motor es indistinguible de NEW: sigue viva y no llenó.
@@ -176,9 +251,9 @@ class BitunixBroker(Broker):
     def get_order_status(self, symbol: str, order_id: str, market: str = "spot") -> OrderStatus:
         """El estado real de una orden en el exchange.
 
-        Lo necesita `workflows/execution/order_tracker.py`: Bitunix no tiene
-        stream de datos de usuario, así que la única forma de saber qué pasó
-        con una entrada es preguntarlo.
+        Lo necesita el tracker de órdenes: Bitunix no tiene stream de datos
+        de usuario, así que la única forma de saber qué pasó con una entrada
+        es preguntarlo.
 
         En futuros se pregunta por `get_order_detail`, que responde por la
         orden concreta esté viva o cerrada. ANTES se miraba la lista de
@@ -195,7 +270,12 @@ class BitunixBroker(Broker):
         ignorancia no es un fill. El coste de equivocarse hacia NEW es que el
         tracker vuelve a preguntar en la siguiente pasada; el de equivocarse
         hacia FILLED es colocar un TP/SL real contra una posición inexistente
-        (el `10002 Parameter error` que ya está documentado)."""
+        (el `10002 Parameter error` que ya está documentado).
+
+        En SPOT delega en `get_order()`, que combina ejecuciones y pendientes
+        y LEVANTA si la orden no aparece en ninguno de los dos sitios --
+        antes ese caso se traducía a FILLED, con el mismo riesgo.
+        """
         if market == "futures":
             detalle = self.account_data_provider.futures.order_detail(order_id)
             crudo = str(detalle.get("status") or "").upper()
@@ -209,56 +289,110 @@ class BitunixBroker(Broker):
             )
             return OrderStatus.NEW
 
-        raw = self.client.query_matching_orders(order_id=order_id, symbol=symbol)
-        # `on_null={}`: "no encontré esa orden" es una respuesta legítima. Un
-        # RECHAZO (code de error) sí levanta.
-        data = unwrap(raw, "la consulta del estado de la orden", on_null={})
-        if not data:
-            # ⚠ MISMA INFERENCIA FALSA que se acaba de quitar de futuros: "no
-            # la encuentro" NO es "llenó". Se deja como estaba a propósito, sin
-            # verificar: a diferencia de futuros, no hay aquí un endpoint de
-            # detalle de orden comprobado contra la API real con el que
-            # sustituirla, y cambiarla a ciegas a NEW dejaría los fills de spot
-            # sin detectar nunca (y por tanto sin TP/SL). Anotado en
-            # `docs/plans/bugs.md` como pendiente: hace falta confirmar qué
-            # devuelve `query_matching_orders` para una orden NEW y para una
-            # CANCELED antes de tocarlo. Si usas Bitunix SPOT, este camino
-            # puede marcar como llenada una orden que cancelaste a mano.
-            logger.warning(
-                "Bitunix spot no devolvió datos para la orden %s (%s) -- se asume LLENADA por la vía "
-                "antigua. Ver docs/plans/bugs.md: esta inferencia no es fiable.",
-                order_id, symbol,
+        return self.get_order(symbol, order_id, market).status
+
+    def update_order(
+        self,
+        symbol: str,
+        order_id: str,
+        *,
+        price: float | None = None,
+        quantity: float | None = None,
+        stop_price: float | None = None,
+        tp_price: float | None = None,
+        sl_price: float | None = None,
+        market: str = "spot",
+    ) -> OrderAck:
+        """Modifica una orden pendiente.
+
+        En FUTUROS hay enmienda nativa (`/futures/trade/modify_order`): la
+        orden nunca deja de existir y conserva su `orderId`. Bitunix exige
+        mandar `qty` y `price` aunque solo se toque uno, así que se lee
+        antes la orden y se rellena lo que el llamador no pasó -- si no, un
+        "sube el precio" borraría la cantidad.
+
+        En SPOT no existe enmienda: la única vía es CANCELAR y volver a
+        colocar, lo que produce un `exchange_order_id` NUEVO y deja un hueco
+        sin protección entre las dos llamadas. El `OrderAck` devuelto lleva
+        el id nuevo; quien tuviera guardado el viejo tiene que releerlo.
+
+        Antes este método no modificaba nada: consultaba el estado de la
+        orden y devolvía un ack, ignorando por completo cualquier valor
+        nuevo (que además ni siquiera podía recibir -- su firma era
+        `(symbol, order_id)`).
+        """
+        if stop_price is not None and sl_price is None:
+            # En Bitunix el stop no es una orden aparte: es un nivel adjunto.
+            # Se acepta el nombre genérico del contrato y se traduce, en vez
+            # de ignorarlo en silencio.
+            sl_price = stop_price
+
+        if market == "futures":
+            actual = self.get_order(symbol, order_id, market)
+            data = self.account_data_provider.futures.modify_order(
+                order_id,
+                quantity=quantity if quantity is not None else actual.quantity,
+                price=price if price is not None else actual.price,
+                tp_price=tp_price if tp_price is not None else actual.tp_price,
+                sl_price=sl_price if sl_price is not None else actual.sl_price,
             )
-            return OrderStatus.FILLED
-        try:
-            return OrderStatus(str(data.get("status", "NEW")).upper())
-        except ValueError:
-            # Un estado que no está en nuestro enum (Bitunix tiene los suyos):
-            # tratarlo como "sigue viva" es lo conservador -- no se coloca un
-            # TP/SL por un fill que quizá no ocurrió.
-            return OrderStatus.NEW
+            nuevo_id = str(data.get("orderId") or order_id) if isinstance(data, dict) else str(order_id)
+            return OrderAck(
+                exchange_order_id=nuevo_id, symbol=symbol, side=actual.side,
+                status=OrderStatus.NEW, raw=data if isinstance(data, dict) else {},
+            )
 
-    def update_order(self, symbol: str, order_id: str) -> OrderAck:
-        raw = self.client.query_matching_orders(order_id=order_id, symbol=symbol)
-        data = unwrap(raw, "la consulta del estado de la orden", on_null={})
-        try:
-            status = OrderStatus(str(data.get("status", "NEW")).upper())
-        except ValueError:
-            status = OrderStatus.NEW
-        return OrderAck(exchange_order_id=str(order_id), symbol=symbol, status=status,
-                        raw=data if isinstance(data, dict) else {})
+        return self._replace_spot_order(symbol, order_id, price, quantity)
 
-    def list_active(self) -> list:
-        return []
+    def _replace_spot_order(
+        self, symbol: str, order_id: str, price: float | None, quantity: float | None,
+    ) -> OrderAck:
+        """Cancelar + recolocar, que es todo lo que el spot de Bitunix
+        permite. NO es atómico: entre las dos llamadas la orden no existe."""
+        actual = self.get_order(symbol, order_id, "spot")
+        if not actual.is_open:
+            raise BitunixApiError(
+                f"La orden {order_id} de {symbol} está en {actual.status.value}: solo se puede "
+                "modificar una orden viva."
+            )
+        if actual.side is None:
+            raise BitunixApiError(
+                f"Bitunix no dijo el lado de la orden {order_id}, y recolocarla sin saberlo "
+                f"abriría una posición en la dirección equivocada. Respuesta: {actual.raw!r}"
+            )
+
+        self.cancel_order(symbol, order_id, "spot")
+        nueva = OrderRequest(
+            symbol=symbol,
+            side=actual.side,
+            quantity=quantity if quantity is not None else actual.remaining_quantity,
+            order_type=OrderType.LIMIT if (price or actual.price) else OrderType.MARKET,
+            price=price if price is not None else actual.price,
+            market="spot",
+        )
+        ack, _ = self.place_order(nueva)
+        return ack
+
+    # ─────────────────────────────────────────────
+    # OCO -- no existe en Bitunix
+    # ─────────────────────────────────────────────
 
     def place_oco_order(self, symbol, side, quantity, take_profit_price, stop_price, stop_limit_price):
-        raise NotImplementedError("Bitunix OCO orders not yet implemented")
+        raise NotImplementedError(
+            "Bitunix no tiene OCO nativo. En futuros el TP/SL van ADJUNTOS a la orden de entrada "
+            "(`OrderRequest.tp_price`/`sl_price`), que además es atómico; en spot hay que "
+            "gestionarlos como dos órdenes y cancelar la hermana al llenar una."
+        )
 
     def cancel_oco(self, symbol, oco_list_id):
-        raise NotImplementedError("Bitunix OCO cancel not yet implemented")
+        raise NotImplementedError("Bitunix no tiene OCO nativo -- ver `place_oco_order`.")
 
     def update_oco(self, entry, new_tp, new_sl, new_sl_limit):
-        raise NotImplementedError("Bitunix OCO update not yet implemented")
+        raise NotImplementedError("Bitunix no tiene OCO nativo -- ver `place_oco_order`.")
 
-    def get_positions(self) -> dict:
-        return {}
+    # ─────────────────────────────────────────────
+    # Futuros
+    # ─────────────────────────────────────────────
+
+    def set_leverage(self, symbol: str, leverage: int, market: str = "futures") -> dict:
+        return self.account_data_provider.set_leverage(symbol, leverage, market)

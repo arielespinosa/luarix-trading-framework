@@ -6,7 +6,10 @@ from uuid import uuid4
 from binance import Client
 from binance.exceptions import BinanceAPIException, BinanceOrderException
 
-from luarix_trading.core.models.orders import Entry, Fill, OrderAck, OrderRequest, OrderStatus, OrderType
+from luarix_trading.core.models.brokers import BrokerPosition
+from luarix_trading.core.models.orders import (
+    Entry, Fill, OrderAck, OrderInfo, OrderRequest, OrderStatus, OrderType, TimeInForce,
+)
 from luarix_trading.core.models.signals import Side
 from luarix_trading.brokers.account_data.binance import BinanceAccountDataProvider
 from luarix_trading.brokers.base import Broker
@@ -46,6 +49,7 @@ class BinanceBroker(Broker):
     # OCO nativo: `place_oco_order` más abajo usa el endpoint real de Binance
     # y es el exchange quien cancela la pierna que no se ejecutó.
     supports_oco = True
+    supports_futures = True
 
     def __init__(
         self,
@@ -102,28 +106,44 @@ class BinanceBroker(Broker):
     # Market data (minimal — only what the strategy needs)
     # ─────────────────────────────────────────────
 
-    def get_ticker(self, symbol: str) -> float:
+    def get_ticker(self, symbol: str, market: str = "spot") -> float:
         """Devuelve el último precio de mercado para el símbolo indicado."""
-        ticker = self._client().get_symbol_ticker(symbol=symbol)
-        return float(ticker["price"])
+        return self.market_data_provider.get_last_price(symbol, market=market)
 
-    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
+    def get_order_book(self, symbol: str, limit: int = 20, market: str = "spot") -> dict:
         """Devuelve el order book (bids y asks) para el símbolo indicado."""
-        return self._client().get_order_book(symbol=symbol, limit=limit)
+        return self.market_data_provider.get_order_book(symbol, limit, market=market)
 
     # ─────────────────────────────────────────────
     # Account data
     # ─────────────────────────────────────────────
 
-    def get_balance(self, market: str = "spot") -> dict[str, float]:
+    def get_balance(self, market: str = "spot", asset: str | None = None) -> dict[str, float]:
         """Saldo disponible por activo en el mercado pedido ("spot"/"futures")."""
-        if self.account_data_provider is None:
-            self.connect()
-        return self.account_data_provider.get_balance(market)
+        return self.account_data_provider.get_balance(market, asset)
 
-    def get_positions(self) -> dict:
-        """Devuelve solo los activos con balance mayor a cero (posiciones abiertas)."""
-        return {asset: amount for asset, amount in self.get_balance().items() if amount > 0}
+    def get_positions(self, market: str = "spot", symbol: str | None = None) -> list[BrokerPosition]:
+        """Posiciones abiertas.
+
+        En FUTUROS son posiciones de verdad (`futures_position_information`),
+        con dirección, precio de entrada, apalancamiento y no realizado.
+        Antes este método NO las miraba: devolvía los saldos de SPOT mayores
+        que cero incluso preguntando por futuros, así que una cuenta con
+        cortos abiertos aparecía vacía y una con USDT parado aparecía "en
+        posición".
+        """
+        crudas = self.account_data_provider.get_positions(market, symbol)
+        if market == "futures":
+            posiciones = [BrokerPosition.from_binance_futures(p) for p in crudas]
+        else:
+            posiciones = [BrokerPosition.from_spot_balance(p["asset"], float(p["free"])) for p in crudas]
+        return [p for p in posiciones if p.quantity > 0]
+
+    def _to_order_info(self, raw: dict, market: str) -> OrderInfo:
+        return OrderInfo.from_binance(raw, market)
+
+    def set_leverage(self, symbol: str, leverage: int, market: str = "futures") -> dict:
+        return self.account_data_provider.set_leverage(symbol, leverage, market)
 
     # ─────────────────────────────────────────────
     # Order execution
@@ -217,50 +237,101 @@ class BinanceBroker(Broker):
             raw=raw,
         )
 
-    def update_order(self, symbol: str, order_id: str) -> OrderAck:
-        # 1. Obtener la orden actual
-        current = self.client.get_order(symbol=symbol, orderId=order_id)
+    def update_order(
+        self,
+        symbol: str,
+        order_id: str,
+        *,
+        price: float | None = None,
+        quantity: float | None = None,
+        stop_price: float | None = None,
+        tp_price: float | None = None,
+        sl_price: float | None = None,
+        market: str = "spot",
+    ) -> OrderAck:
+        """Modifica una orden pendiente.
 
-        # 2. Cancelar la orden existente
-        self.client.cancel_order(symbol=symbol, orderId=order_id)
+        En FUTUROS hay enmienda nativa (`futures_modify_order`): la orden
+        conserva su id y nunca deja de existir. Binance exige mandar `side`,
+        `quantity` y `price` SIEMPRE, así que se lee antes la orden y se
+        rellena lo que el llamador no pasó.
 
-        # 3. Crear la nueva orden según su tipo original
-        order_type = current["type"]
+        En SPOT no hay enmienda: la única vía es CANCELAR y volver a
+        colocar, lo que produce un `exchange_order_id` NUEVO y deja un hueco
+        sin protección entre las dos llamadas.
 
-        if order_type == "LIMIT":
-            new_order = self.client.create_order(
-                symbol=symbol,
-                side=current["side"],
-                type="LIMIT",
-                timeInForce=current["timeInForce"],
-                quantity=new_quantity or current["origQty"],
-                price=new_price or current["price"]
+        ⚠ Este método estaba ROTO y era imposible que funcionara: su cuerpo
+        referenciaba `new_quantity`, `new_price`, `new_stop_price` y
+        `new_stop_limit_price`, cuatro variables que no existían en ningún
+        sitio (la firma era `(symbol, order_id)` a secas), y remataba con
+        `OrderStatus.from_binance(...)`, un método que tampoco existe. O sea
+        que cancelaba la orden y ACTO SEGUIDO reventaba con `NameError`,
+        dejando la orden cancelada y sin sustituta -- una posición
+        desprotegida. Nadie lo notó porque nada lo llamaba.
+
+        `tp_price`/`sl_price` no se aceptan acá: en Binance el TP y el SL son
+        órdenes PROPIAS (`TAKE_PROFIT_MARKET`/`STOP_MARKET`), no campos de la
+        orden de entrada como en Bitunix. Se modifican llamando a este mismo
+        método con el id de ESA orden y `stop_price`.
+        """
+        if tp_price is not None or sl_price is not None:
+            raise ValueError(
+                "En Binance el TP/SL son órdenes independientes, no campos de la orden de entrada. "
+                "Modifícalos llamando a update_order() con el order_id de la propia orden de "
+                "TAKE_PROFIT_MARKET/STOP_MARKET y `stop_price=`."
             )
 
-        elif order_type == "STOP_LOSS_LIMIT":
-            new_order = self.client.create_order(
-                symbol=symbol,
-                side=current["side"],
-                type="STOP_LOSS_LIMIT",
-                timeInForce=current["timeInForce"],
-                quantity=new_quantity or current["origQty"],
-                price=new_stop_limit_price or current["price"],
-                stopPrice=new_stop_price or current["stopPrice"]
+        actual = self.get_order(symbol, order_id, market)
+        if not actual.is_open:
+            raise ValueError(
+                f"La orden {order_id} de {symbol} está en {actual.status.value}: solo se puede "
+                "modificar una orden viva."
             )
-
-        else:
-            raise ValueError(f"No se puede actualizar una orden de tipo {order_type}")
-
-        # 4. Devolver un OrderAck
-        return OrderAck(
-            client_order_id=new_order["clientOrderId"],
-            symbol=symbol,
-            side=current["side"],
-            status=OrderStatus.from_binance(new_order["status"]),
-            exchange_order_id=new_order["orderId"],
-            raw=new_order
+        lado = (actual.side or Side.BUY).value
+        filtros = self._futures_symbol_filters(symbol) if market == "futures" else self._get_symbol_filters(symbol)
+        nueva_cantidad = _round_to_step(
+            quantity if quantity is not None else actual.quantity, filtros.step_size,
         )
-    
+        nuevo_precio = price if price is not None else actual.price
+
+        if market == "futures":
+            raw = self._client().futures_modify_order(
+                symbol=symbol, orderId=order_id, side=lado,
+                quantity=nueva_cantidad,
+                price=_round_to_step(nuevo_precio, filtros.tick_size) if nuevo_precio else None,
+            )
+            return self._ack_from_raw(raw, symbol, actual.side, order_id)
+
+        # Spot: cancelar y recolocar respetando el tipo original.
+        self._client().cancel_order(symbol=symbol, orderId=order_id)
+        payload = {
+            "symbol": symbol,
+            "side": lado,
+            "type": actual.order_type or "LIMIT",
+            "quantity": nueva_cantidad,
+        }
+        if payload["type"] != "MARKET":
+            if nuevo_precio is None:
+                raise ValueError(f"Una orden {payload['type']} necesita precio para recolocarse.")
+            payload["price"] = _round_to_step(nuevo_precio, filtros.tick_size)
+            payload["timeInForce"] = actual.raw.get("timeInForce") or TimeInForce.GTC.value
+        nuevo_stop = stop_price if stop_price is not None else actual.stop_price
+        if nuevo_stop is not None:
+            payload["stopPrice"] = _round_to_step(nuevo_stop, filtros.tick_size)
+        raw = self._client().create_order(**payload)
+        return self._ack_from_raw(raw, symbol, actual.side, order_id)
+
+    def _ack_from_raw(self, raw: dict, symbol: str, side: Side | None, fallback_id: str) -> OrderAck:
+        return OrderAck(
+            exchange_order_id=str(raw.get("orderId") or fallback_id),
+            client_order_id=raw.get("clientOrderId"),
+            symbol=raw.get("symbol", symbol),
+            side=side,
+            status=self._map_status(raw.get("status", OrderStatus.NEW.value)),
+            raw=raw if isinstance(raw, dict) else {},
+        )
+
+
     # ─────────────────────────────────────────────
     # OCO execution
     # ─────────────────────────────────────────────
@@ -368,7 +439,12 @@ class BinanceBroker(Broker):
                 status=OrderStatus.REJECTED,
                 raw={"error": str(exc)},
             )
-            return rejected, rejected
+            # TRES elementos, como el camino de éxito y como declara la firma.
+            # Devolvía DOS, así que un rechazo del exchange reventaba en el
+            # desempaquetado del llamador (`oco_id, tp, sl = ...`) con un
+            # ValueError que no menciona a Binance por ninguna parte --
+            # justo cuando lo que hacía falta era leer el motivo del rechazo.
+            return "", rejected, rejected
 
         oco_list_id = str(raw["orderListId"])
         # La respuesta incluye "orderReports" con las dos órdenes del OCO

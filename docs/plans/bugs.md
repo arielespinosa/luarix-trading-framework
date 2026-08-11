@@ -857,3 +857,258 @@ renderizan nada: son estadísticas de trades cerrados. Estaban bajo
 resto de `rendering/` se borró. `luarix-orchestator` las importa en
 `workflow/backtesting/backtest_runner.py` -- ese import hay que
 actualizarlo (`app.rendering.stats` → `luarix_trading.core.stats`).
+
+---
+
+# Auditoría del contrato de broker: qué faltaba para operar de verdad (2026-08-11)
+
+Revisión pedida por el usuario: *"este proyecto debe ser capaz de operar con un broker, sea
+Binance o Bitunix, sea spot o futuros"*. Lo que sigue es lo que faltaba, lo que estaba roto y
+lo que se ha hecho. Las seis operaciones que pidió (última vela / listado de velas, saldo
+filtrable, posiciones activas, órdenes abiertas, crear y editar órdenes, detalle de una
+`order_id`) están las seis en `brokers/base.py::Broker` y funcionan con los dos brokers en los
+dos mercados.
+
+## Resumen: qué había, qué hay
+
+| Operación | Antes | Ahora |
+|---|---|---|
+| Última vela / N velas | **no existía en `Broker`**; había que alcanzar a mano `broker.market_data_provider`, que devolvía DataFrame en Binance y `list[Candle]` en Bitunix | `get_last_candle()` / `get_candles()`, `list[Candle]` siempre, con `market=` |
+| Velas de un rango | solo en el provider, sin `market` | `get_historical_candles()` |
+| Saldo | `get_balance(market)`, sin filtro por activo | `get_balance(market, asset)` |
+| Posiciones activas | Binance devolvía **saldos de spot**; Bitunix devolvía **`{}` fijo** | `get_positions(market, symbol)` -> `list[BrokerPosition]` |
+| Órdenes abiertas | `list[dict]` crudo, distinto en cada broker | `list[OrderInfo]` normalizado, con `.raw` |
+| Detalle de `order_id` | **no existía** | `get_order(symbol, order_id, market)` -> `OrderInfo` |
+| Crear orden | ok | ok |
+| Editar orden | Binance **reventaba con `NameError`**; Bitunix no modificaba nada | `update_order(..., price=, quantity=, stop_price=, tp_price=, sl_price=)` |
+| Apalancamiento | no existía | `set_leverage(symbol, leverage)` |
+| Último precio | solo spot | `get_ticker(symbol, market)` |
+
+## Bugs encontrados y corregidos
+
+### 1. GRAVE — `BinanceBroker.update_order` cancelaba y luego reventaba
+
+Su cuerpo referenciaba `new_quantity`, `new_price`, `new_stop_price` y `new_stop_limit_price`:
+**cuatro variables que no existían en ningún sitio** (la firma era `(symbol, order_id)` a
+secas). Remataba con `OrderStatus.from_binance(...)`, un método que tampoco existe.
+
+La secuencia real habría sido: `cancel_order()` -> `NameError`. O sea, **la orden cancelada y
+sin sustituta**: una posición desprotegida y un traceback que no menciona en ningún sitio que
+el stop ya no está. Nadie lo notó porque nada lo llamaba.
+
+Ahora: futuros usa `futures_modify_order` (enmienda nativa, conserva el id); spot cancela y
+recoloca respetando tipo, `timeInForce` y `stopPrice` originales, y devuelve el **id nuevo**.
+
+### 2. GRAVE — `BitunixBroker.get_positions()` devolvía `{}` fijo
+
+Literalmente `return {}`. Este broker afirmaba no tener ninguna posición abierta pasara lo que
+pasara. Y la constante del endpoint (`PENDING_POSITIONS = "/api/v1/futures/position/get_pending_positions"`)
+llevaba declarada desde hacía tiempo en `bitunix_futures.py` **sin que nadie la llamara**.
+
+Ahora: `BitunixFuturesClient.pending_positions(symbol)` y normalización a `BrokerPosition`.
+
+### 3. GRAVE — `BinanceBroker.get_positions()` devolvía saldos de SPOT
+
+`{asset: amount for asset, amount in self.get_balance().items() if amount > 0}` — sin mirar
+`market` ni llamar a `futures_position_information` en ningún momento. Consecuencias: una
+cuenta de futuros con cortos abiertos aparecía **vacía**, y una con USDT parado aparecía "en
+posición". Misma familia que el bug ya documentado de `place_order` colocando en spot.
+
+### 4. GRAVE — `BitunixBroker` no tenía el candado de trading real
+
+`_validate_pre_trade` (el doble candado `trading_mode == "live"` + `allow_live_trading`) existía
+**solo en Binance**. Bitunix — el único de los dos con el que el usuario opera de verdad, y sin
+testnet donde equivocarse gratis — colocaba siempre. Añadido.
+
+### 5. Bitunix devolvía las velas al revés, y `limit` cogía las MÁS ANTIGUAS
+
+`get_last_candles` hacía `klines[:limit]` sobre una respuesta que llega **de la más reciente a
+la más antigua**. O sea que se quedaba con las `limit` más VIEJAS del bloque y las devolvía en
+orden descendente. Con `limit=1`, "la última vela" era la vela más antigua disponible.
+
+Ahora se ordena ascendente y se recorta por el final. Cubierto por
+`tests/test_broker_contract.py::VelasTests::test_la_ultima_vela_es_la_mas_reciente`.
+
+### 6. `limit=N` devolvía N-1 velas en Binance, y Bitunix spot colaba la vela EN CURSO
+
+Comprobado contra la API real (2026-08-11 15:57 UTC, BTCUSDT 1h): Binance devolvía 4 velas
+pidiendo 5 (porque la última era la vela en formación y se descartaba), y el kline de spot de
+Bitunix devolvía la de las 15:00 — sin cerrar, con OHLC parcial, marcada `is_closed=True`.
+
+Una vela parcial marcada como cerrada es de las peores cosas que puede tragarse un indicador:
+su OHLC **cambia entre dos consultas del mismo instante**. Ya hay un incidente de esta familia
+más arriba en este fichero (`last_closed_candle_open`).
+
+Ahora se pide una de más y se descarta la no cerrada. Binance compara `close_time` contra el
+reloj; Bitunix **deduce** la duración del intervalo del espaciado entre velas — no de una tabla,
+porque sus dos klines usan códigos distintos para el mismo intervalo (`"240"` vs `"4h"`) y una
+tabla duplicada se desincroniza.
+
+Verificado en vivo, los cuatro caminos coinciden ahora:
+
+```
+ahora UTC: 2026-08-11 15:57
+binance spot     -> 5 velas, ultima 14:00 close=63770.03
+binance futures  -> 5 velas, ultima 14:00 close=63747.0
+bitunix spot     -> 5 velas, ultima 14:00 close=63770.02
+bitunix futures  -> 5 velas, ultima 14:00 close=63747.0
+```
+
+(Que spot y futuros difieran ~23 puntos es lo correcto: son mercados distintos. Que los dos
+brokers coincidan **dentro** de cada mercado es la señal de que el selector llega al endpoint.)
+
+### 7. El `market` no llegaba a los datos de mercado
+
+`BinanceMarketDataProvider` llamaba siempre a `get_klines`/`get_symbol_ticker` (spot). Un grafo
+configurado en futuros calculaba sus indicadores sobre precios de **contado** sin que nada lo
+dijera. Es el mismo bug que ya está documentado más arriba para `place_order`, pero en el lado
+de los datos — se arregló aquél y no éste. Ahora hay `futures_klines`, `futures_symbol_ticker`
+y `futures_order_book`.
+
+### 8. `place_oco_order` devolvía 2 elementos en el camino de error
+
+La firma dice `tuple[str, OrderAck, OrderAck]` y el camino de éxito devuelve tres, pero el
+`except` devolvía `return rejected, rejected`. Un rechazo de Binance reventaba en el
+desempaquetado del llamador (`oco_id, tp, sl = ...`) con un `ValueError` que no menciona a
+Binance por ningún lado — justo cuando lo que hacía falta era leer el motivo del rechazo.
+
+### 9. `BrokerFactory` devolvía `None` en silencio
+
+`AvailableBrokers` incluía `KUCOIN` y `MT5` sin implementación detrás (`case ...: pass`), y el
+`case _: pass` final tragaba cualquier nombre desconocido. `get_broker("KUCOIN")` devolvía
+`None` y quien lo recibiera reventaba mucho después con un `AttributeError` que no mencionaba
+KuCoin. Ahora levanta `ValueError` nombrando los disponibles.
+
+`MT5` se ha quitado del enum porque además **no cabe en esa firma**: `MT5Broker` no se conecta
+con api_key/secret sino con login/password/servidor de un terminal instalado. Se construye
+directamente.
+
+### 10. La factory pedía credenciales de TESTNET a Bitunix, que no tiene testnet
+
+`__create_bitunix__` hacía `credentials.resolve(bool(testnet))` con `testnet=True` **por
+defecto**. Bitunix no tiene testnet, así que devolvía `("", "")` y la primera llamada fallaba
+con un `10003 API key inexistente` que no dice nada de la causa real. Y ocurría con el default,
+o sea siempre que alguien no lo pensara.
+
+Ahora la factory llama a `resolve(False)` para Bitunix, y `BrokerCredentials.resolve()` cae a
+las claves de producción cuando no hay de testnet.
+
+### 11. `MarketDataProvider.async_get_candles` era `@abstractmethod` y nadie lo cumplía
+
+Las tres implementaciones (Binance, Bitunix, Yahoo) lo tenían como `pass`: devolvían `None` en
+silencio. Ahora es concreto y levanta `NotImplementedError`.
+
+### 12. Bitunix `list_active()` devolvía `[]`
+
+Se lee como "este broker no opera nada". El paquete de PyPI tiene `get_trading_pairs()`,
+simplemente no se llamaba.
+
+## Lo que se ha CERRADO del pendiente anterior
+
+**"El camino de SPOT tiene la misma inferencia"** (§ *Bitunix futuros daba por LLENADA toda
+orden cancelada a mano*): `get_order_status` en spot hacía `if not data: return FILLED`, o sea
+que una orden cancelada a mano se marcaba como llenada — el mismo bug que se arregló en futuros.
+
+Se dejó sin tocar entonces porque no había endpoint de detalle de spot con el que sustituirla.
+La solución ahora **no necesita uno**: se combinan las dos fuentes que sí existen.
+
+- `query_matching_orders` devuelve las **ejecuciones** de la orden. Si trae algo, la orden llenó.
+- Si no trae nada, se mira la lista de **pendientes**. Si aparece ahí, sigue viva.
+- Si no aparece en **ninguno de los dos sitios**, se levanta `BitunixApiError`. No se inventa un
+  estado: "no la encuentro" no es "llenó".
+
+Vive en `account_data/bitunix.py::get_order`. Cubierto por
+`test_broker_contract.py::OrdenesTests::test_spot_de_bitunix_levanta_si_no_conoce_la_orden`.
+
+## Cambios que ROMPEN a los consumidores
+
+`luarix-orchestator` y `luarix-web-server` consumen este paquete. Estos cambios de firma hay que
+propagarlos:
+
+| Qué | Antes | Ahora |
+|---|---|---|
+| `Broker.get_positions()` | `dict` (`{símbolo: cantidad}` o `{activo: saldo}` según broker) | `list[BrokerPosition]`, con `market=` y `symbol=` |
+| `Broker.get_open_orders()` | `list[dict]` crudo del exchange | `list[OrderInfo]` (el crudo sigue en `.raw`) |
+| `Broker.update_order()` | `(symbol, order_id)` | `(symbol, order_id, *, price, quantity, stop_price, tp_price, sl_price, market)` |
+| `Broker.get_balance()` | `(market)` | `(market, asset=None)` |
+| `Broker.get_ticker()` | `(symbol)` | `(symbol, market="spot")` |
+| `AvailableBrokers` | tenía `KUCOIN` y `MT5` | solo `PAPER`, `BINANCE`, `BITUNIX` |
+| `BrokerFactory.get_broker()` | devolvía `None` si no lo conocía | levanta `ValueError` |
+
+Los añadidos con default (`asset`, `market`, `symbol`) no rompen llamadas posicionales
+existentes; los que cambian el **tipo de retorno** (`get_positions`, `get_open_orders`) sí.
+
+`MarketDataProvider`: `get_last_candles` y `get_historical_candles` ganan `market=` y
+`get_last_candles` gana `format=`. Cualquier provider de fuera de este repo que herede de la
+clase abstracta tiene que actualizar sus firmas.
+
+## Lo que sigue SIN verificar contra la API real
+
+Se declara aquí para que nadie lo dé por probado:
+
+- **Todo el camino de Binance futuros.** La cuenta disponible tiene restricción geográfica sobre
+  esos endpoints (ya estaba anotado más arriba para `place_order`; aplica igual a
+  `futures_position_information`, `futures_modify_order` y `futures_change_leverage`). La forma
+  de las llamadas sale de la documentación y de la firma de `python-binance`.
+- **Bitunix `modify_order`, `pending_positions` y `change_leverage`.** Los tres endpoints están
+  documentados por Bitunix pero no se han ejercitado contra la cuenta real — hacen falta las API
+  keys, que el usuario todavía no ha puesto en el `.env`.
+- **Los nombres de campo de `pending_positions`.** `qty`, `side`, `avgOpenPrice`, `markPrice`,
+  `unrealizedPNL`, `positionId`, `marginMode` salen de la documentación. Si alguno no coincide,
+  `BrokerPosition.from_bitunix_futures` devolverá ceros en vez de reventar — mirar `.raw` es lo
+  primero que hay que hacer si una posición sale con `entry_price=0.0`.
+- **El libro de órdenes de futuros de Bitunix** levanta `NotImplementedError` a propósito: su
+  endpoint no se ha verificado y devolver el de spot sería mentir.
+
+Lo que **sí** está verificado contra la API real en esta sesión: los cuatro caminos de velas y
+precio (públicos, sin credenciales), incluida la paginación del histórico de Bitunix
+(59 velas de 4h en 10 días, sin huecos).
+
+## `.env` limpiado
+
+El `.env` del repo llevaba credenciales de **otros** proyectos: `TELEGRAM_API_TOKEN`,
+`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, y los cinco pares
+`LUARIX_BACKEND_SERVER_*` / `LUARIX_BACKTESTING_SERVER_*` de Supabase. Ninguna de esas variables
+la lee este paquete: son del backend Django (`luarix_rest_api`). El `.env.example`, además,
+documentaba **solo** las de Django (`DJANGO_SECRET_KEY`, `FIELD_ENCRYPTION_KEY`,
+`CORS_ALLOWED_ORIGINS`...) y ni una de las de este repo.
+
+Ahora los dos ficheros contienen solo lo que este paquete lee:
+`TRADING_MODE`, `ALLOW_LIVE_TRADING`, `BINANCE_API_KEY`/`_SECRET`,
+`BINANCE_TEST_API_KEY`/`_SECRET`, `BITUNIX_API_KEY`/`_SECRET`.
+
+`TEST_BINANCE_API_KEY` y `TEST_BINANCE_API_SECRET` (el nombre viejo) se siguen aceptando como
+alias en `BrokerCredentials._ENV_VARS`, para que un `.env` antiguo no deje a nadie mirando un
+"credenciales vacías" sin explicación.
+
+## Notas de operación que conviene no re-descubrir
+
+- **Bitunix restringe las API keys por IP.** Si la IP no está en la whitelist, TODA llamada
+  firmada falla con `10004 Invalid IP`; los klines siguen funcionando porque son públicos. Esa
+  asimetría es útil para diagnosticar: si el precio va y el saldo no, es la key o la IP. La IP
+  correcta es la de `curl https://fapi.bitunix.com/cdn-cgi/trace` (campo `ip=`), que **no** tiene
+  por qué coincidir con la de un "what is my IP" genérico.
+- **Bitunix no tiene testnet.** Lo que se coloque con esas claves es dinero real.
+- **`test_order=True` en Binance no coloca nada.** Valida contra la API y devuelve `NEW` sin
+  fills. Es el default de la factory: quien espere ver una orden en el exchange y no la vea,
+  que mire esto primero.
+- **Editar en spot cambia el `order_id`.** No hay enmienda nativa en ninguno de los dos
+  exchanges para spot: es cancelar y recolocar. Y no es atómico — entre las dos llamadas la
+  protección no existe.
+
+## Cuadernos de prueba
+
+`notebooks/`, uno por bloque de operaciones. Escritos para ejecutarse contra la cuenta real del
+usuario en cuanto ponga las claves:
+
+- `00_setup_y_credenciales.ipynb` — factory, `.env`, y una llamada pública + una firmada para
+  distinguir "no hay conexión" de "las credenciales o la IP están mal".
+- `01_velas.ipynb` — última vela, listado, rango de fechas, spot vs futuros lado a lado,
+  comprobación de huecos. Todo público: funciona sin claves.
+- `02_saldo_y_posiciones.ipynb` — saldo total y filtrado, las dos bolsas, posiciones,
+  apalancamiento.
+- `03_ordenes.ipynb` — abiertas, crear, detalle por id, editar, cancelar, y un ciclo completo.
+  **Las celdas que colocan están comentadas**: hay que descomentarlas a conciencia.
+
+Se generan desde un script (`.ipynb` es JSON con el código troceado en listas de líneas y
+editarlo a mano rompe el fichero); si hay que tocarlos mucho, es más cómodo regenerarlos.

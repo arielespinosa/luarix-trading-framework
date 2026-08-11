@@ -10,6 +10,7 @@ from typing import Callable, Optional
 import pandas as pd
 
 from luarix_trading.brokers.base import Broker
+from luarix_trading.core.models.brokers import BrokerPosition
 from luarix_trading.core.models.market import Candle
 from luarix_trading.core.models.orders import (
     Entry,
@@ -446,19 +447,44 @@ class PaperBroker(Broker):
     def connect(self) -> None:
         pass
 
-    def get_ticker(self, symbol: str) -> float:
+    def get_ticker(self, symbol: str, market: str = "spot") -> float:
         return self._last_close
 
-    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
+    def get_order_book(self, symbol: str, limit: int = 20, market: str = "spot") -> dict:
         return {}
 
-    def get_balance(self, market: str = "spot") -> dict[str, float]:
+    def get_balance(self, market: str = "spot", asset: str | None = None) -> dict[str, float]:
         # `market` se ignora: el broker simulado tiene una sola bolsa de
         # capital, no cuentas separadas de spot y futuros.
-        return {"USDT": self._balance}
+        saldo = {"USDT": self._balance}
+        # Mismo contrato que los brokers reales: un activo pedido y ausente
+        # vale 0.0, no desaparece del resultado.
+        return saldo if not asset else {asset: saldo.get(asset, 0.0)}
 
-    def get_positions(self) -> dict:
-        return {p.symbol: float(p.quantity) for p in self.state.positions if not p.closed}
+    def get_positions(self, market: str = "spot", symbol: str | None = None) -> list[BrokerPosition]:
+        """Las posiciones abiertas del simulador, con la MISMA forma que las
+        de un broker real.
+
+        Antes devolvía `{símbolo: cantidad}`, que no se parecía a lo que
+        devuelve ningún otro broker -- o sea que un grafo que leyera
+        posiciones funcionaba en simulación y fallaba en real, o al revés.
+        """
+        posiciones = [
+            BrokerPosition(
+                symbol=p.symbol,
+                # `PaperPosition.side` es BUY/SELL y su `quantity` siempre
+                # positiva, igual que en Bitunix -- la dirección va aparte.
+                side="LONG" if p.side == OrderSide.BUY else "SHORT",
+                quantity=abs(float(p.quantity)),
+                entry_price=float(p.entry_price),
+                mark_price=self._last_close,
+                market=market,
+                raw={"paper": True},
+            )
+            for p in self.state.positions
+            if not p.closed and (symbol is None or p.symbol == symbol)
+        ]
+        return [p for p in posiciones if p.quantity > 0]
 
     def mark_to_market_equity(self, symbol: str, price: float) -> float:
         """El capital de verdad: efectivo MÁS el valor de mercado de lo que
@@ -578,8 +604,51 @@ class PaperBroker(Broker):
             )
         return OrderAck(symbol=symbol, status=CoreOrderStatus.REJECTED)
 
-    def update_order(self, symbol: str, order_id: str) -> OrderAck:
-        return self.cancel_order(symbol, order_id)
+    def update_order(
+        self,
+        symbol: str,
+        order_id: str,
+        *,
+        price: float | None = None,
+        quantity: float | None = None,
+        stop_price: float | None = None,
+        tp_price: float | None = None,
+        sl_price: float | None = None,
+        market: str = "spot",
+    ) -> OrderAck:
+        """Modifica una orden pendiente del simulador.
+
+        Se hace IN SITU sobre la orden: acá no hay ninguna razón para
+        cancelar y recolocar (que es lo único que permite el spot de un
+        exchange real), y hacerlo cambiaría el `order_id` y rompería
+        cualquier seguimiento del backtest.
+
+        Sin ningún valor nuevo, cancela -- que es lo que este método hacía
+        SIEMPRE antes, ignorando por completo que se le pidiera una
+        modificación.
+        """
+        if price is None and quantity is None and stop_price is None:
+            return self.cancel_order(symbol, order_id)
+
+        for order in self.state.pending_orders:
+            if str(order.order_id) != str(order_id):
+                continue
+            if price is not None:
+                order.price = Decimal(str(price))
+            if quantity is not None:
+                order.quantity = Decimal(str(quantity))
+            if stop_price is not None:
+                order.stop_price = Decimal(str(stop_price))
+            return OrderAck(
+                exchange_order_id=str(order_id),
+                client_order_id=order.client_order_id,
+                symbol=symbol,
+                side=Side(order.side.value),
+                status=CoreOrderStatus.NEW,
+                raw={"paper": True, "updated": True},
+            )
+        return OrderAck(symbol=symbol, status=CoreOrderStatus.REJECTED,
+                        raw={"error": f"no hay ninguna orden pendiente con id {order_id}"})
 
     # ── Broker ABC: OCO ───────────────────────────────────────────────────────
 

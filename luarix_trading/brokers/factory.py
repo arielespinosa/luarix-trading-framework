@@ -1,30 +1,47 @@
 from enum import Enum
 
 from luarix_trading.brokers.base import Broker
-from luarix_trading.brokers.binance import BinanceBroker
-from luarix_trading.brokers.bitunix import BitunixBroker
 from luarix_trading.brokers.credentials import BrokerCredentials
 from luarix_trading.brokers.paper import PaperBroker
 
 
 class AvailableBrokers(Enum):
-    """Brokers disponibles en el framework."""
+    """Brokers que esta factory sabe construir.
+
+    Solo los que existen de verdad. `KUCOIN` estaba en esta lista sin
+    ninguna implementación detrás: `get_broker(KUCOIN)` devolvía `None` en
+    silencio, y quien recibiera ese `None` reventaba mucho después con un
+    `AttributeError` que no mencionaba KuCoin por ningún lado. `MT5` estaba
+    igual (`case AvailableBrokers.MT5: pass`), y además no cabe en esta
+    firma: `MT5Broker` no se conecta con api_key/secret sino con
+    login/password/servidor de un terminal instalado. Se construye
+    directamente (`MT5Broker(login=..., password=..., server=...)`).
+    """
     PAPER = "PAPER"
     BINANCE = "BINANCE"
     BITUNIX = "BITUNIX"
-    KUCOIN = "KUCOIN"
-    MT5 = "MT5"
 
 
 class BrokerFactory:
-    """Factory para obtener instancias de brokers configuradas correctamente.
+    """Construye brokers listos para usar, con las credenciales resueltas.
 
-    Centraliza la creación de brokers y la selección de credenciales según
-    el entorno (testnet vs producción). A partir de este refactor, ya NO
-    lee `config.settings` directamente -- el caller pasa `credentials`,
-    `trading_mode` y `allow_live_trading` explícitos, para que `app` sea
-    importable como paquete instalado sin depender del módulo `config` de
-    la raíz del repo.
+    **De dónde salen las credenciales.** El caso normal en producción es que
+    las pase el backend: hay un usuario por cuenta y cada uno tiene sus
+    propias claves guardadas. Por eso `credentials` es un parámetro
+    explícito y esta clase NO lee ninguna configuración global.
+
+    Si NO se pasan, se leen del entorno / del `.env` del repo
+    (`BINANCE_API_KEY`, `BITUNIX_API_KEY`...). Eso es para pruebas locales
+    -- cuadernos, scripts sueltos -- no para servir a varios usuarios.
+
+    ```python
+    # Producción: las claves vienen del backend, una por usuario.
+    creds = BrokerCredentials(api_key=fila.api_key, api_secret=fila.api_secret)
+    broker = BrokerFactory.get_broker(AvailableBrokers.BITUNIX, credentials=creds)
+
+    # Local: sin credenciales, salen del .env.
+    broker = BrokerFactory.get_broker(AvailableBrokers.BITUNIX)
+    ```
     """
 
     @classmethod
@@ -40,75 +57,95 @@ class BrokerFactory:
         """Devuelve una instancia del broker solicitado, lista para usar.
 
         Args:
-            broker_name: El broker deseado (usar AvailableBrokers.BINANCE).
+            broker_name: El broker deseado. Acepta el enum
+                (`AvailableBrokers.BINANCE`) o su nombre en texto
+                ("BINANCE", "binance") -- que es como llega desde una API o
+                una base de datos.
             testnet:     Si True, conecta a la testnet (dinero ficticio).
-            test_order:  Si True, las órdenes se validan pero NO se ejecutan.
-            credentials: Credenciales del broker (ver BrokerCredentials).
-                         Requerido para BINANCE/BITUNIX; ignorado para PAPER.
-            trading_mode: Ver config.settings.TRADING_MODE ("paper"|"testnet"|"live").
-            allow_live_trading: Ver config.settings.ALLOW_LIVE_TRADING -- gate de
-                         seguridad extra contra ejecuciones accidentales en real.
+                         Bitunix NO tiene testnet y lo ignora.
+            test_order:  Solo Binance. Si True, las órdenes se VALIDAN contra
+                         la API pero no se ejecutan. Ojo: con esto en True
+                         nada llega nunca al mercado.
+            credentials: Credenciales del broker. Sin ellas se leen del
+                         entorno / `.env` (ver el docstring de la clase).
+            trading_mode: "paper" | "testnet" | "live".
+            allow_live_trading: Segundo candado contra ejecuciones
+                         accidentales en real. Para operar con dinero hacen
+                         falta LOS DOS: `trading_mode="live"` y esto en True.
 
-        Returns:
-            Instancia del broker configurada, o None si el broker no existe.
-
-        Ejemplo de uso:
-            creds = BrokerCredentials(api_key=..., api_secret=..., test_api_key=..., test_api_secret=...)
-            broker = BrokerFactory.get_broker(AvailableBrokers.BINANCE, testnet=True, credentials=creds)
+        Raises:
+            ValueError: Si el broker no existe, o si no hay credenciales ni
+                en el argumento ni en el entorno. Antes devolvía `None` en
+                los dos casos y el fallo aparecía mucho más tarde, ya lejos
+                de la causa.
         """
-        broker = None
-        match broker_name:
-            case AvailableBrokers.PAPER:
-                broker = cls.__create_paper__()
-            case AvailableBrokers.BINANCE:
-                broker = cls.__create_binance__(credentials, testnet, test_order, trading_mode, allow_live_trading)
-            case AvailableBrokers.BITUNIX:
-                broker = cls.__create_bitunix__(credentials, testnet, trading_mode, allow_live_trading)
-            case AvailableBrokers.MT5:
-                pass
-            case _:
-                pass
-        return broker
+        broker = cls._normalize(broker_name)
 
-    @classmethod
-    def __create_paper__(cls):
-        return PaperBroker()
+        if broker is AvailableBrokers.PAPER:
+            return PaperBroker()
 
-    @classmethod
-    def __create_binance__(
-        cls,
-        credentials: BrokerCredentials | None,
-        testnet: bool | None,
-        test_order: bool,
-        trading_mode: str,
-        allow_live_trading: bool,
-    ) -> BinanceBroker:
-        if credentials is None:
-            raise ValueError("BrokerFactory.get_broker(BINANCE, ...) requires `credentials=BrokerCredentials(...)`")
-        api_key, api_secret = credentials.resolve(bool(testnet))
-        return BinanceBroker(
-            api_key=api_key,
-            api_secret=api_secret,
-            testnet=testnet,
-            test_order=test_order,
-            trading_mode=trading_mode,
-            allow_live_trading=allow_live_trading,
-        )
+        creds = cls._resolve_credentials(broker, credentials)
 
-    @classmethod
-    def __create_bitunix__(
-        cls,
-        credentials: BrokerCredentials | None,
-        testnet: bool | None,
-        trading_mode: str,
-        allow_live_trading: bool,
-    ) -> BitunixBroker:
-        if credentials is None:
-            raise ValueError("BrokerFactory.get_broker(BITUNIX, ...) requires `credentials=BrokerCredentials(...)`")
-        api_key, api_secret = credentials.resolve(bool(testnet))
+        if broker is AvailableBrokers.BINANCE:
+            # Import PEREZOSO, no por estilo: cada broker real arrastra su
+            # propio SDK y ninguno es obligatorio (son extras de
+            # `pyproject.toml`). Importándolos arriba, una instalación base
+            # -- o una que solo tenga el extra `[bitunix]` -- no podía ni
+            # importar esta factory para pedir un PaperBroker.
+            from luarix_trading.brokers.binance import BinanceBroker
+
+            api_key, api_secret = creds.resolve(bool(testnet))
+            return BinanceBroker(
+                api_key=api_key,
+                api_secret=api_secret,
+                testnet=bool(testnet),
+                test_order=test_order,
+                trading_mode=trading_mode,
+                allow_live_trading=allow_live_trading,
+            )
+
+        from luarix_trading.brokers.bitunix import BitunixBroker
+
+        # `resolve(False)` a propósito: Bitunix NO tiene testnet. Pedirle las
+        # credenciales de prueba devolvía `("", "")` y la primera llamada
+        # fallaba con un `10003 API key inexistente` que no dice nada de la
+        # causa real -- y eso ocurría con el DEFAULT de esta factory
+        # (`testnet=True`), o sea siempre que alguien no lo pensara.
+        api_key, api_secret = creds.resolve(False)
         return BitunixBroker(
             api_key=api_key,
             api_secret=api_secret,
             trading_mode=trading_mode,
             allow_live_trading=allow_live_trading,
+        )
+
+    @staticmethod
+    def _normalize(broker_name: str | AvailableBrokers) -> AvailableBrokers:
+        if isinstance(broker_name, AvailableBrokers):
+            return broker_name
+        try:
+            return AvailableBrokers(str(broker_name).upper())
+        except ValueError:
+            disponibles = ", ".join(b.value for b in AvailableBrokers)
+            raise ValueError(
+                f"No existe el broker {broker_name!r}. Disponibles: {disponibles}."
+            ) from None
+
+    @staticmethod
+    def _resolve_credentials(
+        broker: AvailableBrokers, credentials: BrokerCredentials | None,
+    ) -> BrokerCredentials:
+        if credentials:
+            return credentials
+        # `credentials` puede llegar como un objeto VACÍO (todos los campos
+        # en "") desde un backend que aún no tiene claves para ese usuario.
+        # `BrokerCredentials.__bool__` lo detecta, así que ese caso también
+        # cae al `.env` en vez de mandar cadenas vacías al exchange.
+        del_entorno = BrokerCredentials.from_env(broker.value)
+        if del_entorno:
+            return del_entorno
+        raise ValueError(
+            f"No hay credenciales para {broker.value}. Pásalas con "
+            f"`credentials=BrokerCredentials(api_key=..., api_secret=...)`, o define "
+            f"{broker.value}_API_KEY y {broker.value}_API_SECRET en el entorno o en el .env."
         )

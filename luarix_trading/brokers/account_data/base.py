@@ -1,15 +1,23 @@
 from abc import ABC, abstractmethod
-from luarix_trading.core.models.orders import Fill, OrderAck, OrderRequest
 
 
 class AccountDataProvider(ABC):
-    """
-    Abstract base class for implementing a broker interface. 
-    Brokers are responsible for handling connections, managing orders, and retrieving market data.
+    """Todo lo que se le pregunta a la CUENTA de un broker: saldo,
+    posiciones, órdenes vivas y el detalle de una orden concreta.
+
+    Devuelve los diccionarios CRUDOS del exchange, tal cual. La
+    normalización a `OrderInfo`/`BrokerPosition` vive un piso más arriba, en
+    `Broker`: así esta capa se puede comparar renglón a renglón contra la
+    documentación de la API cuando algo no cuadra, que es exactamente lo que
+    hace falta al depurar contra un exchange real.
+
+    Solo `get_balance` es abstracto. El resto tiene un default que LEVANTA:
+    un broker que no sepa hacer algo debe decirlo, nunca devolver una lista
+    vacía que se lea como "no tienes nada".
     """
 
     @abstractmethod
-    def get_balance(self, market: str = "spot") -> dict[str, float]:
+    def get_balance(self, market: str = "spot", asset: str | None = None) -> dict[str, float]:
         """
         Retrieve the AVAILABLE balance per asset.
 
@@ -22,11 +30,26 @@ class AccountDataProvider(ABC):
             market: "spot" (por defecto) o "futures". Un broker que no
                 soporte el mercado pedido debe levantar `NotImplementedError`
                 en vez de devolver el otro en silencio.
+            asset: Filtra por un activo ("USDT"). Ver `Broker.get_balance`:
+                si el activo no está en la cuenta se devuelve `{asset: 0.0}`,
+                no `{}`.
 
         Returns:
             dict[str, float]: activo -> saldo disponible.
         """
         pass
+
+    @staticmethod
+    def _filter_asset(balances: dict[str, float], asset: str | None) -> dict[str, float]:
+        """Aplica el filtro por activo con la semántica del contrato: un
+        activo pedido y ausente vale 0.0, no desaparece del resultado."""
+        if not asset:
+            return balances
+        return {asset: float(balances.get(asset, 0.0))}
+
+    def get_positions(self, market: str = "spot", symbol: str | None = None) -> list[dict]:
+        """Posiciones abiertas, crudas. Ver `Broker.get_positions`."""
+        raise NotImplementedError(f"{type(self).__name__} no sabe listar posiciones.")
 
     def get_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[dict]:
         """Órdenes pendientes (colocadas y sin llenar) en el exchange.
@@ -42,6 +65,16 @@ class AccountDataProvider(ABC):
         """
         raise NotImplementedError(f"{type(self).__name__} no sabe listar órdenes pendientes.")
 
+    def get_order(self, symbol: str, order_id: str, market: str = "spot") -> dict:
+        """El detalle crudo de UNA orden, viva o cerrada.
+
+        Tiene que responder también por las cerradas. Derivarlo de la lista
+        de pendientes NO vale: ausente de ahí significa "llenó" O "la
+        cancelaron", y tratar las dos igual abrió posiciones fantasma en
+        producción (ver `docs/plans/bugs.md`).
+        """
+        raise NotImplementedError(f"{type(self).__name__} no sabe consultar una orden por id.")
+
     def cancel_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[str]:
         """Cancela las órdenes pendientes y devuelve los ids cancelados.
 
@@ -50,4 +83,6 @@ class AccountDataProvider(ABC):
         qué se canceló."""
         raise NotImplementedError(f"{type(self).__name__} no sabe cancelar órdenes.")
 
-   
+    def set_leverage(self, symbol: str, leverage: int, market: str = "futures") -> dict:
+        """Apalancamiento de un par en la cuenta de derivados."""
+        raise NotImplementedError(f"{type(self).__name__} no tiene cuenta de futuros.")

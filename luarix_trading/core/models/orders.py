@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -220,6 +222,165 @@ class Fill:
     def notional(self) -> float:
         """Valor total ejecutado en este fill (cantidad × precio)."""
         return self.quantity * self.price
+
+
+@dataclass(frozen=True)
+class OrderInfo:
+    """El estado COMPLETO de una orden que ya vive (o vivió) en el exchange.
+
+    `OrderAck` es lo que el broker respondió al COLOCAR; esto es lo que el
+    exchange dice de ella cuando se le pregunta después -- cuánto lleva
+    ejecutado, a qué precio medio, con qué TP/SL adjunto. Es lo que
+    devuelven `Broker.get_order()` y `Broker.get_open_orders()`.
+
+    Existe porque los dos brokers describen lo mismo con nombres distintos:
+
+    | concepto        | Binance         | Bitunix futuros | Bitunix spot  |
+    |-----------------|-----------------|-----------------|---------------|
+    | id              | `orderId`       | `orderId`       | `id`          |
+    | cantidad        | `origQty`       | `qty`           | `volume`      |
+    | ya ejecutado    | `executedQty`   | `tradeQty`      | `dealVolume`  |
+    | lado            | `"BUY"`/`"SELL"`| `"BUY"`/`"SELL"`| `1` / `2`     |
+    | parcial         | `PARTIALLY_FILLED` | `PART_FILLED` | `PART_FILLED` |
+
+    Sin esta capa, cualquier código que quiera funcionar con los dos
+    acaba con un `if broker == ...` por cada campo. El diccionario original
+    del exchange sigue disponible entero en `raw`.
+    """
+    order_id: str
+    symbol: str
+    status: OrderStatus
+    side: Side | None = None
+    order_type: str | None = None
+    quantity: float = 0.0
+    filled_quantity: float = 0.0
+    price: float | None = None
+    average_price: float | None = None
+    stop_price: float | None = None
+    tp_price: float | None = None
+    sl_price: float | None = None
+    client_order_id: str | None = None
+    reduce_only: bool = False
+    market: str = "spot"
+    created_at: datetime | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def is_open(self) -> bool:
+        """¿Sigue viva en el libro? (aceptada o a medio llenar)."""
+        return self.status in (OrderStatus.NEW, OrderStatus.PARTIALLY_FILLED)
+
+    @property
+    def remaining_quantity(self) -> float:
+        return max(self.quantity - self.filled_quantity, 0.0)
+
+    # ── Normalizadores ──────────────────────────────────────────────────
+    #
+    # Los estados que cada exchange devuelve, traducidos a `OrderStatus`
+    # (que son los nombres de Binance). Bitunix dice `PART_FILLED` donde
+    # Binance dice `PARTIALLY_FILLED`, e `INIT` ("aceptada, todavía no en el
+    # libro") no tiene equivalente: para cualquier consumidor es
+    # indistinguible de NEW -- sigue viva y no ha llenado.
+    _STATUS = {
+        "INIT": OrderStatus.NEW,
+        "NEW": OrderStatus.NEW,
+        "PENDING": OrderStatus.NEW,
+        "PART_FILLED": OrderStatus.PARTIALLY_FILLED,
+        "PARTIALLY_FILLED": OrderStatus.PARTIALLY_FILLED,
+        "FILLED": OrderStatus.FILLED,
+        "CANCELED": OrderStatus.CANCELED,
+        "CANCELLED": OrderStatus.CANCELED,
+        "EXPIRED": OrderStatus.CANCELED,
+        "REJECTED": OrderStatus.REJECTED,
+    }
+
+    @classmethod
+    def _status_of(cls, value: Any) -> OrderStatus:
+        return cls._STATUS.get(str(value or "").upper(), OrderStatus.NEW)
+
+    @staticmethod
+    def _side_of(value: Any) -> Side | None:
+        """El lado, venga como texto (`"BUY"`) o como el código NUMÉRICO del
+        spot de Bitunix (`1` = compra, `2` = venta)."""
+        text = str(value or "").upper()
+        if text in ("1", "BUY"):
+            return Side.BUY
+        if text in ("2", "SELL"):
+            return Side.SELL
+        return None
+
+    @staticmethod
+    def _float_or_none(value: Any) -> float | None:
+        """`None` tanto si el campo falta como si vale 0.
+
+        No es una licencia: los dos exchanges usan el cero como "este campo
+        no aplica a esta orden" -- una MARKET de Binance responde
+        `price: "0.00000000"`, y una orden de Bitunix sin stop responde
+        `slPrice: "0"`. Devolver `0.0` haría creer que hay un stop puesto en
+        cero, que es un nivel real y catastrófico."""
+        if value in (None, ""):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number or None
+
+    @staticmethod
+    def _time_of(value: Any) -> datetime | None:
+        """Milisegundos desde epoch -> datetime UTC. Bitunix los manda como
+        CADENA de dígitos y Binance como int; los dos caben acá."""
+        if value in (None, ""):
+            return None
+        try:
+            return datetime.fromtimestamp(int(value) / 1000, tz=timezone.utc)
+        except (TypeError, ValueError, OSError):
+            return None
+
+    @classmethod
+    def from_binance(cls, raw: dict, market: str = "spot") -> OrderInfo:
+        return cls(
+            order_id=str(raw.get("orderId", "")),
+            symbol=raw.get("symbol", ""),
+            status=cls._status_of(raw.get("status")),
+            side=cls._side_of(raw.get("side")),
+            order_type=raw.get("type"),
+            quantity=float(raw.get("origQty") or 0),
+            filled_quantity=float(raw.get("executedQty") or 0),
+            price=cls._float_or_none(raw.get("price")),
+            average_price=cls._float_or_none(raw.get("avgPrice")),
+            stop_price=cls._float_or_none(raw.get("stopPrice")),
+            client_order_id=raw.get("clientOrderId"),
+            reduce_only=bool(raw.get("reduceOnly", False)),
+            market=market,
+            created_at=cls._time_of(raw.get("time") or raw.get("updateTime")),
+            raw=raw,
+        )
+
+    @classmethod
+    def from_bitunix(cls, raw: dict, market: str = "spot") -> OrderInfo:
+        # Un mismo concepto con dos nombres según el mercado: futuros usa
+        # `qty`/`tradeQty`, spot usa `volume`/`dealVolume`. Se aceptan los
+        # dos en vez de ramificar por `market`, porque Bitunix no es
+        # consistente ni dentro del mismo mercado (`id` vs `orderId`).
+        return cls(
+            order_id=str(raw.get("orderId") or raw.get("id") or ""),
+            symbol=raw.get("symbol", ""),
+            status=cls._status_of(raw.get("status")),
+            side=cls._side_of(raw.get("side")),
+            order_type=str(raw.get("orderType") or raw.get("type") or "") or None,
+            quantity=float(raw.get("qty") or raw.get("volume") or 0),
+            filled_quantity=float(raw.get("tradeQty") or raw.get("dealVolume") or 0),
+            price=cls._float_or_none(raw.get("price")),
+            average_price=cls._float_or_none(raw.get("avgPrice") or raw.get("dealPrice")),
+            tp_price=cls._float_or_none(raw.get("tpPrice")),
+            sl_price=cls._float_or_none(raw.get("slPrice")),
+            client_order_id=raw.get("clientId") or raw.get("clientOrderId"),
+            reduce_only=str(raw.get("tradeSide") or "").upper() == "CLOSE",
+            market=market,
+            created_at=cls._time_of(raw.get("ctime") or raw.get("createTime")),
+            raw=raw,
+        )
 
 
 @dataclass

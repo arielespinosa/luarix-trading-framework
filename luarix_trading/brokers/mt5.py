@@ -4,6 +4,7 @@ from typing import Callable
 import MetaTrader5 as mt5
 
 from luarix_trading.brokers.base import Broker
+from luarix_trading.core.models.brokers import BrokerPosition
 from luarix_trading.core.models.orders import Entry, Fill, OrderAck, OrderRequest, OrderStatus, OrderType
 from luarix_trading.core.models.signals import Side
 
@@ -54,42 +55,50 @@ class MT5Broker(Broker):
         symbols = mt5.symbols_get()
         return [s.name for s in symbols] if symbols else []
 
-    def get_ticker(self, symbol: str) -> float:
+    def get_ticker(self, symbol: str, market: str = "spot") -> float:
+        # `market` se ignora: MT5 no separa spot de derivados, cada
+        # instrumento es lo que es.
         tick = mt5.symbol_info_tick(symbol)
         if tick is None:
             return 0.0
         return float((tick.ask + tick.bid) / 2)
 
-    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
+    def get_order_book(self, symbol: str, limit: int = 20, market: str = "spot") -> dict:
         return {}
 
     # ── Account ────────────────────────────────────────────────────────────
 
-    def get_balance(self, market: str = "spot") -> dict[str, float]:
+    def get_balance(self, market: str = "spot", asset: str | None = None) -> dict[str, float]:
         # `market` se ignora: MT5 expone una única cuenta.
         info = mt5.account_info()
-        if info is None:
-            return {"USDT": 0.0}
-        return {"USDT": float(info.balance)}
+        saldo = {"USDT": float(info.balance) if info is not None else 0.0}
+        return saldo if not asset else {asset: saldo.get(asset, 0.0)}
 
-    def get_positions(self) -> dict:
-        positions = mt5.positions_get()
-        if positions is None:
-            return {}
-        result = {}
-        for pos in positions:
-            result[pos.ticket] = {
-                "ticket": pos.ticket,
-                "symbol": pos.symbol,
-                "type": "BUY" if pos.type == 0 else "SELL",
-                "volume": float(pos.volume),
-                "price": float(pos.price_open),
-                "sl": float(pos.sl) if pos.sl else None,
-                "tp": float(pos.tp) if pos.tp else None,
-                "profit": float(pos.profit),
-                "magic": pos.magic,
-            }
-        return result
+    def get_positions(self, market: str = "spot", symbol: str | None = None) -> list[BrokerPosition]:
+        positions = mt5.positions_get(**({"symbol": symbol} if symbol else {}))
+        if not positions:
+            return []
+        return [
+            BrokerPosition(
+                symbol=pos.symbol,
+                # `pos.type` es 0 para compra y 1 para venta -- MT5 no usa
+                # texto acá.
+                side="LONG" if pos.type == 0 else "SHORT",
+                quantity=abs(float(pos.volume)),
+                entry_price=float(pos.price_open),
+                mark_price=float(pos.price_current or 0),
+                unrealized_pnl=float(pos.profit),
+                position_id=str(pos.ticket),
+                market=market,
+                raw={
+                    "ticket": pos.ticket,
+                    "sl": float(pos.sl) if pos.sl else None,
+                    "tp": float(pos.tp) if pos.tp else None,
+                    "magic": pos.magic,
+                },
+            )
+            for pos in positions
+        ]
 
     # ── Orders ─────────────────────────────────────────────────────────────
 
@@ -171,7 +180,26 @@ class MT5Broker(Broker):
             raw={"retcode": result.retcode},
         )
 
-    def update_order(self, symbol: str, order_id: str) -> OrderAck:
+    def update_order(
+        self,
+        symbol: str,
+        order_id: str,
+        *,
+        price: float | None = None,
+        quantity: float | None = None,
+        stop_price: float | None = None,
+        tp_price: float | None = None,
+        sl_price: float | None = None,
+        market: str = "spot",
+    ) -> OrderAck:
+        """⚠ NO modifica: cancela. MT5 sí tiene `TRADE_ACTION_MODIFY`, pero
+        este broker nunca lo implementó y devolver un ack de cancelación
+        como si fuera una modificación sería mentir sobre lo que pasó."""
+        if any(v is not None for v in (price, quantity, stop_price, tp_price, sl_price)):
+            raise NotImplementedError(
+                "MT5Broker.update_order todavía no sabe modificar una orden (haría falta "
+                "`TRADE_ACTION_MODIFY`). Sin argumentos, cancela."
+            )
         return self.cancel_order(symbol, order_id)
 
     # ── OCO (SL/TP sobre la posición) ──────────────────────────────────────

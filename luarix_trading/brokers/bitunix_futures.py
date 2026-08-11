@@ -35,7 +35,17 @@ PENDING_ORDERS = "/api/v1/futures/trade/get_pending_orders"
 ORDER_DETAIL = "/api/v1/futures/trade/get_order_detail"
 CANCEL_ORDERS = "/api/v1/futures/trade/cancel_orders"
 PLACE_ORDER = "/api/v1/futures/trade/place_order"
+# Enmienda NATIVA de una orden pendiente: cambia precio/cantidad/TP/SL sin
+# cancelarla. Es lo que hace que editar una orden en Bitunix futuros no
+# tenga la ventana de desprotección del cancelar-y-recolocar que sí sufre
+# el spot (ver `BitunixBroker.update_order`).
+MODIFY_ORDER = "/api/v1/futures/trade/modify_order"
 PENDING_POSITIONS = "/api/v1/futures/position/get_pending_positions"
+CHANGE_LEVERAGE = "/api/v1/futures/account/change_leverage"
+# Kline PÚBLICO de futuros (sin firma): no le afecta la whitelist de IP de
+# la API key. Es además el único kline de Bitunix que respeta `limit` y
+# `endTime` -- el de spot los ignora, ver `market_data/bitunix.py`.
+KLINE = "/api/v1/futures/market/kline"
 
 # La cuenta de futuros se consulta por moneda de margen, de una en una (a
 # diferencia de spot, que devuelve todas). USDT es la única realista hoy.
@@ -145,6 +155,113 @@ class BitunixFuturesClient:
             {"symbol": symbol, "orderList": [{"orderId": order_id} for order_id in order_ids]},
             action="la cancelación de órdenes de futuros", on_null={},
         )
+
+    def modify_order(
+        self,
+        order_id: str,
+        *,
+        quantity: float | None = None,
+        price: float | None = None,
+        tp_price: float | None = None,
+        sl_price: float | None = None,
+    ) -> dict:
+        """Enmienda NATIVA de una orden pendiente -- no la cancela.
+
+        Es la diferencia importante con el spot: acá la orden nunca deja de
+        existir, así que mover un stop-loss no abre una ventana en la que la
+        posición esté desprotegida.
+
+        Bitunix exige mandar `qty` y `price` SIEMPRE, aunque solo se quiera
+        tocar uno: los campos ausentes no se "conservan", se interpretan
+        como falta de parámetro. Por eso `BitunixBroker.update_order` lee
+        antes la orden con `order_detail()` y rellena lo que el llamador no
+        pasó. Hacerlo acá dentro escondería una llamada extra a la API
+        dentro de algo que parece una sola.
+
+        `tpPrice`/`slPrice` son los niveles ADJUNTOS a la orden (los que
+        viajaron en `place_order`), no órdenes propias.
+        """
+        body: dict[str, str] = {"orderId": str(order_id)}
+        if quantity is not None:
+            body["qty"] = str(quantity)
+        if price is not None:
+            body["price"] = str(price)
+        if tp_price is not None:
+            body["tpPrice"] = str(tp_price)
+            body["tpStopType"] = self.TRIGGER_TYPE
+        if sl_price is not None:
+            body["slPrice"] = str(sl_price)
+            body["slStopType"] = self.TRIGGER_TYPE
+        return self.post(MODIFY_ORDER, body, action="la modificación de la orden de futuros", on_null={})
+
+    # ── Posiciones ──────────────────────────────────────────────────────
+
+    def pending_positions(self, symbol: str | None = None) -> list[dict]:
+        """Las posiciones ABIERTAS ahora mismo.
+
+        El endpoint ya estaba declarado como constante desde hace tiempo
+        pero NADIE lo llamaba: `BitunixBroker.get_positions()` devolvía
+        `{}` fijo, o sea que este broker afirmaba no tener ninguna posición
+        abierta pasara lo que pasara. Es un endpoint firmado, así que le
+        afecta la whitelist de IP de la API key.
+
+        Campos del cuerpo: `positionId`, `symbol`, `qty` (SIN signo),
+        `side` (`BUY`/`SELL`), `avgOpenPrice`, `markPrice`, `unrealizedPNL`,
+        `leverage`, `marginMode`, `positionMode`.
+        """
+        params = {"symbol": symbol} if symbol else {}
+        data = self.get(PENDING_POSITIONS, params,
+                        action="la consulta de posiciones abiertas de futuros", on_null=[])
+        if isinstance(data, dict):
+            # Bitunix no es consistente: unos endpoints devuelven la lista
+            # pelada y otros la envuelven en una clave. Se aceptan las dos
+            # formas en vez de apostar por una.
+            return list(data.get("positionList") or data.get("list") or [])
+        return list(data or [])
+
+    def set_leverage(self, symbol: str, leverage: int, margin_coin: str = DEFAULT_MARGIN_COIN) -> dict:
+        """Apalancamiento del par. Afecta a TODA la cuenta para ese símbolo,
+        no solo a la siguiente orden -- incluida cualquier posición que otra
+        sesión tenga abierta ahí."""
+        return self.post(
+            CHANGE_LEVERAGE,
+            {"symbol": symbol, "marginCoin": margin_coin, "leverage": int(leverage)},
+            action="el cambio de apalancamiento", on_null={},
+        )
+
+    # ── Velas (público, sin firma) ──────────────────────────────────────
+
+    #-- Los intervalos que acepta el kline de futuros, verificados uno a uno
+    #-- contra la API. Ojo: NO son los códigos numéricos del kline de spot
+    #-- ("240"), que acá devuelven `data` vacío -- son los nombres estándar.
+    KLINE_INTERVALS = frozenset({
+        "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h",
+        "1d", "3d", "1w", "1M",
+    })
+
+    def kline(self, symbol: str, interval: str, limit: int = 200,
+              end_ms: int | None = None) -> list[dict]:
+        """Hasta `limit` velas que TERMINAN en `end_ms` (por defecto, ahora).
+
+        Devuelve de la más reciente a la más antigua, que es como responde
+        el endpoint. Ordenarlas es responsabilidad de quien las consume
+        (`market_data/bitunix.py`), que además tiene que deduplicar al
+        paginar.
+        """
+        if interval not in self.KLINE_INTERVALS:
+            raise BitunixApiError(
+                f"El kline de futuros de Bitunix no acepta el intervalo {interval!r}. "
+                f"Disponibles: {', '.join(sorted(self.KLINE_INTERVALS))}."
+            )
+        params: dict = {"symbol": symbol, "interval": interval, "limit": limit}
+        if end_ms is not None:
+            params["endTime"] = end_ms
+        # Sin firma: es público. Se usa `requests` directo en vez de `self.get`
+        # para no gastar una firma (y para que funcione con una API key cuya
+        # IP no esté en la whitelist, que es el caso más común al depurar).
+        response = requests.get(f"{BASE_URL}{KLINE}", params=params, timeout=self.timeout)
+        response.raise_for_status()
+        return list(unwrap(response.json(), "la consulta de velas de futuros", on_null=[]) or [])
 
     # Los ÚNICOS `orderType` que acepta `/futures/trade/place_order`,
     # verificados contra la API real (un valor cualquiera devuelve
