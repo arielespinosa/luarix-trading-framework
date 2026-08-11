@@ -1,0 +1,906 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal
+from enum import Enum
+from time import sleep
+from typing import Callable, Optional
+
+import pandas as pd
+
+from luarix_trading.brokers.base import Broker
+from luarix_trading.core.models.brokers import BrokerPosition
+from luarix_trading.core.models.market import Candle
+from luarix_trading.core.models.orders import (
+    Entry,
+    Fill,
+    OrderAck,
+    OrderRequest,
+    OrderStatus as CoreOrderStatus,
+    OrderType as CoreOrderType,
+)
+from luarix_trading.core.models.signals import Side
+
+
+# ============================================================================
+# ENUMS
+# ============================================================================
+
+class OrderSide(str, Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class OrderType(str, Enum):
+    MARKET = "MARKET"
+    LIMIT = "LIMIT"
+    STOP_LOSS = "STOP_LOSS"
+    STOP_LOSS_LIMIT = "STOP_LOSS_LIMIT"
+    TAKE_PROFIT = "TAKE_PROFIT"
+    TAKE_PROFIT_LIMIT = "TAKE_PROFIT_LIMIT"
+
+
+class OrderStatus(str, Enum):
+    NEW = "NEW"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
+    FILLED = "FILLED"
+    CANCELED = "CANCELED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+
+
+class TimeInForce(str, Enum):
+    GTC = "GTC"
+    IOC = "IOC"
+    FOK = "FOK"
+
+
+class FillPolicy(str, Enum):
+    EXACT = "EXACT"
+    BINANCE = "BINANCE"
+    WORST_CASE = "WORST_CASE"
+    BEST_CASE = "BEST_CASE"
+
+
+# ============================================================================
+# ORDER
+# ============================================================================
+
+@dataclass(slots=True)
+class PaperOrder:
+
+    symbol: str
+    side: OrderSide
+    type: OrderType
+    quantity: Decimal
+    price: Optional[Decimal] = None
+    stop_price: Optional[Decimal] = None
+    time_in_force: TimeInForce = TimeInForce.GTC
+    client_order_id: Optional[str] = None
+    order_id: Optional[int] = None
+    order_list_id: int = -1
+    status: OrderStatus = OrderStatus.NEW
+    executed_qty: Decimal = Decimal("0")
+    cumulative_quote_qty: Decimal = Decimal("0")
+    fill_price: Optional[Decimal] = None
+    transact_time: Optional[datetime] = None
+    working_time: Optional[datetime] = None
+    commission: Decimal = Decimal("0")
+    commission_asset: Optional[str] = None
+    is_oco_leg: bool = False
+    parent_oco_id: Optional[int] = None
+    metadata: dict = field(default_factory=dict)
+
+    @property
+    def remaining_qty(self) -> Decimal:
+        return self.quantity - self.executed_qty
+
+    @property
+    def is_open(self) -> bool:
+        return self.status in (OrderStatus.NEW, OrderStatus.PARTIALLY_FILLED)
+
+    @property
+    def is_closed(self) -> bool:
+        return self.status in (
+            OrderStatus.FILLED,
+            OrderStatus.CANCELED,
+            OrderStatus.REJECTED,
+            OrderStatus.EXPIRED,
+        )
+
+
+# ============================================================================
+# OCO
+# ============================================================================
+
+@dataclass(slots=True)
+class PaperOCO:
+
+    list_id: int
+    symbol: str
+    tp_order: PaperOrder
+    sl_order: PaperOrder
+    active: bool = True
+    created_at: datetime = field(default_factory=datetime.utcnow)
+
+    def cancel(self):
+        self.active = False
+        if self.tp_order.is_open:
+            self.tp_order.status = OrderStatus.CANCELED
+        if self.sl_order.is_open:
+            self.sl_order.status = OrderStatus.CANCELED
+
+
+# ============================================================================
+# POSITION
+# ============================================================================
+
+@dataclass(slots=True)
+class PaperPosition:
+
+    symbol: str
+    side: OrderSide
+    quantity: Decimal
+    entry_price: Decimal
+    entry_time: datetime
+    order_id: int
+    oco_id: Optional[int] = None
+    closed: bool = False
+    exit_price: Optional[Decimal] = None
+    exit_time: Optional[datetime] = None
+    pnl: Decimal = Decimal("0")
+
+
+# ============================================================================
+# ENGINE STATE
+# ============================================================================
+
+@dataclass(slots=True)
+class EngineState:
+
+    next_order_id: int = 1
+    next_oco_id: int = 1
+    pending_orders: list[PaperOrder] = field(default_factory=list)
+    filled_orders: list[PaperOrder] = field(default_factory=list)
+    canceled_orders: list[PaperOrder] = field(default_factory=list)
+    rejected_orders: list[PaperOrder] = field(default_factory=list)
+    oco_orders: list[PaperOCO] = field(default_factory=list)
+    positions: list[PaperPosition] = field(default_factory=list)
+
+    def generate_order_id(self) -> int:
+        oid = self.next_order_id
+        self.next_order_id += 1
+        return oid
+
+    def generate_oco_id(self) -> int:
+        oid = self.next_oco_id
+        self.next_oco_id += 1
+        return oid
+
+
+def _fmt(value) -> str:
+    if value is None:
+        return "0"
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    return str(value)
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedExecutionReport:
+    """Un execution report (mismo shape Binance que emite
+    `ExecutionReportFactory.build`) traducido a campos tipados -- evita que
+    cada consumidor (backtesting, dispatch en vivo) tenga que acordarse de
+    las claves de una letra del wire format.
+
+    Parameters
+    ----------
+    execution_type:
+        Tipo de evento (``"NEW"``, ``"TRADE"``, ``"CANCELED"``, ...).
+    symbol:
+        El par operado (`s` del wire format).
+    order_id:
+        Identificador de la orden en el broker (simulado o real).
+    oco_list_id:
+        Identificador del grupo OCO al que pertenece esta orden, `None` si
+        no es parte de uno.
+    side:
+        Lado de la orden tal como lo reporta el broker (``"BUY"``/``"SELL"``).
+    direction:
+        `side` traducido a la nomenclatura de posición (``"LONG"``/``"SHORT"``).
+    order_type:
+        Tipo de orden (``"MARKET"``, ``"LIMIT"``, ...).
+    event_time:
+        Instante del evento, en UTC.
+    commission_paid:
+        Comisión real cobrada en este evento, en la moneda de cotización.
+        `0.0` en eventos que no representan un fill (``NEW``/``CANCELED``).
+    fill_price:
+        Precio de ejecución de este evento (`L`, "last price" del wire
+        format). `0.0` en eventos que no representan un fill.
+    quantity:
+        Cantidad ejecutada acumulada de la orden (`z`, "cumulative filled
+        quantity"). `0.0` en eventos que no representan un fill.
+    """
+
+    execution_type: str
+    symbol: str
+    order_id: str
+    oco_list_id: str | None
+    side: str
+    direction: str
+    order_type: str
+    event_time: datetime
+    commission_paid: float
+    fill_price: float
+    quantity: float
+
+    @property
+    def is_new_entry_signal(self) -> bool:
+        """`True` si este evento es la apertura de una orden nueva que no
+        forma parte de un OCO -- la señal de entrada de un trade.
+        """
+        return self.execution_type == "NEW" and self.oco_list_id is None
+
+    @property
+    def is_oco_leg_cancellation(self) -> bool:
+        """`True` si este evento es la cancelación automática de la pata
+        perdedora de un OCO (el TP o SL que no se ejecutó porque la otra
+        pata ya cerró la posición).
+        """
+        return self.execution_type == "CANCELED" and self.oco_list_id is not None
+
+    @property
+    def is_trade_fill(self) -> bool:
+        """`True` si este evento es un fill real (entrada o salida)."""
+        return self.execution_type == "TRADE"
+
+
+class ExecutionReportFactory:
+    """Genera el mismo diccionario que envía Binance mediante el UserDataStream."""
+
+    @staticmethod
+    def build(order: PaperOrder, execution_type: str, event_time: datetime | None = None) -> dict:
+        if event_time is None:
+            event_time = datetime.utcnow()
+
+        last_price = order.fill_price or order.price or Decimal("0")
+        last_qty = order.executed_qty
+
+        return {
+            "e": "executionReport",
+            "E": int(event_time.timestamp() * 1000),
+            "s": order.symbol,
+            "c": order.client_order_id or "",
+            "S": order.side.value,
+            "o": order.type.value,
+            "f": order.time_in_force.value,
+            "q": _fmt(order.quantity),
+            "p": _fmt(order.price),
+            "P": _fmt(order.stop_price),
+            "F": "0",
+            "g": order.order_list_id,
+            "C": "",
+            "x": execution_type,
+            "X": order.status.value,
+            "r": "NONE",
+            "i": order.order_id,
+            "l": _fmt(last_qty),
+            "z": _fmt(order.executed_qty),
+            "L": _fmt(last_price),
+            "n": _fmt(order.commission),
+            "N": order.commission_asset,
+            "T": int((order.transact_time or event_time).timestamp() * 1000),
+            "t": -1,
+            "I": order.order_id,
+            "w": order.is_open,
+            "m": False,
+            "M": False,
+            "O": int((order.working_time or event_time).timestamp() * 1000),
+            "Z": _fmt(order.cumulative_quote_qty),
+            "Y": _fmt(last_qty * last_price),
+            "Q": "0",
+            "W": int((order.working_time or event_time).timestamp() * 1000),
+            "V": "NONE",
+        }
+
+    @staticmethod
+    def parse(report: dict) -> ParsedExecutionReport:
+        """El inverso de `build()`: traduce un execution report ya emitido de
+        vuelta a un `ParsedExecutionReport` tipado.
+
+        La comisión (`commission_paid`) se deriva de `n` (comisión en el
+        activo base) × `L` (precio de ejecución) -- lo que de verdad salió
+        de la caja en la moneda de cotización, igual que `_fill` la
+        descuenta del balance. Vale `0.0` en reports que no representan un
+        fill (`n` viene en `"0"` para esos, ver `build()`).
+        """
+        side = report["S"]
+        oco_list_id = str(report["g"]) if report.get("g") not in (-1, None) else None
+        try:
+            fill_price = float(report.get("L") or 0)
+        except (TypeError, ValueError):
+            fill_price = 0.0
+        try:
+            quantity = float(report.get("z") or 0)
+        except (TypeError, ValueError):
+            quantity = 0.0
+        try:
+            commission_paid = float(report.get("n") or 0) * fill_price
+        except (TypeError, ValueError):
+            commission_paid = 0.0
+        return ParsedExecutionReport(
+            execution_type=report["x"],
+            symbol=report["s"],
+            order_id=str(report["i"]),
+            oco_list_id=oco_list_id,
+            side=side,
+            direction="LONG" if side == "BUY" else "SHORT",
+            order_type=report["o"],
+            event_time=datetime.fromtimestamp(report["T"] / 1000, tz=timezone.utc),
+            commission_paid=commission_paid,
+            fill_price=fill_price,
+            quantity=quantity,
+        )
+
+    @staticmethod
+    def new(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="NEW")
+
+    @staticmethod
+    def fill(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="TRADE")
+
+    @staticmethod
+    def cancel(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="CANCELED")
+
+    @staticmethod
+    def reject(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="REJECTED")
+
+    @staticmethod
+    def expire(order: PaperOrder):
+        return ExecutionReportFactory.build(order, execution_type="EXPIRED")
+
+
+# ============================================================================
+# PAPER BROKER
+# ============================================================================
+
+class PaperBroker(Broker):
+    """Simulador de broker que imita la interfaz de BinanceBroker para backtesting.
+
+    No consulta datos de mercado. El precio actual se actualiza llamando a on_candle()
+    en cada iteración del backtest. Las órdenes LIMIT se llenan cuando la vela
+    toca el precio objetivo.
+    """
+    DATA_PATH = "backtests_data"
+    supports_independent_orders = True
+    # El simulador implementa OCO de verdad (`place_oco_order` + la
+    # cancelación de la pierna hermana en `_cancel_other_leg`), así que se
+    # comporta como Binance y no como Bitunix.
+    supports_oco = True
+
+    def __init__(
+        self,
+        initial_balance: float = 10_000.0,
+        commission: float = 0.001, 
+        on_kline: Callable | None = None,
+        on_execution_report: Callable | None = None, 
+        speed: float = 0.2,     
+    ):
+        self.state = EngineState()
+        self._balance = initial_balance
+        self._commission = commission
+        self._last_close: float = 0.0
+        self.on_execution_report = on_execution_report
+        self.on_kline = on_kline
+        self.on_candle_processed = None
+        self._candles: dict[str, dict[str, pd.DataFrame]] = {}
+        self.speed = speed
+
+    def list_active(self) -> list:
+        return list(self._candles.keys())
+
+    # ── Carga de datos históricos ────────────────────────────────────────────
+
+    def load_csv(self, symbol: str, timeframe: str, filepath: str):
+        """Carga velas desde un CSV y las almacena internamente."""
+        df = pd.read_csv(filepath)
+        if 'Unnamed: 0' in df.columns:
+            df = df.drop(columns='Unnamed: 0')
+        df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_localize(None)
+        self._candles.setdefault(symbol, {})[timeframe] = df
+
+    def get_historical_data(
+            self, 
+            symbol: str, 
+            timeframe: str,
+            start: datetime | None = None,
+            limit: int | None = None
+        ) -> pd.DataFrame:
+        """Devuelve velas históricas almacenadas."""
+        df = self._candles.get(symbol, {}).get(timeframe)
+        if df is None:
+            return pd.DataFrame()
+        result = df.copy()
+        if start is not None:
+            result = result[result["date"] > start]
+        if limit is not None:
+            result = result.head(limit)
+        return result
+
+    def prepare_data(self, symbol: str, data_path: str | None = None) -> None:
+        """Carga los CSVs de 4h y 1d para un símbolo.
+
+        Cada broker sabe cómo preparar sus propios datos de mercado.
+        PaperBroker los lee de disco; BinanceBroker los bajaría de la API, etc.
+        """
+        base = data_path or self.DATA_PATH
+        self.load_csv(symbol, "4h", f"{base}/{symbol}/4h.csv")
+        self.load_csv(symbol, "1d", f"{base}/{symbol}/1d.csv")
+
+    # ── Broker ABC: conexión y mercado ────────────────────────────────────────
+
+    def connect(self) -> None:
+        pass
+
+    def get_ticker(self, symbol: str, market: str = "spot") -> float:
+        return self._last_close
+
+    def get_order_book(self, symbol: str, limit: int = 20, market: str = "spot") -> dict:
+        return {}
+
+    def get_balance(self, market: str = "spot", asset: str | None = None) -> dict[str, float]:
+        # `market` se ignora: el broker simulado tiene una sola bolsa de
+        # capital, no cuentas separadas de spot y futuros.
+        saldo = {"USDT": self._balance}
+        # Mismo contrato que los brokers reales: un activo pedido y ausente
+        # vale 0.0, no desaparece del resultado.
+        return saldo if not asset else {asset: saldo.get(asset, 0.0)}
+
+    def get_positions(self, market: str = "spot", symbol: str | None = None) -> list[BrokerPosition]:
+        """Las posiciones abiertas del simulador, con la MISMA forma que las
+        de un broker real.
+
+        Antes devolvía `{símbolo: cantidad}`, que no se parecía a lo que
+        devuelve ningún otro broker -- o sea que un grafo que leyera
+        posiciones funcionaba en simulación y fallaba en real, o al revés.
+        """
+        posiciones = [
+            BrokerPosition(
+                symbol=p.symbol,
+                # `PaperPosition.side` es BUY/SELL y su `quantity` siempre
+                # positiva, igual que en Bitunix -- la dirección va aparte.
+                side="LONG" if p.side == OrderSide.BUY else "SHORT",
+                quantity=abs(float(p.quantity)),
+                entry_price=float(p.entry_price),
+                mark_price=self._last_close,
+                market=market,
+                raw={"paper": True},
+            )
+            for p in self.state.positions
+            if not p.closed and (symbol is None or p.symbol == symbol)
+        ]
+        return [p for p in posiciones if p.quantity > 0]
+
+    def mark_to_market_equity(self, symbol: str, price: float) -> float:
+        """El capital de verdad: efectivo MÁS el valor de mercado de lo que
+        sigue abierto para `symbol`, valorado a `price`.
+
+        `get_balance()["USDT"]` a secas NO es el capital: es la caja. Este
+        simulador opera al contado, así que VENDER acredita el importe en
+        USDT en el acto y COMPRAR lo debita (`_fill`). Una posición corta
+        todavía abierta deja por tanto la caja inflada con el producto de
+        una venta que aún no se ha recomprado.
+
+        Caso real que lo destapó: una corrida que terminó con UN corto
+        abierto de 0,045 BTC @ 66.699 informaba `final_capital = 12.998`
+        sobre 10.000 iniciales -- +30% y un APR del 198% con **cero
+        operaciones cerradas**. Esos 2.998 eran, exactamente, 0,045 ×
+        66.699: el importe de la venta pendiente de recomprar. Dinero que no
+        existía.
+
+        Con la posición valorada a precio de mercado, esa misma corrida da
+        ~9.997: los 10.000 menos la comisión de abrir. Que es lo correcto --
+        abrir una posición no gana ni pierde nada todavía.
+
+        `price` es el cierre de la vela actual. Solo se valoran las
+        posiciones de `symbol`: un consumidor multi-par necesita el precio
+        de cada uno y llamar esto una vez por símbolo.
+        """
+        efectivo = self._balance
+        simbolo = symbol.upper()
+        exposicion = 0.0
+        for posicion in self.state.positions:
+            if posicion.closed or posicion.symbol.upper() != simbolo:
+                continue
+            cantidad = float(posicion.quantity)
+            lado = str(getattr(posicion.side, "value", posicion.side)).upper()
+            # Un largo TIENE el activo (suma); un corto lo DEBE (resta). La
+            # caja ya lleva la pata contraria de la entrada, así que esto la
+            # compensa y deja el no realizado como única diferencia.
+            exposicion += cantidad * price if lado == "BUY" else -cantidad * price
+        return efectivo + exposicion
+
+    # ── Broker ABC: órdenes ───────────────────────────────────────────────────
+
+    def place_order(self, order: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        side = OrderSide(order.side.value)
+        qty = Decimal(str(order.quantity))
+        price = Decimal(str(order.price)) if order.price else None
+        # Históricamente esto ignoraba `order.order_type` por completo (MARKET
+        # también terminaba como LIMIT interno -- comportamiento pre-existente,
+        # no se toca). La única rama nueva es STOP_LOSS_LIMIT, para una orden
+        # de stop independiente (no ligada a un OCO) -- ver
+        # workflows/execution/position_manager.py.
+        stop_price = None
+        if order.order_type == CoreOrderType.STOP_LOSS_LIMIT:
+            order_type = OrderType.STOP_LOSS_LIMIT
+            stop_price = Decimal(str(order.stop_price)) if order.stop_price is not None else None
+        else:
+            order_type = OrderType.LIMIT
+            if price is None:
+                # Una orden MARKET llega aca sin `price` (se trata como LIMIT
+                # interno, ver el comentario de arriba) -- `_filled()` hace
+                # `float(order.price)` sin resguardo para esta rama, asi que
+                # dejarlo en `None` revienta con TypeError en el primer
+                # `on_candle()` que la intente emparejar. `_last_close` es el
+                # cierre de la vela que se esta procesando AHORA MISMO (se
+                # setea al principio de `on_candle`, antes de la cola de
+                # matching) -- ejecutarla "a mercado" contra ese precio es
+                # exactamente lo que el nombre promete.
+                price = Decimal(str(self._last_close))
+
+        paper_order = PaperOrder(
+            symbol=order.symbol,
+            side=side,
+            type=order_type,
+            quantity=qty,
+            price=price,
+            stop_price=stop_price,
+            client_order_id=order.client_order_id,
+            order_id=self.state.generate_order_id(),
+            status=OrderStatus.NEW,
+            working_time=datetime.utcnow(),
+        )
+
+        self.state.pending_orders.append(paper_order)
+        self._emit(ExecutionReportFactory.new(paper_order))
+
+        return OrderAck(
+            exchange_order_id=str(paper_order.order_id),
+            client_order_id=order.client_order_id,
+            symbol=order.symbol,
+            side=order.side,
+            status=CoreOrderStatus.NEW,
+        ), []
+
+    def get_order_status(self, symbol: str, order_id: str, market: str = "spot") -> CoreOrderStatus:
+        """El simulador tiene la verdad en memoria -- no hace falta derivarla
+        de la lista de pendientes como en `Broker.get_order_status`."""
+        for order in self.state.pending_orders:
+            if str(order.order_id) == str(order_id):
+                return CoreOrderStatus.NEW
+        for order in self.state.filled_orders:
+            if str(order.order_id) == str(order_id):
+                return CoreOrderStatus.FILLED
+        return CoreOrderStatus.CANCELED
+
+    def cancel_order(self, symbol: str, order_id: str, market: str = "spot") -> OrderAck:
+        for order in self.state.pending_orders:
+            if str(order.order_id) != order_id:
+                continue
+            order.status = OrderStatus.CANCELED
+            self.state.pending_orders.remove(order)
+            self._emit(ExecutionReportFactory.cancel(order))
+            return OrderAck(
+                exchange_order_id=order_id,
+                symbol=symbol,
+                side=Side(order.side.value),
+                status=CoreOrderStatus.CANCELED,
+            )
+        return OrderAck(symbol=symbol, status=CoreOrderStatus.REJECTED)
+
+    def update_order(
+        self,
+        symbol: str,
+        order_id: str,
+        *,
+        price: float | None = None,
+        quantity: float | None = None,
+        stop_price: float | None = None,
+        tp_price: float | None = None,
+        sl_price: float | None = None,
+        market: str = "spot",
+    ) -> OrderAck:
+        """Modifica una orden pendiente del simulador.
+
+        Se hace IN SITU sobre la orden: acá no hay ninguna razón para
+        cancelar y recolocar (que es lo único que permite el spot de un
+        exchange real), y hacerlo cambiaría el `order_id` y rompería
+        cualquier seguimiento del backtest.
+
+        Sin ningún valor nuevo, cancela -- que es lo que este método hacía
+        SIEMPRE antes, ignorando por completo que se le pidiera una
+        modificación.
+        """
+        if price is None and quantity is None and stop_price is None:
+            return self.cancel_order(symbol, order_id)
+
+        for order in self.state.pending_orders:
+            if str(order.order_id) != str(order_id):
+                continue
+            if price is not None:
+                order.price = Decimal(str(price))
+            if quantity is not None:
+                order.quantity = Decimal(str(quantity))
+            if stop_price is not None:
+                order.stop_price = Decimal(str(stop_price))
+            return OrderAck(
+                exchange_order_id=str(order_id),
+                client_order_id=order.client_order_id,
+                symbol=symbol,
+                side=Side(order.side.value),
+                status=CoreOrderStatus.NEW,
+                raw={"paper": True, "updated": True},
+            )
+        return OrderAck(symbol=symbol, status=CoreOrderStatus.REJECTED,
+                        raw={"error": f"no hay ninguna orden pendiente con id {order_id}"})
+
+    # ── Broker ABC: OCO ───────────────────────────────────────────────────────
+
+    def place_oco_order(
+        self,
+        symbol: str,
+        side: Side,
+        quantity: float,
+        take_profit_price: float,
+        stop_price: float,
+        stop_limit_price: float,
+    ) -> tuple[str, OrderAck, OrderAck]:
+        list_id = self.state.generate_oco_id()
+        paper_side = OrderSide(side.value)
+        qty = Decimal(str(quantity))
+        now = datetime.utcnow()
+
+        tp = PaperOrder(
+            symbol=symbol,
+            side=paper_side,
+            type=OrderType.LIMIT,
+            quantity=qty,
+            price=Decimal(str(take_profit_price)),
+            order_id=self.state.generate_order_id(),
+            order_list_id=list_id,
+            is_oco_leg=True,
+            working_time=now,
+        )
+        sl = PaperOrder(
+            symbol=symbol,
+            side=paper_side,
+            type=OrderType.STOP_LOSS_LIMIT,
+            quantity=qty,
+            price=Decimal(str(stop_limit_price)),
+            stop_price=Decimal(str(stop_price)),
+            order_id=self.state.generate_order_id(),
+            order_list_id=list_id,
+            is_oco_leg=True,
+            working_time=now,
+        )
+
+        oco = PaperOCO(list_id=list_id, symbol=symbol, tp_order=tp, sl_order=sl)
+        self.state.oco_orders.append(oco)
+        self.state.pending_orders.append(tp)
+        self.state.pending_orders.append(sl)
+
+        self._emit(ExecutionReportFactory.new(tp))
+        self._emit(ExecutionReportFactory.new(sl))
+
+        tp_ack = OrderAck(
+            exchange_order_id=str(tp.order_id),
+            symbol=symbol,
+            side=side,
+            status=CoreOrderStatus.NEW,
+        )
+        sl_ack = OrderAck(
+            exchange_order_id=str(sl.order_id),
+            symbol=symbol,
+            side=side,
+            status=CoreOrderStatus.NEW,
+        )
+        return str(list_id), tp_ack, sl_ack
+
+    def cancel_oco(self, symbol: str, oco_list_id: int) -> OrderAck:
+        target_id = int(oco_list_id)
+        for oco in self.state.oco_orders:
+            if oco.list_id != target_id:
+                continue
+            for leg in (oco.tp_order, oco.sl_order):
+                if leg in self.state.pending_orders:
+                    leg.status = OrderStatus.CANCELED
+                    self.state.pending_orders.remove(leg)
+                    self._emit(ExecutionReportFactory.cancel(leg))
+            oco.active = False
+            return OrderAck(
+                exchange_order_id=str(oco_list_id),
+                symbol=symbol,
+                side=Side(oco.tp_order.side.value),
+                status=CoreOrderStatus.CANCELED,
+            )
+        return OrderAck(symbol=symbol, status=CoreOrderStatus.REJECTED)
+
+    def update_oco(
+        self,
+        entry: "Entry",
+        new_tp: float,
+        new_sl: float,
+        new_sl_limit: float,
+    ) -> tuple[str, OrderAck, OrderAck]:
+        if entry.oco_list_id is not None:
+            self.cancel_oco(entry.symbol, int(entry.oco_list_id))
+        closing_side = Side.SELL if entry.side == Side.BUY else Side.BUY
+        return self.place_oco_order(
+            symbol=entry.symbol,
+            side=closing_side,
+            quantity=entry.quantity,
+            take_profit_price=new_tp,
+            stop_price=new_sl,
+            stop_limit_price=new_sl_limit,
+        )
+
+    # ── Backtesting ───────────────────────────────────────────────────────────
+
+    def on_candle(self, symbol:str, interval:str, tick: pd.Series):
+        """Avanza la simulación con una nueva vela. Se llama en cada tick del backtest."""
+        candle = Candle.from_dataframe_row(symbol=symbol, timeframe=interval, row=tick)
+        self._last_close = float(candle.close)
+
+        # Check if current tick activate any pending order
+        while True:
+            filled_any = False
+            for order in list(self.state.pending_orders):
+                if self._filled(order, candle):
+                    self._fill(order, candle)
+                    filled_any = True
+            if not filled_any:
+                break
+        
+        # Submit tick to strategy.on_kline simulating websockets
+        self.on_kline(tick=candle)
+
+    # ── Simulación interna ────────────────────────────────────────────────────
+
+    def _fill_market(self, paper_order: PaperOrder, original: OrderRequest) -> tuple[OrderAck, list[Fill]]:
+        price = Decimal(str(self._last_close))
+        paper_order.price = price
+        paper_order.fill_price = price
+        paper_order.executed_qty = paper_order.quantity
+        paper_order.cumulative_quote_qty = paper_order.quantity * price
+        paper_order.status = OrderStatus.FILLED
+        paper_order.transact_time = datetime.utcnow()
+        paper_order.commission = paper_order.quantity * Decimal(str(self._commission))
+
+        notional = float(paper_order.quantity * price)
+        commission_quote = float(paper_order.commission * price)
+        if paper_order.side == OrderSide.BUY:
+            self._balance -= notional + commission_quote
+        else:
+            self._balance += notional - commission_quote
+
+        self.state.filled_orders.append(paper_order)
+        self._emit(ExecutionReportFactory.fill(paper_order))
+
+        ack = OrderAck(
+            exchange_order_id=str(paper_order.order_id),
+            client_order_id=original.client_order_id,
+            symbol=original.symbol,
+            side=original.side,
+            status=CoreOrderStatus.FILLED,
+        )
+        fill = Fill(
+            symbol=original.symbol,
+            side=original.side,
+            quantity=float(paper_order.executed_qty),
+            price=float(price),
+            fee=float(paper_order.commission),
+            exchange_order_id=str(paper_order.order_id),
+            client_order_id=original.client_order_id,
+        )
+        return ack, [fill]
+
+    def _filled(self, order: PaperOrder, candle) -> bool:
+        # Una vela solo puede llenar órdenes de SU MISMO par. Parece obvio y no
+        # se comprobaba: `on_candle` recorre TODAS las pendientes y las
+        # comparaba por precio a secas. Con una estrategia de LTCUSDT corriendo
+        # sobre velas de BTCUSDT (caso real de un backtest mal configurado), una
+        # orden límite de LTC a 63 dólares se llenaba en la primera vela de BTC
+        # -- cualquier precio de BTC está por encima. El resultado era un
+        # backtest lleno de operaciones que nunca podrían haber ocurrido.
+        #
+        # Comparación laxa en mayúsculas: los símbolos entran por varios
+        # caminos (config del nodo, `Instrument.pk`, el propio broker) y no
+        # todos garantizan el mismo casing. Una vela SIN símbolo no bloquea:
+        # este helper también se llama con objetos mínimos (tests, un
+        # `SimpleNamespace` con solo high/low), y reventar ahí sería peor que
+        # no poder comprobar el par.
+        candle_symbol = getattr(candle, "symbol", None)
+        if candle_symbol and str(order.symbol).upper() != str(candle_symbol).upper():
+            return False
+        if order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price:
+            trigger = float(order.stop_price)
+            if order.side == OrderSide.SELL:
+                return candle.low <= trigger
+            return candle.high >= trigger
+        if order.side == OrderSide.BUY:
+            return candle.low <= float(order.price)
+        return candle.high >= float(order.price)
+
+    def _fill(self, order: PaperOrder, candle):
+        fill_price = order.stop_price if order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price else order.price
+        
+        order.status = OrderStatus.FILLED
+        order.executed_qty = order.quantity
+        order.fill_price = fill_price
+        # `open_time`, not `close_time` -- same "open_time represents this
+        # candle" convention used everywhere else (paper_runner.py's
+        # tick.open_time, the frontend's toEpochTime/toTime). close_time
+        # (e.g. "19:59:59.999" for the 16:00-20:00 candle) is still the SAME
+        # candle, but reads as if it belongs to the NEXT one, which looked
+        # like an off-by-one candle offset on the chart even though the fill
+        # itself was always on the correct candle.
+        order.transact_time = candle.open_time
+        order.cumulative_quote_qty = order.quantity * fill_price
+        order.commission = order.quantity * Decimal(str(self._commission))
+
+        notional = float(order.quantity * fill_price)
+        commission_quote = float(order.commission * fill_price)
+        if order.side == OrderSide.BUY:
+            self._balance -= notional + commission_quote
+        else:
+            self._balance += notional - commission_quote
+
+        if order in self.state.pending_orders:
+            self.state.pending_orders.remove(order)
+
+        self.state.filled_orders.append(order)
+        self._emit(ExecutionReportFactory.fill(order))
+
+        if order.is_oco_leg:
+            self._cancel_other_leg(order)
+
+        tag = "ENTRY" if not order.is_oco_leg else ("TP" if order.type == OrderType.LIMIT else "SL")
+        print(f"  [FILL] {tag} {order.side.value} qty={float(order.quantity):.4f} "
+              f"price={float(fill_price):.2f} balance={self._balance:.2f}")
+
+    def _cancel_other_leg(self, filled_order: PaperOrder):
+        for oco in self.state.oco_orders:
+            if oco.list_id != filled_order.order_list_id:
+                continue
+            other = oco.sl_order if filled_order == oco.tp_order else oco.tp_order
+            if other in self.state.pending_orders:
+                other.status = OrderStatus.CANCELED
+                self.state.pending_orders.remove(other)
+                self._emit(ExecutionReportFactory.cancel(other))
+            oco.active = False
+            break
+
+    def _emit(self, report):
+        if self.on_execution_report:
+            self.on_execution_report(report)
+
+    # ── Simulación de websocket de velas ────────────────────────────────────────
+    def start_simulation(self, symbol:str, interval:str, start:datetime, limit:int | None = None):
+        if not (self.on_kline and callable(self.on_kline)) or \
+           not (self.on_execution_report and callable(self.on_execution_report)):
+            raise ValueError("on_kline and on_execution_report cant be None and must be callable")
+        operative_dataframe = self.get_historical_data(symbol=symbol, timeframe=interval, start=start, limit=limit)
+        for _, tick in operative_dataframe.iterrows():
+            self.on_candle(symbol=symbol, interval=interval, tick=tick)
+
+            # Post-candle callback (stats, graph, reset after strategy)
+            if self.on_candle_processed:
+                self.on_candle_processed(tick_dict=tick.to_dict())
+
+            sleep(self.speed)
