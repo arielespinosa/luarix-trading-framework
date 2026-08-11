@@ -1112,3 +1112,113 @@ usuario en cuanto ponga las claves:
 
 Se generan desde un script (`.ipynb` es JSON con el código troceado en listas de líneas y
 editarlo a mano rompe el fichero); si hay que tocarlos mucho, es más cómodo regenerarlos.
+
+---
+
+# Documentación MkDocs y hallazgos al escribirla (2026-08-11)
+
+Se documentó el paquete entero con MkDocs (`mkdocs.yml` + `docs/`, 21 páginas)
+porque lo van a consumir `luarix-web-server` y `luarix-orchestator` y necesitan
+saber usar la factory, colocar órdenes, poner TP/SL, leer balance, etc.
+
+`docs/plans/` (este fichero incluido) queda **fuera del sitio** vía
+`exclude_docs`: son notas internas de trabajo, no documentación de la librería.
+Siguen en el repo.
+
+Construye limpio en modo estricto (`mkdocs build --strict`), o sea sin enlaces
+internos rotos.
+
+## Hallazgo 1 — `MT5Broker` no declaraba ningún flag de capacidad — ARREGLADO
+
+Al montar la tabla de capacidades para la documentación salió que `MT5Broker`
+no declara `supports_oco`, `supports_futures` ni `supports_independent_orders`:
+heredaba los tres en `False` de `Broker`.
+
+Pero su `place_oco_order` **sí funciona**: pone el stop-loss y el take-profit
+sobre la POSICIÓN y es el servidor de MT5 quien los gestiona. Una sola llamada
+con exclusividad garantizada, que es exactamente lo que el flag promete aunque
+MT5 no lo llame "OCO".
+
+**Consecuencia**: con `supports_oco = False` Y `supports_independent_orders =
+False`, un motor que consulte los dos flags para decidir cómo proteger una
+posición se queda **sin ningún camino válido** contra este broker. No es un bug
+que haya mordido todavía (nadie opera MT5 hoy), pero estaba armado.
+
+Arreglado declarando los tres explícitamente, con el motivo de cada uno:
+
+| | Valor | Por qué |
+|---|---|---|
+| `supports_oco` | `True` | `place_oco_order` funciona vía SL/TP de la posición |
+| `supports_futures` | `False` | MT5 no separa spot de derivados; ignora `market` |
+| `supports_independent_orders` | `False` | `update_order` ni siquiera modifica |
+
+Tabla completa tras el cambio:
+
+```
+broker            futures    oco  independent
+BinanceBroker        True   True         True
+BitunixBroker        True  False         True
+PaperBroker         False   True         True
+MT5Broker           False   True        False
+```
+
+## Hallazgo 2 — `luarix-web-server` tiene los imports ROTOS (no es este repo)
+
+Revisando cómo consumen el paquete los dos repos, para que la sección de
+integración no fuera inventada, apareció que **`luarix-web-server` no puede
+importar este paquete hoy**. Un find-and-replace mal hecho dejó
+`marketdata/services.py` así:
+
+```python
+from luarix_trading_framework.brokers.base import Broker      # el módulo no existe
+ranges.luarix_trading_frameworkend((range_start, previous))   # era `ranges.append(...)`
+# ... if 2+ real providers hluarix_trading_frameworken to have ...   era `happen`
+```
+
+O sea que el reemplazo pisó la subcadena `app` **dentro de otras palabras**:
+`append` → `luarix_trading_frameworkend`, `happen` → `hluarix_trading_frameworken`.
+Hay al menos 4 sitios así en ese fichero.
+
+La confusión de fondo: `luarix_trading_framework` es el nombre de
+**distribución** (el de `pip install`), no el de importación. El de importación
+es `luarix_trading`.
+
+Además, otros módulos de ese repo siguen apuntando al namespace muerto `app.*`:
+
+| Fichero | Import actual | Debe ser |
+|---|---|---|
+| `marketdata/services.py` | `luarix_trading_framework.brokers.*` | `luarix_trading.brokers.*` |
+| `backtesting/execution/paper_runner.py` | `app.brokers.paper` | `luarix_trading.brokers.paper` |
+| `marketdata/coverage.py` | `app.brokers.market_data.provider` | `luarix_trading.brokers.market_data.provider` |
+| `marketdata/tests/test_bitunix_historical_candles.py` | `app.brokers.market_data.bitunix` | `luarix_trading.brokers.market_data.bitunix` |
+| `backtesting/tests/test_paper_runner_independent_orders.py` | `app.brokers.paper` | `luarix_trading.brokers.paper` |
+
+**No se ha tocado nada de ese repo** -- queda anotado acá y en
+`docs/integracion/web-server.md` con la lista de ficheros.
+
+## Hallazgo 3 — los adaptadores de `luarix-orchestator` rompen con el contrato nuevo
+
+Verificado leyendo `workflow/adapters/trading_framework_broker_adapter.py`. Tres
+puntos concretos, ya listados en la sección de cambios que rompen consumidores
+pero ahora con el call site exacto:
+
+1. `get_positions()` -> `return dict(self.broker.get_positions())` revienta con
+   `TypeError`: ahora es `list[BrokerPosition]`.
+2. `get_open_orders()` -> `_external_order_info(raw_order)` espera un `dict`;
+   ahora llegan `OrderInfo`. **Ese método sobra entero**: era un best-effort
+   sobre alias de clave (`order_id`/`orderId`/`id`, `origQty`/`qty`) cuyo propio
+   docstring lo declaraba "sin verificar todavía contra un broker real". Es
+   exactamente lo que hace `OrderInfo`, que sí está verificado y con tests.
+3. **Ninguna** llamada de los adaptadores pasa `market`, así que un grafo
+   configurado en futuros consulta posiciones, balance y velas de SPOT. Es el
+   mismo bug que ya se arregló en la colocación de órdenes (`OrderRequest.market`)
+   pero vivo todavía en las consultas. Los puertos (`BrokerGateway`,
+   `MarketDataGateway`) no tienen el concepto de mercado -- hay que añadírselo o
+   fijarlo en el constructor del adaptador.
+
+También se anotó que `TradingFrameworkMarketDataAdapter` ya no necesita su
+`isinstance(candles, DataFrame)`: existía porque el tipo de retorno variaba
+según el broker, y ahora se puede pedir `format=DataFormat.OHLCV` explícito.
+
+Checklists de migración completos en `docs/integracion/orchestator.md` y
+`docs/integracion/web-server.md`.

@@ -86,16 +86,18 @@ class Broker(ABC):
         pass
 
     @abstractmethod
-    def get_order_book(self, symbol: str, limit: int = 20) -> dict:
-        """
-        Retrieve the order book for a specific trading symbol.
+    def get_order_book(self, symbol: str, limit: int = 20, market: str = "spot") -> dict:
+        """La profundidad del libro (bids y asks) para un par.
+
+        Se devuelve el diccionario CRUDO del exchange, sin normalizar: cada
+        uno usa su propia forma y quien lee un libro suele querer los datos
+        exactos. Los futuros de Bitunix levantan `NotImplementedError` --
+        su endpoint no está verificado y devolver el de spot sería mentir.
 
         Args:
-            symbol (str): The trading pair symbol (e.g., 'BTC/USD').
-            limit (int): The maximum number of entries to retrieve (default is 20).
-
-        Returns:
-            dict: A dictionary containing the order book data.
+            symbol: Par (ej: "BTCUSDT").
+            limit:  Cuántos niveles por lado.
+            market: "spot" o "futures".
         """
         pass
 

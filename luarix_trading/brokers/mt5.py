@@ -16,6 +16,24 @@ class MT5Broker(Broker):
       MT5 terminal instalado, con sesión iniciada y Algo Trading habilitado (Ctrl+E).
     """
 
+    # `place_oco_order` de esta clase SÍ funciona: pone el stop-loss y el
+    # take-profit sobre la POSICIÓN y es el servidor de MT5 quien los
+    # gestiona -- una sola llamada y exclusividad garantizada, que es
+    # exactamente lo que el flag promete, aunque MT5 no lo llame "OCO".
+    #
+    # Estaba sin declarar, o sea heredando `False` de `Broker`. Y como
+    # `supports_independent_orders` también es False, un motor que
+    # consultara los dos flags para elegir cómo proteger una posición se
+    # quedaba SIN NINGÚN camino válido contra este broker.
+    supports_oco = True
+    # MT5 no separa spot de derivados: cada instrumento es lo que es, y todos
+    # los métodos ignoran `market`. `False` es la respuesta correcta a "¿tiene
+    # una cuenta de futuros aparte?".
+    supports_futures = False
+    # Requiere colocar el TP y el SL como órdenes propias, y este broker no
+    # sabe hacerlo -- `update_order` ni siquiera modifica.
+    supports_independent_orders = False
+
     def __init__(
         self,
         login: int,

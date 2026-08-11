@@ -5,6 +5,21 @@ MetaTrader 5, Yahoo para datos) detrás de una interfaz única, el
 `PaperBroker` de simulación que implementa ese mismo contrato, y los modelos
 de dominio que ambos lados intercambian.
 
+## Documentación
+
+La documentación completa vive en `docs/` y se sirve con MkDocs:
+
+```bash
+pip install -e ".[docs]"
+mkdocs serve          # http://127.0.0.1:8000
+```
+
+Empieza por **Inicio rápido**. Si vienes de `luarix-web-server` o de
+`luarix-orchestator`, ve directo a **Integración** y a la **Guía de
+migración**, que listan los cambios de API que rompen código existente.
+
+**Antes de operar con dinero**, lee la página **Estado y limitaciones**.
+
 Es un **paquete instalable e independiente**. No importa nada de
 `luarix-orchestator` ni de ningún backend; la dependencia va siempre al
 revés — ellos lo consumen a él. Su hermano
