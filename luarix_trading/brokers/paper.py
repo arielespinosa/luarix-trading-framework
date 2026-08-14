@@ -461,6 +461,48 @@ class PaperBroker(Broker):
         # vale 0.0, no desaparece del resultado.
         return saldo if not asset else {asset: saldo.get(asset, 0.0)}
 
+    def _open_position_entries(self) -> list["PaperOrder"]:
+        """Las órdenes de ENTRADA (no piernas de OCO) que siguen abiertas --
+        `EngineState.positions`/`PaperPosition` se declaran pero NUNCA se
+        instancian en código de producción (confirmado con `grep`
+        exhaustivo del repo: el único uso es un test que las arma a mano) --
+        `get_positions()`/`mark_to_market_equity()` leían de ahí y por eso
+        siempre veían el simulador vacío, sin importar cuántas posiciones
+        reales hubiera. Ver `docs/plans/bugs.md`.
+
+        Reconstruye desde `state.filled_orders`/`state.oco_orders`, que SÍ
+        se populan de verdad (`_fill()`) -- mismo criterio, portado tal
+        cual, que `workflows/execution/operations_snapshot.py::_pair_entries_with_ocos`
+        en `luarix-web-server` (que ya evitaba `get_positions()` por este
+        motivo): empareja cada entrada llenada con la próxima OCO creada
+        para el mismo símbolo, en orden cronológico -- `PaperOrder` no
+        tiene un FK estructural hacia la OCO que la protege (`place_order()`/
+        `place_oco_order()` los arma un `NodeAction` distinto cada uno, sin
+        enlazarlos). Una entrada sin ninguna OCO asociada (sin
+        stop-loss/take-profit conectado) queda abierta indefinidamente --
+        mismo comportamiento ya documentado en `workflow.backtesting.position_tracking`
+        del lado del orchestrator.
+        """
+        entries = sorted(
+            (order for order in self.state.filled_orders if not order.is_oco_leg),
+            key=lambda order: order.transact_time or order.working_time or datetime.min,
+        )
+        ocos_by_symbol: dict[str, list[PaperOCO]] = {}
+        for oco in sorted(self.state.oco_orders, key=lambda oco: oco.created_at):
+            ocos_by_symbol.setdefault(oco.symbol, []).append(oco)
+
+        cursor: dict[str, int] = {}
+        open_entries: list[PaperOrder] = []
+        for entry in entries:
+            available = ocos_by_symbol.get(entry.symbol, [])
+            index = cursor.get(entry.symbol, 0)
+            matched = available[index] if index < len(available) else None
+            if matched is not None:
+                cursor[entry.symbol] = index + 1
+            if matched is None or matched.active:
+                open_entries.append(entry)
+        return open_entries
+
     def get_positions(self, market: str = "spot", symbol: str | None = None) -> list[BrokerPosition]:
         """Las posiciones abiertas del simulador, con la MISMA forma que las
         de un broker real.
@@ -471,18 +513,19 @@ class PaperBroker(Broker):
         """
         posiciones = [
             BrokerPosition(
-                symbol=p.symbol,
-                # `PaperPosition.side` es BUY/SELL y su `quantity` siempre
-                # positiva, igual que en Bitunix -- la dirección va aparte.
-                side="LONG" if p.side == OrderSide.BUY else "SHORT",
-                quantity=abs(float(p.quantity)),
-                entry_price=float(p.entry_price),
+                symbol=entry.symbol,
+                # El lado de la orden de ENTRADA es BUY/SELL y su `quantity`
+                # siempre positiva, igual que en Bitunix -- la dirección va
+                # aparte.
+                side="LONG" if entry.side == OrderSide.BUY else "SHORT",
+                quantity=abs(float(entry.quantity)),
+                entry_price=float(entry.fill_price) if entry.fill_price is not None else 0.0,
                 mark_price=self._last_close,
                 market=market,
                 raw={"paper": True},
             )
-            for p in self.state.positions
-            if not p.closed and (symbol is None or p.symbol == symbol)
+            for entry in self._open_position_entries()
+            if symbol is None or entry.symbol == symbol
         ]
         return [p for p in posiciones if p.quantity > 0]
 
@@ -510,15 +553,23 @@ class PaperBroker(Broker):
         `price` es el cierre de la vela actual. Solo se valoran las
         posiciones de `symbol`: un consumidor multi-par necesita el precio
         de cada uno y llamar esto una vez por símbolo.
+
+        **Corrección 2026-08-13**: leía `self.state.positions`, que nunca se
+        popula en producción (ver `_open_position_entries`) -- SIEMPRE
+        devolvía solo la caja, nunca el valor de mercado de lo abierto. El
+        caso real documentado abajo (el corto de 0,045 BTC) se verificaba
+        contra un `PaperPosition` armado a mano en el test, no contra una
+        corrida real -- el bug de fondo seguía ahí. Ahora reconstruye desde
+        `state.filled_orders`/`state.oco_orders`, igual que `get_positions()`.
         """
         efectivo = self._balance
         simbolo = symbol.upper()
         exposicion = 0.0
-        for posicion in self.state.positions:
-            if posicion.closed or posicion.symbol.upper() != simbolo:
+        for entry in self._open_position_entries():
+            if entry.symbol.upper() != simbolo:
                 continue
-            cantidad = float(posicion.quantity)
-            lado = str(getattr(posicion.side, "value", posicion.side)).upper()
+            cantidad = float(entry.quantity)
+            lado = str(getattr(entry.side, "value", entry.side)).upper()
             # Un largo TIENE el activo (suma); un corto lo DEBE (resta). La
             # caja ya lleva la pata contraria de la entrada, así que esto la
             # compensa y deja el no realizado como única diferencia.

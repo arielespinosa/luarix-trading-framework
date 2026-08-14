@@ -1220,5 +1220,72 @@ También se anotó que `TradingFrameworkMarketDataAdapter` ya no necesita su
 `isinstance(candles, DataFrame)`: existía porque el tipo de retorno variaba
 según el broker, y ahora se puede pedir `format=DataFormat.OHLCV` explícito.
 
+## `PaperBroker.get_positions()`/`mark_to_market_equity()` -- `state.positions` nunca se poblaba -- ARREGLADO 2026-08-13
+
+Retomando el "Hallazgo 3" de arriba (punto 1: `get_positions()` rompía a
+`luarix-orchestator`) durante una auditoría de qué le faltaba a la
+migración de ejecución de `luarix-web-server` a ese repo. Verificado con
+`grep` exhaustivo: `PaperPosition` (línea 140) se declara pero **nunca se
+instancia** en código de producción de este repo -- el único
+`PaperPosition(...)`/`state.positions.append(...)` de todo el repo vivía en
+`tests/test_paper_broker_mark_to_market_equity.py`, construido a mano. Los
+fills reales viven en `state.filled_orders`/`state.oco_orders` (poblados de
+verdad en `_fill()`), un campo que `state.positions` nunca sincronizaba.
+
+**Consecuencia real**: `get_positions()` siempre devolvía `[]`, y
+`mark_to_market_equity()` siempre devolvía solo la caja (nunca el valor de
+mercado de una posición abierta) -- en CUALQUIER corrida real, no solo en
+el caso hipotético. `luarix-web-server` nunca lo notó porque
+`workflows/execution/operations_snapshot.py::_pair_entries_with_ocos`
+evita `get_positions()` a propósito, reconstruyendo desde
+`filled_orders`/`oco_orders` directo -- ese código SÍ funciona. El bug solo
+mordía a `luarix-orchestator` (`workflow.backtesting.BacktestRunner` llama
+`mark_to_market_equity` en cada vela) y a cualquier nodo `open-positions`.
+
+**Arreglo**: portado el mismo criterio de `_pair_entries_with_ocos` (que
+YA estaba probado en producción) a un método nuevo,
+`PaperBroker._open_position_entries()` -- empareja cada entrada FILLED
+(no pierna de OCO) con la próxima OCO creada para el mismo símbolo, en
+orden cronológico; una entrada sin OCO asociada (sin stop-loss/take-profit)
+queda abierta indefinidamente. `get_positions()`/`mark_to_market_equity()`
+ahora leen de ahí, no de `state.positions` (que sigue existiendo, sin
+tocar, por si algún consumidor externo la usa -- pero confirmado que
+ninguno lo hace hoy).
+
+`tests/test_paper_broker_mark_to_market_equity.py` reescrito para armar el
+estado vía `filled_orders`/`oco_orders` (antes armaba `PaperPosition` a
+mano, probando un mecanismo que el código real nunca ejercitaba) -- mismos
+5 casos de negocio que antes (corto no infla equity, largo suma su valor,
+cerradas se ignoran, otros símbolos se ignoran) + `GetPositionsTests` (5
+casos nuevos, incluido el emparejamiento cronológico con 2 entradas
+secuenciales del mismo símbolo). Suite completa: **94 passed, 1 failed**
+(el 1 que falla, `test_binance_si_respeta_testnet`, es una llamada de red
+real a la API de Binance, preexistente, no relacionada).
+
+## `TradingFrameworkBrokerAdapter` en `luarix-orchestator`: los 2 bugs restantes del "Hallazgo 3" -- 1 arreglado, 1 documentado (2026-08-13)
+
+Misma sesión que la entrada de arriba, verificando el resto de lo que
+"Hallazgo 3" ya había anotado:
+
+- **Punto 1 (`get_positions()` revienta con `dict(...)`)**: arreglado en
+  `luarix-orchestator` en la misma pasada -- ver
+  `luarix-orchestator/docs/plans/bugs.md`.
+- **Punto 2 (`get_open_orders()`/`_external_order_info` espera un `dict`,
+  llega `OrderInfo`)**: **arreglado** -- `_external_order_info` ahora lee
+  los atributos tipados de `OrderInfo` directo (`.order_id`, `.symbol`,
+  `.side.value`, `.quantity`, `.price`), sin adivinar alias de clave. Test
+  nuevo con un broker doble (no `PaperBroker`) que devuelve `OrderInfo`
+  real, confirmando que la traducción no revienta. Ver
+  `luarix-orchestator/docs/plans/bugs.md` para el detalle.
+- **Punto 3 (ningún adaptador pasa `market`, así que un grafo de futuros
+  consulta spot)**: **NO arreglado, documentado a propósito**. Los puertos
+  de `luarix-orchestator` (`BrokerGateway`) no tienen el concepto de
+  mercado todavía -- añadirlo bien (¿parámetro del constructor del
+  adaptador? ¿de cada nodo?) es una decisión de diseño que se solapa
+  directamente con portar trading en vivo (la primera vez que un grafo real
+  necesita operar futuros de verdad) -- no vale la pena decidirlo aislado
+  hoy. Queda anotado en `docs/plans/execution_migration_roadmap.md` de ese
+  repo como parte de esa iniciativa.
+
 Checklists de migración completos en `docs/integracion/orchestator.md` y
 `docs/integracion/web-server.md`.
