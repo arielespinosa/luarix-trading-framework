@@ -152,10 +152,18 @@ class BitunixBroker(Broker):
         Faltaba por completo en este broker -- o sea que la protección
         contra ejecutar con dinero real por un error de configuración
         existía solo en Binance, mientras que Bitunix (el único de los dos
-        con el que el usuario opera de verdad) colocaba siempre."""
-        if self.trading_mode == "live" and not self.allow_live_trading:
+        con el que el usuario opera de verdad) colocaba siempre.
+
+        Bitunix NO tiene testnet: toda orden que llega a su API es dinero
+        real. Por eso el candado es "solo se coloca con los dos en verde", no
+        "solo se bloquea en live sin permiso": antes, con el modo por defecto
+        (`"paper"`), el guard no saltaba y la orden salía igual al mercado --
+        el nombre prometía una simulación que no existía."""
+        if self.trading_mode != "live" or not self.allow_live_trading:
             raise RuntimeError(
-                "Live trading is blocked. Set ALLOW_LIVE_TRADING=true to enable."
+                "Bitunix has no testnet: every order is real money. Placing needs "
+                "trading_mode='live' AND allow_live_trading=True "
+                f"(got trading_mode={self.trading_mode!r}, allow_live_trading={self.allow_live_trading})."
             )
 
     @staticmethod
@@ -223,6 +231,9 @@ class BitunixBroker(Broker):
         sí), así que la primera cancelación real reventaba con
         `TypeError: unexpected keyword argument 'order_id'`. Nadie lo notó
         porque hasta ahora el motor solo cancelaba contra el PaperBroker."""
+        # Cancelar también toca dinero real (una orden viva de la cuenta):
+        # mismo candado que colocar.
+        self._validate_pre_trade()
         if market == "futures":
             raw = self.account_data_provider.futures.cancel_orders(symbol, [str(order_id)])
         else:
@@ -231,6 +242,16 @@ class BitunixBroker(Broker):
             exchange_order_id=str(order_id), symbol=symbol, status=OrderStatus.CANCELED,
             raw=raw if isinstance(raw, dict) else {},
         )
+
+    def cancel_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[str]:
+        """Cancelación MASIVA, con el mismo candado que `cancel_order`.
+
+        La versión de `Broker` delega directo en `account_data_provider`, así
+        que este camino (el del nodo Cancel All Orders) se saltaba
+        `_validate_pre_trade`: el candado existía para cancelar UNA orden,
+        pero no para cancelar todas."""
+        self._validate_pre_trade()
+        return super().cancel_open_orders(market, symbol)
 
     #-- Los estados que Bitunix devuelve en `get_order_detail`, traducidos a
     #-- los nuestros (que son los de Binance, ver `core/models/orders.py`).
