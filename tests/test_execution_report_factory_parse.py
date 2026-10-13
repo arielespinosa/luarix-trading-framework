@@ -105,6 +105,20 @@ class ExecutionReportFactoryParseTests(unittest.TestCase):
         self.assertEqual(parsed.fill_price, 0.0)
         self.assertEqual(parsed.quantity, 0.0)
 
+    def test_carries_the_caller_assigned_client_order_id(self):
+        """`build()` emite `c` y el orquestador identifica la entrada por él
+        (`position_tracking.py`, `parsed.client_order_id or parsed.order_id`)."""
+        report = ExecutionReportFactory.fill(_order(client_order_id="entry-7", status=OrderStatus.FILLED))
+        parsed = ExecutionReportFactory.parse(report)
+
+        self.assertEqual(parsed.client_order_id, "entry-7")
+
+    def test_missing_client_order_id_is_none(self):
+        """`build()` lo emite como `""` cuando la orden no lo tiene: vacío no es un id."""
+        parsed = ExecutionReportFactory.parse(ExecutionReportFactory.new(_order()))
+
+        self.assertIsNone(parsed.client_order_id)
+
 
 if __name__ == "__main__":
     unittest.main()
