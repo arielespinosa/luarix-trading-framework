@@ -80,6 +80,13 @@ class BacktestStats:
                   exit_time: datetime, pnl: float | None = None):
         self._close(entry_id, exit_price, exit_time, "SL", pnl=pnl)
 
+    def on_close(self, entry_id: str, exit_price: float,
+                 exit_time: datetime, reason: str = "SG", pnl: float | None = None):
+        """Cierre que no es ni TP ni SL: la posición la cerró una señal
+        (reversión o `reduce_only` en `PaperBroker(position_mode="single")`).
+        Ganadora o perdedora según el signo del PnL."""
+        self._close(entry_id, exit_price, exit_time, reason, pnl=pnl)
+
     def update_capital(self, capital: float, timestamp: datetime | None = None):
         if timestamp is not None:
             self._last_candle_time = timestamp
@@ -118,7 +125,10 @@ class BacktestStats:
         if rec.fill_price and rec.quantity:
             cost = rec.fill_price * rec.quantity
             rec.pnl_pct = (rec.pnl / cost * 100) if cost else 0.0
-        outcome = "W" if reason == "TP" else "L"
+        if reason in ("TP", "SL"):
+            outcome = "W" if reason == "TP" else "L"
+        else:
+            outcome = "W" if rec.pnl > 0 else "L"
         self._trade_sequence.append(outcome)
         if outcome == "W":
             self._wins.append(rec.pnl)
