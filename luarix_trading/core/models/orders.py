@@ -23,10 +23,15 @@ class OrderType(Enum):
                        (Entry+TP+SL como 3 órdenes propias, ver PositionManager
                        en workflows/) -- el leg de Take Profit de ese mismo
                        flujo no necesita un tipo nuevo, es una LIMIT normal.
+    STOP_LOSS:        Stop a MERCADO -- se activa cuando el precio cruza
+                       `stop_price` y se ejecuta a mercado. Requiere `stop_price`.
+                       Es el `strategy.entry(..., stop=...)` de TradingView (orden
+                       stop de ENTRADA), y el nombre nativo de Binance spot.
     """
     MARKET = "MARKET"
     LIMIT = "LIMIT"
     STOP_LOSS_LIMIT = "STOP_LOSS_LIMIT"
+    STOP_LOSS = "STOP_LOSS"
 
 
 class TimeInForce(Enum):

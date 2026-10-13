@@ -654,6 +654,10 @@ class BinanceBroker(Broker):
             payload["price"] = _round_to_step(order.price, filters.tick_size)
             payload["stopPrice"] = _round_to_step(order.stop_price, filters.tick_size)
             payload["timeInForce"] = order.time_in_force.value if order.time_in_force else "GTC"
+        elif order.order_type == OrderType.STOP_LOSS:
+            if order.stop_price is None:
+                raise ValueError("Stop-loss (stop-market) orders require stop_price")
+            payload["stopPrice"] = _round_to_step(order.stop_price, filters.tick_size)
 
         return payload
 

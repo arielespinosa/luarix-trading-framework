@@ -222,6 +222,12 @@ class ParsedExecutionReport:
     quantity:
         Cantidad ejecutada acumulada de la orden (`z`, "cumulative filled
         quantity"). `0.0` en eventos que no representan un fill.
+    client_order_id:
+        Identificador que el llamador asignó a la orden (`c` del wire
+        format). `None` si la orden no tiene uno (`build()` lo emite vacío).
+    closes_order_id, closes_client_order_id:
+        Solo en el fill que cierra una posición (`position_mode="single"`):
+        el `order_id`/`client_order_id` de la entrada que cierra.
     """
 
     execution_type: str
@@ -235,6 +241,15 @@ class ParsedExecutionReport:
     commission_paid: float
     fill_price: float
     quantity: float
+    client_order_id: str | None = None
+    closes_order_id: str | None = None
+    closes_client_order_id: str | None = None
+
+    @property
+    def is_position_close(self) -> bool:
+        """`True` si este fill CIERRA la entrada `closes_order_id` (solo en
+        `position_mode="single"`: reversión o `reduce_only`)."""
+        return self.execution_type == "TRADE" and self.closes_order_id is not None
 
     @property
     def is_new_entry_signal(self) -> bool:
@@ -268,7 +283,7 @@ class ExecutionReportFactory:
         last_price = order.fill_price or order.price or Decimal("0")
         last_qty = order.executed_qty
 
-        return {
+        report = {
             "e": "executionReport",
             "E": int(event_time.timestamp() * 1000),
             "s": order.symbol,
@@ -304,6 +319,13 @@ class ExecutionReportFactory:
             "W": int((order.working_time or event_time).timestamp() * 1000),
             "V": "NONE",
         }
+        # Claves propias (no existen en Binance): solo en la orden que CIERRA
+        # una posición en `position_mode="single"`, para que el consumidor sepa
+        # qué entrada terminó sin reconstruirlo. Ausentes en cualquier otro report.
+        if order.metadata.get("closes_order_id") is not None:
+            report["closes"] = str(order.metadata["closes_order_id"])
+            report["closes_c"] = order.metadata.get("closes_client_order_id") or ""
+        return report
 
     @staticmethod
     def parse(report: dict) -> ParsedExecutionReport:
@@ -342,6 +364,9 @@ class ExecutionReportFactory:
             commission_paid=commission_paid,
             fill_price=fill_price,
             quantity=quantity,
+            client_order_id=report.get("c") or None,
+            closes_order_id=report.get("closes") or None,
+            closes_client_order_id=report.get("closes_c") or None,
         )
 
     @staticmethod
@@ -383,14 +408,34 @@ class PaperBroker(Broker):
     # comporta como Binance y no como Bitunix.
     supports_oco = True
 
+    #: `hedge`: cada fill que no es pata de OCO es una entrada independiente
+    #: (comportamiento histórico). `single`: una sola posición por símbolo,
+    #: con la semántica de `strategy.entry` de TradingView y pirámide 1 -- una
+    #: orden contraria cierra la posición y abre la opuesta con su propia
+    #: cantidad; una en la misma dirección se rechaza; `reduce_only` solo cierra.
+    POSITION_MODES = ("hedge", "single")
+    #: `signal_close`: una MARKET es una LIMIT interna al cierre de la vela de
+    #: la señal y solo llena si el precio se vuelve a tocar (histórico).
+    #: `next_open`: una MARKET se llena a la apertura de la vela siguiente,
+    #: como el emulador de TradingView.
+    FILL_MODELS = ("signal_close", "next_open")
+
     def __init__(
         self,
         initial_balance: float = 10_000.0,
-        commission: float = 0.001, 
+        commission: float = 0.001,
         on_kline: Callable | None = None,
-        on_execution_report: Callable | None = None, 
-        speed: float = 0.2,     
+        on_execution_report: Callable | None = None,
+        speed: float = 0.2,
+        position_mode: str = "hedge",
+        fill_model: str = "signal_close",
     ):
+        if position_mode not in self.POSITION_MODES:
+            raise ValueError(f"position_mode desconocido: {position_mode!r} (válidos: {self.POSITION_MODES})")
+        if fill_model not in self.FILL_MODELS:
+            raise ValueError(f"fill_model desconocido: {fill_model!r} (válidos: {self.FILL_MODELS})")
+        self.position_mode = position_mode
+        self.fill_model = fill_model
         self.state = EngineState()
         self._balance = initial_balance
         self._commission = commission
@@ -400,6 +445,37 @@ class PaperBroker(Broker):
         self.on_candle_processed = None
         self._candles: dict[str, dict[str, pd.DataFrame]] = {}
         self.speed = speed
+
+    @classmethod
+    def options_from_config(cls, config: dict | None) -> dict:
+        """Traduce la config del nodo `paperbroker` del grafo a kwargs del
+        constructor. Es la única traducción: la usan los dos motores
+        (Django y orquestador), así que no pueden interpretarla distinto.
+
+        `commission_pct` va en porcentaje (0,1 = 0,1 %). Vacío o ausente = el
+        default histórico; un valor explícito inválido levanta `ValueError`
+        en vez de correr el backtest con otra cosa en silencio."""
+        config = config or {}
+        options = {"commission": 0.001, "position_mode": "hedge", "fill_model": "signal_close"}
+
+        raw_commission = config.get("commission_pct")
+        if raw_commission not in (None, ""):
+            try:
+                commission_pct = float(raw_commission)
+            except (TypeError, ValueError):
+                raise ValueError(f"commission_pct no es un número: {raw_commission!r}") from None
+            if commission_pct < 0:
+                raise ValueError(f"commission_pct no puede ser negativa: {commission_pct}")
+            options["commission"] = commission_pct / 100
+
+        for key, valid in (("position_mode", cls.POSITION_MODES), ("fill_model", cls.FILL_MODELS)):
+            value = config.get(key)
+            if value in (None, ""):
+                continue
+            if value not in valid:
+                raise ValueError(f"{key} desconocido: {value!r} (válidos: {valid})")
+            options[key] = value
+        return options
 
     def list_active(self) -> list:
         return list(self._candles.keys())
@@ -483,8 +559,13 @@ class PaperBroker(Broker):
         mismo comportamiento ya documentado en `workflow.backtesting.position_tracking`
         del lado del orchestrator.
         """
+        # Las órdenes que CIERRAN una posición (`position_mode="single"`) no
+        # son entradas. Una entrada ya cerrada sí sigue en la lista hasta
+        # después del emparejamiento: si se quitara antes, la entrada siguiente
+        # se emparejaría con el OCO (cancelado) de la cerrada.
         entries = sorted(
-            (order for order in self.state.filled_orders if not order.is_oco_leg),
+            (order for order in self.state.filled_orders
+             if not order.is_oco_leg and order.metadata.get("closes_order_id") is None),
             key=lambda order: order.transact_time or order.working_time or datetime.min,
         )
         ocos_by_symbol: dict[str, list[PaperOCO]] = {}
@@ -499,7 +580,7 @@ class PaperBroker(Broker):
             matched = available[index] if index < len(available) else None
             if matched is not None:
                 cursor[entry.symbol] = index + 1
-            if matched is None or matched.active:
+            if (matched is None or matched.active) and not entry.metadata.get("closed"):
                 open_entries.append(entry)
         return open_entries
 
@@ -591,6 +672,17 @@ class PaperBroker(Broker):
         if order.order_type == CoreOrderType.STOP_LOSS_LIMIT:
             order_type = OrderType.STOP_LOSS_LIMIT
             stop_price = Decimal(str(order.stop_price)) if order.stop_price is not None else None
+        elif order.order_type == CoreOrderType.STOP_LOSS:
+            # Stop a mercado de ENTRADA (`strategy.entry(..., stop=...)`).
+            if order.stop_price is None:
+                raise ValueError("Una orden STOP_LOSS necesita stop_price")
+            order_type = OrderType.STOP_LOSS
+            stop_price = Decimal(str(order.stop_price))
+            price = None
+        elif order.order_type == CoreOrderType.MARKET and self.fill_model == "next_open":
+            # Sin precio: `_fill` la ejecuta a la apertura de la próxima vela.
+            order_type = OrderType.MARKET
+            price = None
         else:
             order_type = OrderType.LIMIT
             if price is None:
@@ -616,6 +708,7 @@ class PaperBroker(Broker):
             order_id=self.state.generate_order_id(),
             status=OrderStatus.NEW,
             working_time=datetime.utcnow(),
+            metadata=self._paper_metadata(order),
         )
 
         self.state.pending_orders.append(paper_order)
@@ -628,6 +721,18 @@ class PaperBroker(Broker):
             side=order.side,
             status=CoreOrderStatus.NEW,
         ), []
+
+    @staticmethod
+    def _paper_metadata(order: OrderRequest) -> dict:
+        """Lo que el simulador necesita recordar de la petición: `reduce_only`
+        y `valid_candles` (expira si no llenó tras N velas evaluadas)."""
+        metadata: dict = {}
+        if order.reduce_only:
+            metadata["reduce_only"] = True
+        valid_candles = (order.metadata or {}).get("valid_candles")
+        if valid_candles:
+            metadata["candles_left"] = int(valid_candles)
+        return metadata
 
     def get_order_status(self, symbol: str, order_id: str, market: str = "spot") -> CoreOrderStatus:
         """El simulador tiene la verdad en memoria -- no hace falta derivarla
@@ -811,12 +916,21 @@ class PaperBroker(Broker):
         # Check if current tick activate any pending order
         while True:
             filled_any = False
-            for order in list(self.state.pending_orders):
+            # Las MARKET (`fill_model="next_open"`) se ejecutan a la apertura:
+            # van antes que cualquier orden que la vela active después.
+            # `sorted` es estable, así que el resto conserva su orden de siempre.
+            for order in sorted(self.state.pending_orders, key=lambda o: o.type != OrderType.MARKET):
+                if self.position_mode == "single" and order.status != OrderStatus.NEW:
+                    # Cancelada o rechazada en esta misma pasada (p. ej. el OCO
+                    # de una entrada que acaba de revertirse). Solo en `single`
+                    # para no alterar el comportamiento histórico de `hedge`.
+                    continue
                 if self._filled(order, candle):
                     self._fill(order, candle)
                     filled_any = True
             if not filled_any:
                 break
+        self._expire_orders_out_of_candles(candle)
         
         # Submit tick to strategy.on_kline simulating websockets
         self.on_kline(tick=candle)
@@ -879,6 +993,11 @@ class PaperBroker(Broker):
         candle_symbol = getattr(candle, "symbol", None)
         if candle_symbol and str(order.symbol).upper() != str(candle_symbol).upper():
             return False
+        if order.type == OrderType.MARKET:
+            return True
+        if order.type == OrderType.STOP_LOSS:
+            trigger = float(order.stop_price)
+            return candle.high >= trigger if order.side == OrderSide.BUY else candle.low <= trigger
         if order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price:
             trigger = float(order.stop_price)
             if order.side == OrderSide.SELL:
@@ -889,8 +1008,85 @@ class PaperBroker(Broker):
         return candle.high >= float(order.price)
 
     def _fill(self, order: PaperOrder, candle):
-        fill_price = order.stop_price if order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price else order.price
-        
+        if order.type == OrderType.MARKET:
+            fill_price = Decimal(str(candle.open))
+        elif order.type == OrderType.STOP_LOSS:
+            # Al stop, salvo que la vela ABRA ya más allá (hueco): entonces a la
+            # apertura, que es el primer precio al que se pudo ejecutar.
+            opened = Decimal(str(candle.open))
+            gapped = opened >= order.stop_price if order.side == OrderSide.BUY else opened <= order.stop_price
+            fill_price = opened if gapped else order.stop_price
+        elif order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price:
+            fill_price = order.stop_price
+        else:
+            fill_price = order.price
+
+        if self.position_mode == "single" and not order.is_oco_leg:
+            if not self._resolve_single_position(order, fill_price, candle):
+                return
+            if order.metadata.get("closes_order_id") is not None:
+                return  # `reduce_only`: la propia orden fue el cierre
+
+        self._execute(order, fill_price, candle)
+
+    def _resolve_single_position(self, order: PaperOrder, fill_price: Decimal, candle) -> bool:
+        """`position_mode="single"`: decide qué hace `order` con la posición
+        abierta de su símbolo antes de llenarla. Devuelve `False` si la orden
+        no debe llenarse (rechazada)."""
+        open_entries = [e for e in self._open_position_entries() if e.symbol.upper() == order.symbol.upper()]
+        position = open_entries[-1] if open_entries else None
+        reduce_only = bool(order.metadata.get("reduce_only"))
+
+        if position is None or position.side == order.side:
+            if position is None and not reduce_only:
+                return True  # abre la posición
+            # Pirámide 1 (misma dirección) o un cierre sin nada que cerrar.
+            self._reject(order)
+            return False
+
+        for oco in self.state.oco_orders:
+            if oco.active and oco.symbol.upper() == order.symbol.upper():
+                self.cancel_oco(oco.symbol, oco.list_id)
+
+        if reduce_only:
+            closing = order
+            closing.quantity = position.quantity
+        else:
+            closing = PaperOrder(
+                symbol=order.symbol, side=order.side, type=order.type, quantity=position.quantity,
+                price=fill_price, order_id=self.state.generate_order_id(), status=OrderStatus.NEW,
+                working_time=order.working_time,
+            )
+        closing.metadata["closes_order_id"] = position.order_id
+        closing.metadata["closes_client_order_id"] = position.client_order_id
+        position.metadata["closed"] = True
+        self._execute(closing, fill_price, candle)
+        return True
+
+    def _expire_orders_out_of_candles(self, candle) -> None:
+        """Las órdenes con validez en velas (`candles_left`) de ESTE par que
+        esta vela no llenó gastan una vela; al llegar a 0, expiran."""
+        for order in list(self.state.pending_orders):
+            if "candles_left" not in order.metadata:
+                continue
+            if str(order.symbol).upper() != str(candle.symbol).upper():
+                continue
+            order.metadata["candles_left"] -= 1
+            if order.metadata["candles_left"] <= 0:
+                order.status = OrderStatus.EXPIRED
+                self.state.pending_orders.remove(order)
+                self.state.canceled_orders.append(order)
+                self._emit(ExecutionReportFactory.expire(order))
+
+    def _reject(self, order: PaperOrder) -> None:
+        order.status = OrderStatus.REJECTED
+        if order in self.state.pending_orders:
+            self.state.pending_orders.remove(order)
+        self.state.rejected_orders.append(order)
+        self._emit(ExecutionReportFactory.reject(order))
+
+    def _execute(self, order: PaperOrder, fill_price: Decimal, candle):
+        """La contabilidad de un fill: estado de la orden, caja, comisión y report."""
         order.status = OrderStatus.FILLED
         order.executed_qty = order.quantity
         order.fill_price = fill_price
