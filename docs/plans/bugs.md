@@ -1289,3 +1289,29 @@ Misma sesión que la entrada de arriba, verificando el resto de lo que
 
 Checklists de migración completos en `docs/integracion/orchestator.md` y
 `docs/integracion/web-server.md`.
+
+---
+
+# Extracción de los brokers a luarix-exchange-library (2026-10-14)
+
+Plan y detalle en `docs/plans/exchange_library_extraction.md` (y el roadmap
+completo en el repo nuevo). Lo que conviene no re-descubrir:
+
+- **Los alias no se pueden poner a nivel de PAQUETE.** Si
+  `luarix_trading.brokers` apuntara a `luarix_exchange.brokers`, sus
+  submódulos se cargarían OTRA VEZ desde el `__path__` de la librería con el
+  nombre viejo: dos `PaperBroker` distintos, `isinstance` falso entre ellos.
+  Por eso los `__init__.py` siguen siendo reales y el alias va módulo a
+  módulo (`luarix_trading/_alias.py`).
+- **`Side` y `Candle` se REEXPORTAN, no se redefinen.** Un `class Side(Enum)`
+  nuevo en `signals.py` haría que `Side.BUY` de un paquete no fuera igual al
+  del otro, y las comparaciones fallarían en silencio.
+- **El venv de `luarix-orchestator` tiene este repo en editable.** Tras la
+  extracción necesita también la librería instalada
+  (`pip install --no-deps -e ../luarix-exchange-library`, ya hecho el
+  2026-10-14). Cualquier otro entorno que tenga el framework en editable
+  necesita lo mismo.
+- **Fallo preexistente en orchestator, NO causado por esto:**
+  `tests/rpc/test_manual_execution_servicer.py::test_broker_state_snapshot_reflects_filled_position_and_pending_limit_order`
+  importa `_advance_broker_clock` de `rpc/manual_execution_servicer.py`, que
+  no lo define (solo lo cita en comentarios).

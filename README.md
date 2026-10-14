@@ -1,155 +1,62 @@
 # luarix-trading-framework
 
-Todo lo que sabe hablar con un broker: conectores reales (Binance, Bitunix,
-MetaTrader 5, Yahoo para datos) detrás de una interfaz única, el
-`PaperBroker` de simulación que implementa ese mismo contrato, y los modelos
-de dominio que ambos lados intercambian.
+El lado de **estrategia** del dominio: señales, riesgo, portfolio, pipeline,
+cálculo de tamaño de posición y estadísticas de backtest.
 
-## Documentación
+> **Los brokers ya no viven aquí.** Desde el 2026-10-14, todo lo que habla
+> con un exchange —Binance, Bitunix, MT5, Yahoo, el `PaperBroker` y los
+> modelos de órdenes, velas y posiciones— está en
+> [`luarix-exchange-library`](https://github.com/arielespinosa/luarix-exchange-library)
+> (`import luarix_exchange`), compartida con `luarix-arbitrage-web-server`.
+> Este paquete depende de ella.
 
-La documentación completa vive en `docs/` y se sirve con MkDocs:
-
-```bash
-pip install -e ".[docs]"
-mkdocs serve          # http://127.0.0.1:8000
-```
-
-Empieza por **Inicio rápido**. Si vienes de `luarix-web-server` o de
-`luarix-orchestator`, ve directo a **Integración** y a la **Guía de
-migración**, que listan los cambios de API que rompen código existente.
-
-**Antes de operar con dinero**, lee la página **Estado y limitaciones**.
-
-Es un **paquete instalable e independiente**. No importa nada de
-`luarix-orchestator` ni de ningún backend; la dependencia va siempre al
-revés — ellos lo consumen a él. Su hermano
-[`pandas-luarix`](../luarix-pandas-smc) cubre el otro lado del dominio
-(indicadores y Smart Money Concepts sobre DataFrames), y este paquete
-deliberadamente **no** depende de aquel.
-
-## Quién lo usa
-
-```
-  luarix-web-server  ──gRPC──▶  luarix-orchestator
-                                        │
-                                ┌───────┴────────┐
-                                ▼                ▼
-                        ESTE REPO          pandas-luarix
-                     (brokers, órdenes,    (indicadores, SMC)
-                      velas, PaperBroker)
-```
-
-`luarix-orchestator` monta un `Broker` de aquí (real o `PaperBroker`) cuando
-ejecuta un grafo con nodos de orden, posiciones o velas. Este repo **no**
-conoce a ninguno de sus consumidores, y tampoco a `pandas-luarix`: la flecha
-va siempre hacia acá.
-
-## Estructura
+## Qué hay
 
 ```
 luarix_trading/
-├── brokers/           # Conectores concretos detrás de brokers.base.Broker
-│   ├── base.py        #   la interfaz abstracta que todos implementan
-│   ├── paper.py       #   simulación: mismo contrato, sin red. Resuelve
-│   │                  #   fills contra el rango high/low de cada vela
-│   ├── binance.py     #   brokers reales -- cada uno arrastra su propio SDK,
-│   ├── bitunix.py     #   y ninguno es obligatorio (ver extras)
-│   ├── mt5.py
-│   ├── account_data/  #   balance, posiciones y órdenes abiertas por broker
-│   └── market_data/   #   velas históricas/recientes y feeds en vivo
+├── _alias.py          # puente: luarix_trading.brokers.* -> luarix_exchange
+├── brokers/           # SOLO alias de luarix_exchange.brokers (ver abajo)
 └── core/
-    ├── models/        # Velas, órdenes, fills, señales, portfolio, riesgo
-    ├── sizing.py      # Cálculo de tamaño de posición
-    └── stats.py       # Estadísticas de trades cerrados (BacktestStats)
+    ├── models/
+    │   ├── signals.py    # Signal  (+ Side, reexportado de luarix_exchange)
+    │   ├── risks.py      # RiskResult
+    │   ├── portfolio.py  # Portfolio, Position (contabilidad interna)
+    │   ├── pipeline.py   # PipelineConfig, PipelineRunResult
+    │   ├── market.py     # Trend, Fractal, MarketSnapshot, Market
+    │   │                 #   (+ Candle, reexportado de luarix_exchange)
+    │   ├── orders.py     # alias de luarix_exchange.models.orders
+    │   └── brokers.py    # alias de luarix_exchange.models.brokers
+    ├── sizing.py         # calc_quantity
+    └── stats.py          # BacktestStats, TradeRecord
 ```
+
+## Las rutas viejas siguen funcionando (de momento)
+
+`luarix-orchestator` y `luarix-web-server` todavía importan
+`luarix_trading.brokers.*`. Para no romperlos, cada módulo movido quedó como
+un **alias**: `luarix_trading.brokers.paper` *es* `luarix_exchange.brokers.paper`
+(el mismo objeto, no una copia), así que `isinstance`, los enums y
+`mock.patch` se comportan igual. `tests/test_exchange_aliases.py` fija esa
+garantía.
+
+Código nuevo: importa de `luarix_exchange` directamente. Los alias se borrarán
+cuando los dos consumidores hayan migrado — ver
+`docs/plans/exchange_library_extraction.md`.
 
 ## Instalación
 
-La instalación base solo trae `pandas` — suficiente para `PaperBroker` y
-todos los modelos de `core`:
+```bash
+pip install -e .                  # trae luarix-exchange-library desde GitHub
+pip install -e ".[binance]"       # los extras pasan a los de la librería
+```
+
+En desarrollo, con los dos repos clonados uno al lado del otro, instala la
+librería en editable para que los cambios se vean sin reinstalar:
 
 ```bash
+pip install -e ../luarix-exchange-library[binance,bitunix]
 pip install -e .
 ```
-
-Cada broker real es un extra opcional:
-
-```bash
-pip install -e ".[binance]"    # python-binance
-pip install -e ".[bitunix]"    # bitunix + requests
-pip install -e ".[yahoo]"      # yfinance (solo datos de mercado)
-pip install -e ".[mt5]"        # MetaTrader5 -- solo Windows
-pip install -e ".[all]"        # todos menos mt5 (ver abajo)
-```
-
-`mt5` queda fuera de `all` a propósito: `MetaTrader5` solo publica ruedas
-para Windows, y `all` tiene que poder instalarse en Linux (CI, Docker).
-
-## Uso
-
-```python
-from luarix_trading.brokers.factory import AvailableBrokers, BrokerFactory
-from luarix_trading.brokers.credentials import BrokerCredentials
-
-broker = BrokerFactory.get_broker(
-    AvailableBrokers.BITUNIX,
-    credentials=BrokerCredentials(api_key="...", api_secret="..."),
-)
-```
-
-Sin `credentials`, se leen del entorno o del `.env` (`BITUNIX_API_KEY`,
-`BINANCE_API_KEY`...). Eso es para pruebas locales; en producción las pasa
-el backend, una por usuario. Ver `.env.example`.
-
-Cambiar `BITUNIX` por `BINANCE` o por `PAPER` no cambia nada más del código
-que lo rodea: los tres implementan `brokers.base.Broker`.
-
-### Lo que sabe hacer un `Broker`
-
-Todo acepta `market="spot"` o `market="futures"`.
-
-```python
-broker.get_last_candle("BTCUSDT", "1h", market="futures")
-broker.get_candles("BTCUSDT", "1h", limit=500, market="futures")
-broker.get_historical_candles("BTCUSDT", "4h", start=..., end=...)
-broker.get_ticker("BTCUSDT", market="futures")
-broker.get_order_book("BTCUSDT", limit=20)
-
-broker.get_balance(market="futures")                  # todos los activos
-broker.get_balance(market="futures", asset="USDT")    # uno solo
-broker.get_positions(market="futures")                # -> list[BrokerPosition]
-
-broker.get_open_orders(market="futures")              # -> list[OrderInfo]
-broker.get_order("BTCUSDT", order_id, market="futures")
-broker.get_order_status("BTCUSDT", order_id, market="futures")
-
-broker.place_order(OrderRequest(...))
-broker.update_order("BTCUSDT", order_id, price=..., quantity=...)
-broker.cancel_order("BTCUSDT", order_id, market="futures")
-broker.cancel_open_orders(market="futures", symbol="BTCUSDT")
-
-broker.set_leverage("BTCUSDT", 5)
-```
-
-`get_positions` y `get_open_orders` devuelven tipos **normalizados**
-(`BrokerPosition`, `OrderInfo`): los dos exchanges llaman distinto a los
-mismos campos, y Binance además firma la cantidad de una posición mientras
-Bitunix no. El diccionario original del exchange se conserva entero en
-`.raw`.
-
-Lo que un broker no sabe hacer **levanta**, nunca devuelve vacío: una lista
-vacía se leería como "no tienes posiciones", que es justo la conclusión
-equivocada.
-
-## Probarlo
-
-`notebooks/` tiene un cuaderno por bloque de operaciones — credenciales,
-velas, saldo y posiciones, órdenes. Empieza por
-`00_setup_y_credenciales.ipynb`, que distingue "no hay conexión" de "las
-credenciales o la whitelist de IP están mal".
-
-⚠ **Bitunix no tiene testnet**: lo que se coloque con esas claves es dinero
-real. Binance sí, con claves distintas (`BINANCE_TEST_API_KEY`).
 
 ## Tests
 
@@ -157,19 +64,4 @@ real. Binance sí, con claves distintas (`BINANCE_TEST_API_KEY`).
 pytest
 ```
 
-`tests/test_broker_contract.py` es el que importa: comprueba con clientes
-falsos que Binance y Bitunix responden **lo mismo** a las mismas preguntas,
-en spot y en futuros. Los dobles usan las respuestas reales de cada API,
-nombres de campo incluidos, que es donde estaban los bugs.
-
-## Estado y limitaciones conocidas
-
-`docs/plans/bugs.md` lleva el registro. Lo que hay que saber antes de operar:
-
-- El camino de **Binance futuros** está implementado pero **no validado
-  contra la API real** (restricción geográfica en la cuenta disponible).
-- Las API keys de **Bitunix están restringidas por IP**. Si la IP no está en
-  la whitelist, toda llamada firmada falla con `10004 Invalid IP` — los
-  klines siguen funcionando porque son públicos.
-- **Editar una orden en spot cambia su `order_id`** (no hay enmienda nativa:
-  es cancelar y recolocar, y no es atómico). En futuros sí la hay.
+Los tests de brokers se fueron con el código a `luarix-exchange-library`.

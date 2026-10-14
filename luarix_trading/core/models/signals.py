@@ -1,12 +1,10 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from enum import Enum
 from typing import Any
 
-
-class Side(Enum):
-    BUY = "BUY"
-    SELL = "SELL"
+# `Side` salio a luarix-exchange-library (lo usan todas las ordenes). Se
+# reexporta: `luarix_trading.core.models.signals.Side` es el MISMO enum.
+from luarix_exchange.models.orders import Side
 
 
 @dataclass(frozen=True)
