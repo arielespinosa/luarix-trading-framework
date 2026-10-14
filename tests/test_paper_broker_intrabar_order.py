@@ -6,6 +6,12 @@ stop de "Pivot Reversal" de TradingView), se llenan en el orden en que el
 precio las alcanzaría, con el recorrido del emulador de TradingView:
 open→high→low→close si el máximo está más cerca de la apertura que el mínimo;
 si no, open→low→high→close. En `hedge` se mantiene el orden de inserción.
+
+Y solo se ejecuta UNA entrada stop por vela (la primera del recorrido): la otra
+sigue pendiente. Medido contra TradingView en "Volatility expansion-close"
+(stops a los dos lados cada vela): 1.440 operaciones / 556 ganadoras con esta
+regla = TradingView; llenando las dos, 1.510 / 562. Ver
+`test_paper_broker_stop_entry.py`.
 """
 
 import unittest
@@ -49,8 +55,8 @@ class IntrabarOrderSinglePositionTests(unittest.TestCase):
         _stop(broker, Side.BUY, 105)
         broker.on_candle(SYMBOL, "1h", _candle(1, 100, 106, 93, 98))  # 6 hasta el máximo, 7 hasta el mínimo
 
-        self.assertEqual(_fills(reports), [("BUY", 105.0), ("SELL", 95.0), ("SELL", 95.0)])
-        self.assertEqual([p.side for p in broker.get_positions()], ["SHORT"])
+        self.assertEqual(_fills(reports), [("BUY", 105.0)])  # la de venta sigue pendiente
+        self.assertEqual([p.side for p in broker.get_positions()], ["LONG"])
 
     def test_low_first_when_the_low_is_closer_to_the_open(self):
         broker, reports = _broker(position_mode="single")
@@ -58,8 +64,8 @@ class IntrabarOrderSinglePositionTests(unittest.TestCase):
         _stop(broker, Side.SELL, 95)
         broker.on_candle(SYMBOL, "1h", _candle(1, 100, 108, 94, 106))  # 8 hasta el máximo, 6 hasta el mínimo
 
-        self.assertEqual(_fills(reports), [("SELL", 95.0), ("BUY", 105.0), ("BUY", 105.0)])
-        self.assertEqual([p.side for p in broker.get_positions()], ["LONG"])
+        self.assertEqual(_fills(reports), [("SELL", 95.0)])  # la de compra sigue pendiente
+        self.assertEqual([p.side for p in broker.get_positions()], ["SHORT"])
 
     def test_gap_fills_at_the_open_before_the_other_side(self):
         broker, reports = _broker(position_mode="single")
@@ -67,8 +73,8 @@ class IntrabarOrderSinglePositionTests(unittest.TestCase):
         _stop(broker, Side.SELL, 95)
         broker.on_candle(SYMBOL, "1h", _candle(1, 94, 110, 90, 108))  # abre ya por debajo de 95
 
-        self.assertEqual(_fills(reports)[0], ("SELL", 94.0))
-        self.assertEqual([p.side for p in broker.get_positions()], ["LONG"])
+        self.assertEqual(_fills(reports), [("SELL", 94.0)])
+        self.assertEqual([p.side for p in broker.get_positions()], ["SHORT"])
 
     def test_hedge_keeps_insertion_order(self):
         broker, reports = _broker()

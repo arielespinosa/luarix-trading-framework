@@ -110,3 +110,44 @@ class StopEntryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SingleModeTwoSidedStopsTests(unittest.TestCase):
+    """Stops de entrada a los dos lados (TradingView "Volatility expansion-close"):
+    en `single` solo se ejecuta la primera que toca el camino intrabar."""
+
+    def _two_sided(self, candle):
+        broker, reports = _broker(position_mode="single", fill_model="next_open")
+        _stop(broker, Side.BUY, 105, valid_candles=1)
+        _stop(broker, Side.SELL, 95, valid_candles=1)
+        broker.on_candle(SYMBOL, "1h", candle)
+        return broker, reports
+
+    def test_high_closer_to_open_fills_the_buy_stop_only(self):
+        broker, reports = self._two_sided(_candle(1, 100, 106, 90, 97))  # open->high->low
+        self.assertEqual(_fill_prices(reports), [105.0])
+        self.assertEqual([p.side for p in broker.get_positions()], ["LONG"])
+        self.assertEqual(broker.state.pending_orders, [])  # la de venta expira con su vela
+
+    def test_low_closer_to_open_fills_the_sell_stop_even_if_placed_second(self):
+        broker, reports = self._two_sided(_candle(1, 100, 110, 94, 97))  # open->low->high
+        self.assertEqual(_fill_prices(reports), [95.0])
+        self.assertEqual([p.side for p in broker.get_positions()], ["SHORT"])
+
+    def test_a_same_side_stop_rejected_by_pyramiding_does_not_block_the_reversal(self):
+        broker, reports = _broker(position_mode="single", fill_model="next_open")
+        broker.place_order(OrderRequest(symbol=SYMBOL, side=Side.BUY, quantity=1, order_type=OrderType.MARKET))
+        broker.on_candle(SYMBOL, "1h", _candle(1, 100, 101, 99, 100))
+        _stop(broker, Side.BUY, 102, valid_candles=1)
+        _stop(broker, Side.SELL, 95, valid_candles=1)
+        broker.on_candle(SYMBOL, "1h", _candle(2, 100, 103, 90, 92))  # toca las dos: la compra se rechaza
+
+        self.assertEqual(_fill_prices(reports), [100.0, 95.0, 95.0])  # entrada, cierre, reversión
+        self.assertEqual([p.side for p in broker.get_positions()], ["SHORT"])
+
+    def test_hedge_mode_keeps_filling_both(self):
+        broker, reports = _broker()
+        _stop(broker, Side.BUY, 105, valid_candles=1)
+        _stop(broker, Side.SELL, 95, valid_candles=1)
+        broker.on_candle(SYMBOL, "1h", _candle(1, 100, 106, 90, 97))
+        self.assertEqual(sorted(_fill_prices(reports)), [95.0, 105.0])

@@ -152,6 +152,34 @@ class PaperPosition:
     pnl: Decimal = Decimal("0")
 
 
+@dataclass(frozen=True, slots=True)
+class PositionExit:
+    """Salida de la posición al estilo `strategy.exit(loss=, trail_points=, trail_offset=)` de TradingView, en
+    DISTANCIAS de precio desde el precio de entrada (Pine las da en ticks: `ticks × mintick`).
+
+    - `loss`: stop loss a `entrada ∓ loss`.
+    - `trail_points` + `trail_offset`: trailing stop que se activa cuando el precio llega a
+      `entrada ± trail_points` y desde ahí sigue al extremo favorable a `trail_offset`.
+
+    Vale para UNA vela (la siguiente a la que se pide): se re-emite en cada vela, como el `strategy.exit` de las
+    estrategias integradas. Ver `PaperBroker.set_position_exit`.
+    """
+
+    loss: float | None = None
+    trail_points: float | None = None
+    trail_offset: float | None = None
+
+    def __post_init__(self):
+        if self.loss is None and self.trail_points is None:
+            raise ValueError("PositionExit necesita `loss`, `trail_points` o ambos.")
+        if (self.trail_points is None) != (self.trail_offset is None):
+            raise ValueError("`trail_points` y `trail_offset` van juntos.")
+        for name in ("loss", "trail_points", "trail_offset"):
+            value = getattr(self, name)
+            if value is not None and not value > 0:
+                raise ValueError(f"`{name}` debe ser una distancia positiva, no {value!r}.")
+
+
 # ============================================================================
 # ENGINE STATE
 # ============================================================================
@@ -228,6 +256,10 @@ class ParsedExecutionReport:
     closes_order_id, closes_client_order_id:
         Solo en el fill que cierra una posición (`position_mode="single"`):
         el `order_id`/`client_order_id` de la entrada que cierra.
+    close_reason:
+        Por qué se cerró, si no fue una señal: `"SL"` cuando la cerró una
+        `PositionExit` (stop loss o trailing stop). `None` = señal (reversión
+        o `reduce_only`).
     """
 
     execution_type: str
@@ -244,6 +276,7 @@ class ParsedExecutionReport:
     client_order_id: str | None = None
     closes_order_id: str | None = None
     closes_client_order_id: str | None = None
+    close_reason: str | None = None
 
     @property
     def is_position_close(self) -> bool:
@@ -325,6 +358,8 @@ class ExecutionReportFactory:
         if order.metadata.get("closes_order_id") is not None:
             report["closes"] = str(order.metadata["closes_order_id"])
             report["closes_c"] = order.metadata.get("closes_client_order_id") or ""
+            if order.metadata.get("close_reason"):
+                report["closes_r"] = order.metadata["close_reason"]
         return report
 
     @staticmethod
@@ -367,6 +402,7 @@ class ExecutionReportFactory:
             client_order_id=report.get("c") or None,
             closes_order_id=report.get("closes") or None,
             closes_client_order_id=report.get("closes_c") or None,
+            close_reason=report.get("closes_r") or None,
         )
 
     @staticmethod
@@ -438,6 +474,8 @@ class PaperBroker(Broker):
         self.position_mode = position_mode
         self.fill_model = fill_model
         self.state = EngineState()
+        #: símbolo (mayúsculas) -> (salida, `order_id` de la entrada que cubre o `None` = la que se abra)
+        self._position_exits: dict[str, tuple[PositionExit, int | None]] = {}
         self._balance = initial_balance
         self._commission = commission
         self._last_close: float = 0.0
@@ -918,6 +956,9 @@ class PaperBroker(Broker):
         self._last_close = float(candle.close)
 
         # Check if current tick activate any pending order
+        single = self.position_mode == "single"
+        stop_entry_filled = False
+        exit_checked = False
         while True:
             filled_any = False
             # Las MARKET (`fill_model="next_open"`) se ejecutan a la apertura:
@@ -925,26 +966,124 @@ class PaperBroker(Broker):
             # `sorted` es estable, así que el resto conserva su orden de siempre.
             # En `single`, además, las demás van en el orden en que el precio
             # las tocaría dentro de la vela (`_intrabar_touch`).
-            if self.position_mode == "single":
+            if single:
                 path = self._intrabar_path(candle)
                 order_key = lambda o: (o.type != OrderType.MARKET, self._intrabar_touch(o, path))  # noqa: E731
             else:
                 order_key = lambda o: o.type != OrderType.MARKET  # noqa: E731
             for order in sorted(self.state.pending_orders, key=order_key):
-                if self.position_mode == "single" and order.status != OrderStatus.NEW:
+                if not exit_checked and order.type != OrderType.MARKET:
+                    # La salida de la posición va después de las MARKET (que llenan a la apertura) y antes de lo
+                    # que la vela active después.
+                    self._apply_position_exit(candle)
+                    exit_checked = True
+                if single and order.status != OrderStatus.NEW:
                     # Cancelada o rechazada en esta misma pasada (p. ej. el OCO
                     # de una entrada que acaba de revertirse). Solo en `single`
                     # para no alterar el comportamiento histórico de `hedge`.
                     continue
+                if single and stop_entry_filled and self._is_stop_entry(order):
+                    # Una sola entrada stop ejecutada por vela, como el emulador
+                    # de TradingView (medido en "Volatility expansion-close",
+                    # stops a los dos lados: 1.440 operaciones con esta regla,
+                    # 1.510 llenando las dos). La otra sigue pendiente.
+                    continue
                 if self._filled(order, candle):
                     self._fill(order, candle)
                     filled_any = True
+                    if single and self._is_stop_entry(order) and order.status == OrderStatus.FILLED:
+                        stop_entry_filled = True
             if not filled_any:
                 break
+        if not exit_checked:
+            self._apply_position_exit(candle)
+        self._position_exits.pop(str(candle.symbol).upper(), None)  # vale una vela: se re-emite en cada una
         self._expire_orders_out_of_candles(candle)
         
         # Submit tick to strategy.on_kline simulating websockets
         self.on_kline(tick=candle)
+
+    def set_position_exit(self, symbol: str, position_exit: PositionExit) -> None:
+        """Pide una salida de la posición de `symbol` para la vela SIGUIENTE (`strategy.exit` de TradingView;
+        solo `position_mode="single"`). Volver a pedirla en la misma vela la sustituye.
+
+        Qué posición cubre (medido contra TradingView, lote A de estrategias):
+        - con una posición abierta, ESA posición: si la vela siguiente la revierte, la nueva no tiene salida
+          en su primera vela;
+        - en plano, la que abra la próxima entrada (puede salir en la misma vela en que entra).
+
+        En cada vela el trailing parte de cero (no se arrastra el extremo de velas anteriores): solo salta si se
+        activa y se toca dentro de la vela. Si la vela abre ya más allá de la activación, se activa en la apertura.
+        """
+        if self.position_mode != "single":
+            raise ValueError("set_position_exit solo está disponible con position_mode='single'.")
+        position = self._open_entry_for(symbol)
+        self._position_exits[symbol.upper()] = (position_exit, None if position is None else position.order_id)
+
+    def _open_entry_for(self, symbol: str) -> PaperOrder | None:
+        entries = [e for e in self._open_position_entries() if e.symbol.upper() == symbol.upper()]
+        return entries[-1] if entries else None
+
+    def _apply_position_exit(self, candle) -> None:
+        requested = self._position_exits.get(str(candle.symbol).upper())
+        if requested is None:
+            return
+        position_exit, covered_order_id = requested
+        position = self._open_entry_for(str(candle.symbol))
+        if position is None or (covered_order_id is not None and covered_order_id != position.order_id):
+            return
+        exit_price = self._position_exit_price(position, position_exit, candle)
+        if exit_price is None:
+            return
+
+        for oco in self.state.oco_orders:
+            if oco.active and oco.symbol.upper() == position.symbol.upper():
+                self.cancel_oco(oco.symbol, oco.list_id)
+        closing_side = OrderSide.SELL if position.side == OrderSide.BUY else OrderSide.BUY
+        price = Decimal(str(exit_price))
+        closing = PaperOrder(
+            symbol=position.symbol, side=closing_side, type=OrderType.STOP_LOSS, quantity=position.quantity,
+            price=price, stop_price=price, order_id=self.state.generate_order_id(), status=OrderStatus.NEW,
+        )
+        closing.metadata.update({
+            "closes_order_id": position.order_id, "closes_client_order_id": position.client_order_id,
+            "close_reason": "SL",
+        })
+        position.metadata["closed"] = True
+        self._execute(closing, price, candle)
+
+    @staticmethod
+    def _position_exit_price(position: PaperOrder, position_exit: PositionExit, candle) -> float | None:
+        """Recorre el camino intrabar (`_intrabar_path`, el mismo que ordena las órdenes) con el stop loss y el trailing.
+        Trabaja en espacio "largo" (precios × dirección) para tratar igual los cortos."""
+        direction = 1 if position.side == OrderSide.BUY else -1
+        points = [direction * price for price in PaperBroker._intrabar_path(candle)]
+        entry = direction * float(position.fill_price)
+        stop_loss = entry - position_exit.loss if position_exit.loss is not None else float("-inf")
+        activation = entry + position_exit.trail_points if position_exit.trail_points is not None else float("inf")
+        trail_active, best = False, float("-inf")
+
+        def stop_level() -> float:
+            return max(stop_loss, best - position_exit.trail_offset) if trail_active else stop_loss
+
+        if points[0] <= stop_level():
+            return direction * points[0]  # abre ya más allá del stop: a la apertura
+        if points[0] >= activation:
+            trail_active, best = True, points[0]
+        for start, end in zip(points, points[1:]):
+            if end > start:
+                if trail_active:
+                    best = max(best, end)
+                elif end >= activation:
+                    trail_active, best = True, end
+            elif end < start:
+                level = stop_level()
+                if end <= level:
+                    return direction * min(start, level)
+        return None
+
+    def _is_stop_entry(self, order: PaperOrder) -> bool:
+        return order.type == OrderType.STOP_LOSS and not order.is_oco_leg
 
     @staticmethod
     def _intrabar_path(candle) -> tuple[float, ...]:
