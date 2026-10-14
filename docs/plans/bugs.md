@@ -1315,3 +1315,13 @@ completo en el repo nuevo). Lo que conviene no re-descubrir:
   `tests/rpc/test_manual_execution_servicer.py::test_broker_state_snapshot_reflects_filled_position_and_pending_limit_order`
   importa `_advance_broker_clock` de `rpc/manual_execution_servicer.py`, que
   no lo define (solo lo cita en comentarios).
+- **Conflicto de merge con `68c2929` de Ramon (2026-10-14).** Ramon cambió
+  `luarix_trading/brokers/paper.py` (`PositionExit`, stop entry por vela)
+  en paralelo a la extracción. Resuelto así: su parche se aplicó sobre
+  `luarix_exchange/brokers/paper.py` de la librería (queda idéntico a su
+  versión salvo rutas de import), aquí `paper.py` sigue siendo el alias, sus
+  tests de `PaperBroker` se fueron a la librería y su test de `BacktestStats`
+  se quedó en `tests/test_stats_on_close.py`. Comprobado: los 165 tests de
+  `origin/main` pasan por las rutas viejas contra los alias.
+  **A partir de ahora, cualquier cambio a brokers o a `PaperBroker` se hace en
+  luarix-exchange-library, no aquí** — si no, cada merge vuelve a chocar.

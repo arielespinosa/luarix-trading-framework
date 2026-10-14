@@ -34,3 +34,23 @@ class StatsOnCloseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_stop_loss_hit_in_profit_counts_as_a_win_and_in_loss_as_a_loss():
+    """Un trailing stop salta casi siempre en beneficio: TradingView lo cuenta como ganadora."""
+    from datetime import datetime, timedelta
+
+    from luarix_trading.core.stats import BacktestStats
+
+    stats = BacktestStats(initial_capital=10_000.0)
+    start = datetime(2026, 1, 1)
+    for entry_id, exit_price in (("trailing", 110.0), ("stop", 95.0)):
+        stats.on_signal(entry_id=entry_id, direction="LONG", signal_time=start)
+        stats.on_fill(entry_id=entry_id, fill_price=100.0, tp_price=None, sl_price=None, fill_time=start,
+                      quantity=1.0, direction="LONG")
+        stats.on_sl_hit(entry_id=entry_id, exit_price=exit_price, exit_time=start + timedelta(hours=1))
+
+    assert stats.n_trades == 2
+    assert stats.win_rate == 50.0
+    assert stats.trades["trailing"].exit_reason == "SL"
+

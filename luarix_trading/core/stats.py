@@ -125,9 +125,12 @@ class BacktestStats:
         if rec.fill_price and rec.quantity:
             cost = rec.fill_price * rec.quantity
             rec.pnl_pct = (rec.pnl / cost * 100) if cost else 0.0
-        if reason in ("TP", "SL"):
-            outcome = "W" if reason == "TP" else "L"
+        if reason == "TP":
+            outcome = "W"
         else:
+            # Un SL se juzga por su PnL, como una señal: el de un OCO clásico
+            # queda en pérdida, pero un trailing stop (`PositionExit`) salta
+            # casi siempre en beneficio, y TradingView lo cuenta como ganadora.
             outcome = "W" if rec.pnl > 0 else "L"
         self._trade_sequence.append(outcome)
         if outcome == "W":
