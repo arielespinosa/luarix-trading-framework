@@ -448,7 +448,8 @@ class PaperBroker(Broker):
     #: (comportamiento histórico). `single`: una sola posición por símbolo,
     #: con la semántica de `strategy.entry` de TradingView y pirámide 1 -- una
     #: orden contraria cierra la posición y abre la opuesta con su propia
-    #: cantidad; una en la misma dirección se rechaza; `reduce_only` solo cierra.
+    #: cantidad; una en la misma dirección se rechaza; `reduce_only` solo cierra;
+    #: `close_opposite` (`strategy.order`) abre sin posición y solo cierra una contraria.
     POSITION_MODES = ("hedge", "single")
     #: `signal_close`: una MARKET es una LIMIT interna al cierre de la vela de
     #: la señal y solo llena si el precio se vuelve a tocar (histórico).
@@ -762,11 +763,14 @@ class PaperBroker(Broker):
 
     @staticmethod
     def _paper_metadata(order: OrderRequest) -> dict:
-        """Lo que el simulador necesita recordar de la petición: `reduce_only`
-        y `valid_candles` (expira si no llenó tras N velas evaluadas)."""
+        """Lo que el simulador necesita recordar de la petición: `reduce_only`,
+        `close_opposite` y `valid_candles` (expira si no llenó tras N velas
+        evaluadas)."""
         metadata: dict = {}
         if order.reduce_only:
             metadata["reduce_only"] = True
+        if (order.metadata or {}).get("close_opposite"):
+            metadata["close_opposite"] = True
         valid_candles = (order.metadata or {}).get("valid_candles")
         if valid_candles:
             metadata["candles_left"] = int(valid_candles)
@@ -960,9 +964,14 @@ class PaperBroker(Broker):
             # Las MARKET (`fill_model="next_open"`) se ejecutan a la apertura:
             # van antes que cualquier orden que la vela active después.
             # `sorted` es estable, así que el resto conserva su orden de siempre.
-            # En `single`, las stops de entrada van en el orden en que el
-            # camino intrabar las tocaría (`_intrabar_touch_step`).
-            for order in sorted(self.state.pending_orders, key=lambda o: self._fill_sequence_key(o, candle)):
+            # En `single`, además, las demás van en el orden en que el precio
+            # las tocaría dentro de la vela (`_intrabar_touch`).
+            if single:
+                path = self._intrabar_path(candle)
+                order_key = lambda o: (o.type != OrderType.MARKET, self._intrabar_touch(o, path))  # noqa: E731
+            else:
+                order_key = lambda o: o.type != OrderType.MARKET  # noqa: E731
+            for order in sorted(self.state.pending_orders, key=order_key):
                 if not exit_checked and order.type != OrderType.MARKET:
                     # La salida de la posición va después de las MARKET (que llenan a la apertura) y antes de lo
                     # que la vela active después.
@@ -1045,12 +1054,10 @@ class PaperBroker(Broker):
 
     @staticmethod
     def _position_exit_price(position: PaperOrder, position_exit: PositionExit, candle) -> float | None:
-        """Recorre el camino intrabar (el mismo que ordena las stops de entrada) con el stop loss y el trailing.
+        """Recorre el camino intrabar (`_intrabar_path`, el mismo que ordena las órdenes) con el stop loss y el trailing.
         Trabaja en espacio "largo" (precios × dirección) para tratar igual los cortos."""
         direction = 1 if position.side == OrderSide.BUY else -1
-        opened, high, low, close = (float(candle.open), float(candle.high), float(candle.low), float(candle.close))
-        path = (opened, high, low, close) if (high - opened) <= (opened - low) else (opened, low, high, close)
-        points = [direction * price for price in path]
+        points = [direction * price for price in PaperBroker._intrabar_path(candle)]
         entry = direction * float(position.fill_price)
         stop_loss = entry - position_exit.loss if position_exit.loss is not None else float("-inf")
         activation = entry + position_exit.trail_points if position_exit.trail_points is not None else float("inf")
@@ -1078,23 +1085,31 @@ class PaperBroker(Broker):
     def _is_stop_entry(self, order: PaperOrder) -> bool:
         return order.type == OrderType.STOP_LOSS and not order.is_oco_leg
 
-    def _fill_sequence_key(self, order: PaperOrder, candle) -> tuple[bool, int]:
-        step = self._intrabar_touch_step(order, candle) if self.position_mode == "single" and             self._is_stop_entry(order) else 0
-        return order.type != OrderType.MARKET, step
+    @staticmethod
+    def _intrabar_path(candle) -> tuple[float, ...]:
+        """Recorrido supuesto dentro de la vela, como el emulador de
+        TradingView sin lupa de barras: si el máximo está más cerca de la
+        apertura que el mínimo, open→high→low→close; si no,
+        open→low→high→close. Mismo criterio que
+        `luarix-web-server/trading/backtesting/tests/tv_parity/tv_broker.py::_intrabar_path`."""
+        o, h, l, c = (float(candle.open), float(candle.high), float(candle.low), float(candle.close))
+        return (o, h, l, c) if (h - o) <= (o - l) else (o, l, h, c)
 
     @staticmethod
-    def _intrabar_touch_step(order: PaperOrder, candle) -> int:
-        """En qué tramo del camino intrabar del emulador de TradingView se
-        tocaría una stop de entrada: 0 = ya en la apertura (hueco), 1 = el
-        primer extremo, 2 = el segundo. Sin lupa de barras, TradingView supone
-        open→high→low→close si el máximo está más cerca de la apertura que el
-        mínimo, y open→low→high→close si no."""
-        opened, high, low = float(candle.open), float(candle.high), float(candle.low)
-        trigger = float(order.stop_price)
-        high_first = (high - opened) <= (opened - low)
-        if order.side == OrderSide.BUY:
-            return 0 if opened >= trigger else (1 if high_first else 2)
-        return 0 if opened <= trigger else (2 if high_first else 1)
+    def _intrabar_touch(order: PaperOrder, path: tuple[float, ...]) -> int:
+        """En qué paso de `path` tocaría el precio a `order` (0 = ya en la
+        apertura). Solo ordena: si la vela llena o no la orden lo sigue
+        decidiendo `_filled`. Una orden que no se toca va al final."""
+        if order.type in (OrderType.STOP_LOSS, OrderType.STOP_LOSS_LIMIT) and order.stop_price:
+            level, rises = float(order.stop_price), order.side == OrderSide.BUY
+        elif order.price is not None:
+            level, rises = float(order.price), order.side == OrderSide.SELL
+        else:
+            return 0
+        for step, price in enumerate(path):
+            if (price >= level) if rises else (price <= level):
+                return step
+        return len(path)
 
     # ── Simulación interna ────────────────────────────────────────────────────
 
@@ -1179,6 +1194,15 @@ class PaperBroker(Broker):
             fill_price = opened if gapped else order.stop_price
         elif order.type == OrderType.STOP_LOSS_LIMIT and order.stop_price:
             fill_price = order.stop_price
+        elif order.type == OrderType.LIMIT and self.position_mode == "single":
+            # Como TradingView: si la vela ABRE ya más allá del límite (una
+            # compra por debajo, una venta por encima), a la apertura, que es
+            # mejor precio. Solo en `single` para no tocar el histórico de
+            # `hedge`, donde la LIMIT de una MARKET (`signal_close`) se llena
+            # siempre al cierre de la señal.
+            opened = Decimal(str(candle.open))
+            better = opened <= order.price if order.side == OrderSide.BUY else opened >= order.price
+            fill_price = opened if better else order.price
         else:
             fill_price = order.price
 
@@ -1197,6 +1221,11 @@ class PaperBroker(Broker):
         open_entries = [e for e in self._open_position_entries() if e.symbol.upper() == order.symbol.upper()]
         position = open_entries[-1] if open_entries else None
         reduce_only = bool(order.metadata.get("reduce_only"))
+        # `close_opposite` (`strategy.order` de TradingView): sin posición
+        # abre como cualquier entrada, pero contra una posición contraria solo
+        # la CIERRA, sin abrir la opuesta (como `reduce_only` en ese caso).
+        if order.metadata.get("close_opposite") and position is not None and position.side != order.side:
+            reduce_only = True
 
         if position is None or position.side == order.side:
             if position is None and not reduce_only:

@@ -226,6 +226,7 @@ class BinanceBroker(Broker):
         Returns:
             OrderAck con status CANCELED si fue exitoso.
         """
+        self._validate_mainnet_write()
         raw = self._client().cancel_order(symbol=symbol, orderId=order_id)
         side = Side(raw["side"]) if raw.get("side") in Side._value2member_map_ else Side.BUY
         return OrderAck(
@@ -476,6 +477,7 @@ class BinanceBroker(Broker):
         """
         Cancela un OCO completo usando su orderListId.
         """
+        self._validate_mainnet_write()
         raw = self._client().cancel_order_list(symbol=symbol, orderListId=oco_list_id)
         return OrderAck(
             client_order_id=str(oco_list_id),
@@ -554,16 +556,46 @@ class BinanceBroker(Broker):
     # Pre-trade validation
     # ─────────────────────────────────────────────
 
+    def cancel_open_orders(self, market: str = "spot", symbol: str | None = None) -> list[str]:
+        """Cancelación MASIVA, con el mismo candado que `cancel_order`: la
+        versión de `Broker` delega directo en `account_data_provider` y se
+        saltaba `_validate_mainnet_write`."""
+        self._validate_mainnet_write()
+        return super().cancel_open_orders(market, symbol)
+
+    def _validate_mainnet_write(self) -> None:
+        """Cancelar en mainnet modifica órdenes REALES de la cuenta (no hay
+        "cancelación de prueba"): mismo par de candados que colocar."""
+        if not self.testnet and (self.trading_mode != "live" or not self.allow_live_trading):
+            raise RuntimeError(
+                "Cancelling on Binance mainnet touches real orders. It needs "
+                "trading_mode='live' AND allow_live_trading=True "
+                f"(got trading_mode={self.trading_mode!r}, allow_live_trading={self.allow_live_trading})."
+            )
+
     def _validate_pre_trade(self, order: OrderRequest) -> None:
         """Bloquea la ejecución si se intenta operar en live sin autorización explícita.
 
         Es un candado de seguridad doble: el modo debe ser "live" Y
         allow_live_trading debe ser True. Así se evita operar con dinero real
         por error de configuración.
+
+        Una orden mueve dinero real cuando va a mainnet (`testnet=False`) y no
+        es una orden de prueba -- los futuros nunca lo son: `_place_futures_order`
+        no pasa por `create_test_order`. Esas exigen `trading_mode="live"` Y
+        `allow_live_trading=True` sin importar el modo declarado: antes, en
+        `"paper"`/`"testnet"` con `testnet=False`, el guard no saltaba.
         """
         if self.trading_mode == "live" and not self.allow_live_trading:
             raise RuntimeError(
                 "Live trading is blocked. Set ALLOW_LIVE_TRADING=true to enable."
+            )
+        real_money = not self.testnet and (order.market == "futures" or not self.test_order)
+        if real_money and (self.trading_mode != "live" or not self.allow_live_trading):
+            raise RuntimeError(
+                "This Binance order would hit mainnet with real money. Placing it needs "
+                "trading_mode='live' AND allow_live_trading=True "
+                f"(got trading_mode={self.trading_mode!r}, allow_live_trading={self.allow_live_trading})."
             )
 
     # ─────────────────────────────────────────────
