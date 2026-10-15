@@ -12,20 +12,25 @@ requires-python = ">=3.11"
 # 2026-10-14. Este paquete depende de ella: reexporta `Candle` y `Side`, y
 # mantiene `luarix_trading.brokers.*` como alias mientras los consumidores
 # migran (ver luarix_trading/_alias.py).
+#
+# La libreria va FIJADA a un commit, y luarix-web-server la fija en su
+# requirements.txt con la MISMA URL exacta. Si las dos URLs difieren (aunque
+# solo sea por el @commit), pip aborta con ResolutionImpossible. Al subir la
+# libreria: cambiar el commit AQUI y en web-server a la vez.
 dependencies = [
     "pandas>=2.0",
-    "luarix-exchange-library @ git+https://github.com/arielespinosa/luarix-exchange-library.git",
+    "luarix-exchange-library @ git+https://github.com/arielespinosa/luarix-exchange-library.git@e6888caed0f8e795acf1f75f0111f4c0ccc1bedb",
 ]
 
 [project.optional-dependencies]
 # Pasarelas a los extras de luarix-exchange-library, para que
 # `pip install luarix-trading-framework[binance]` siga funcionando igual que
 # antes de la extraccion.
-binance = ["luarix-exchange-library[binance] @ git+https://github.com/arielespinosa/luarix-exchange-library.git"]
-bitunix = ["luarix-exchange-library[bitunix] @ git+https://github.com/arielespinosa/luarix-exchange-library.git"]
-yahoo = ["luarix-exchange-library[yahoo] @ git+https://github.com/arielespinosa/luarix-exchange-library.git"]
-mt5 = ["luarix-exchange-library[mt5] @ git+https://github.com/arielespinosa/luarix-exchange-library.git"]
-all = ["luarix-exchange-library[all] @ git+https://github.com/arielespinosa/luarix-exchange-library.git"]
+binance = ["luarix-exchange-library[binance] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@e6888caed0f8e795acf1f75f0111f4c0ccc1bedb"]
+bitunix = ["luarix-exchange-library[bitunix] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@e6888caed0f8e795acf1f75f0111f4c0ccc1bedb"]
+yahoo = ["luarix-exchange-library[yahoo] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@e6888caed0f8e795acf1f75f0111f4c0ccc1bedb"]
+mt5 = ["luarix-exchange-library[mt5] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@e6888caed0f8e795acf1f75f0111f4c0ccc1bedb"]
+all = ["luarix-exchange-library[all] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@e6888caed0f8e795acf1f75f0111f4c0ccc1bedb"]
 test = ["pytest>=8.0"]
 
 [tool.setuptools.packages.find]

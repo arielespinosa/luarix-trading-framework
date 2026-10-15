@@ -45,18 +45,37 @@ cuando los dos consumidores hayan migrado — ver
 
 ## Instalación
 
+**Este paquete necesita `luarix-exchange-library`.** `pip` la instala sola
+(está en `dependencies` del `pyproject.toml`, fijada a un commit), pero si
+tienes este repo en editable desde antes del 2026-10-14 tu entorno NO la
+tiene: instálala con una de estas dos formas.
+
+Desde GitHub (lo normal):
+
 ```bash
-pip install -e .                  # trae luarix-exchange-library desde GitHub
-pip install -e ".[binance]"       # los extras pasan a los de la librería
+pip install "luarix-trading-framework[all] @ git+https://github.com/arielespinosa/luarix-trading-framework.git"
+# trae luarix-exchange-library en el commit fijado; los extras
+# (binance, bitunix, yahoo, mt5, all) pasan a los de la librería
 ```
 
-En desarrollo, con los dos repos clonados uno al lado del otro, instala la
-librería en editable para que los cambios se vean sin reinstalar:
+En desarrollo, con los repos clonados uno al lado del otro (editable: los
+cambios se ven sin reinstalar):
 
 ```bash
-pip install -e ../luarix-exchange-library[binance,bitunix]
+pip install -e "../luarix-exchange-library[all]"
 pip install -e .
 ```
+
+Comprobación rápida:
+
+```bash
+python -c "import luarix_exchange, luarix_trading.core.stats; print('ok')"
+```
+
+> **Ojo:** la librería va fijada por commit con la MISMA URL aquí y en el
+> `requirements.txt` de `luarix-web-server` y `luarix-orchestator`. Si
+> difieren, `pip` aborta con `ResolutionImpossible`. Al actualizar la
+> librería, cambia el commit en los tres a la vez.
 
 ## Tests
 
