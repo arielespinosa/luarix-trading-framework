@@ -57,6 +57,24 @@ class BacktestStats:
                         signal_time=signal_time),
         )
 
+    def on_cancel(self, entry_id: str):
+        """La orden de entrada que `on_signal` registró se canceló/expiró/
+        rechazó SIN llegar a llenar -- pyramid-1 (`position_mode="single"`),
+        `reduce_only` sin posición que cerrar, o `candles_left` agotado (ver
+        `PaperBroker._expire_orders_out_of_candles`/`ParsedExecutionReport.
+        is_rejected_entry` en luarix-exchange-library). Sin esto, ese
+        registro se queda en `self.trades` para siempre con `fill_time=None`,
+        y `_persist_results` lo escribe como una operación "abierta" fantasma
+        que nunca existió de verdad -- no afecta a `n_trades`/win rate (esos
+        solo cuentan lo que pasa por `_close()`), pero sí contamina la lista
+        de operaciones/posiciones abiertas. Si la entrada YA llenó (no
+        debería llegar un cancel después de eso, pero por si acaso) no se
+        toca -- esto es solo para limpiar una señal que nunca se volvió
+        posición real."""
+        rec = self.trades.get(entry_id)
+        if rec is not None and rec.fill_time is None:
+            del self.trades[entry_id]
+
     def on_fill(self, entry_id: str, fill_price: float,
                 tp_price: float, sl_price: float,
                 fill_time: datetime, quantity: float, direction: str):

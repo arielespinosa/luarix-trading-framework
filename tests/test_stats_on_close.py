@@ -36,6 +36,33 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def test_on_cancel_discards_a_signal_that_never_filled():
+    """Una entrada rechazada (pyramid-1, reduce_only sin posicion, expirada
+    por candles_left) no debe quedar como operacion "abierta" fantasma."""
+    from luarix_trading.core.stats import BacktestStats
+
+    stats = BacktestStats(initial_capital=10_000.0)
+    stats.on_signal(entry_id="rejected", direction="LONG", signal_time=pd.Timestamp("2026-01-01"))
+    assert "rejected" in stats.trades
+
+    stats.on_cancel("rejected")
+    assert "rejected" not in stats.trades
+
+
+def test_on_cancel_does_not_touch_an_entry_that_already_filled():
+    """Un cancel que llegue (por lo que sea) despues de un fill real no debe
+    borrar una posicion de verdad."""
+    from luarix_trading.core.stats import BacktestStats
+
+    stats = BacktestStats(initial_capital=10_000.0)
+    stats.on_signal(entry_id="e1", direction="LONG", signal_time=pd.Timestamp("2026-01-01"))
+    stats.on_fill(entry_id="e1", fill_price=100.0, tp_price=None, sl_price=None,
+                  fill_time=pd.Timestamp("2026-01-01"), quantity=1.0, direction="LONG")
+
+    stats.on_cancel("e1")
+    assert "e1" in stats.trades
+
+
 def test_stop_loss_hit_in_profit_counts_as_a_win_and_in_loss_as_a_loss():
     """Un trailing stop salta casi siempre en beneficio: TradingView lo cuenta como ganadora."""
     from datetime import datetime, timedelta
