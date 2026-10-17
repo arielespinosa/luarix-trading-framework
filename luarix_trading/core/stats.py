@@ -139,6 +139,20 @@ class BacktestStats:
         if self._exposure_start is not None:
             self.total_exposure += self.end_time - self._exposure_start
             self._exposure_start = None
+        # Barrido final de señales que quedaron pendientes SIN resolver --
+        # distinto de `on_cancel` (que limpia en cuanto llega el evento de
+        # cancelación/expiración): una señal puede quedar "viva" porque el
+        # backtest se quedó sin velas para resolverla ANTES de que el
+        # broker emitiera ese evento (p.ej. una stop-order `validity=
+        # next_candle` colocada en la ÚLTIMA vela de la corrida -- nunca
+        # hay una vela siguiente que la haga expirar). Sin esto, ese
+        # registro sobrevive para siempre con `fill_time=None` y
+        # `_persist_results` lo escribe como una posición "abierta"
+        # fantasma que nunca existió -- confirmado en una corrida real
+        # (Parabolic SAR contra TradingView: "Total open trades" daba 2 en
+        # vez de 1).
+        for entry_id in [eid for eid, rec in self.trades.items() if rec.fill_time is None]:
+            del self.trades[entry_id]
 
     # --- Metricas derivadas -------------------------------------------------
 
