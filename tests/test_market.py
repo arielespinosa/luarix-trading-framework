@@ -161,6 +161,10 @@ class ScreenerTests(unittest.TestCase):
         self.assertEqual([r.symbol for r in screen(TICKERS, search="eth/btc")], ["ETHBTC"])
         self.assertEqual([r.base for r in screen(TICKERS, quote="USDT", change_min=0, change_max=6, min_volume=1e6)], ["BTC", "ETH", "FET"])
 
+    def test_a_list_of_rows_serializes(self):
+        rows = to_dict(screen(TICKERS, quote="USDT", limit=2))
+        self.assertEqual([r["base"] for r in rows], ["BTC", "ETH"])
+
     def test_funding_joins_by_symbol(self):
         rows = screen(TICKERS, quote="USDT", funding=[FundingRate("BTCUSDT", "BTC", "USDT", 0.0001)], sort="funding")
         self.assertEqual(rows[0].funding_rate, 0.0001)

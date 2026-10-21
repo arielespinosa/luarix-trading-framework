@@ -122,6 +122,8 @@ class ScreenerRow:
 
 
 def _plain(value: Any) -> Any:
+    if is_dataclass(value) and not isinstance(value, type):
+        return _plain(asdict(value))
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, dict):
@@ -133,6 +135,4 @@ def _plain(value: Any) -> Any:
 
 def to_dict(obj: Any) -> Any:
     """Cualquier modelo de mercado (o lista de ellos) a tipos JSON."""
-    if is_dataclass(obj) and not isinstance(obj, type):
-        return _plain(asdict(obj))
     return _plain(obj)
