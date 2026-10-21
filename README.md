@@ -16,6 +16,9 @@ cálculo de tamaño de posición y estadísticas de backtest.
 luarix_trading/
 ├── _alias.py          # puente: luarix_trading.brokers.* -> luarix_exchange
 ├── brokers/           # SOLO alias de luarix_exchange.brokers (ver abajo)
+├── market/            # API de mercado: build_overview (resumen de un exchange:
+│                      #   amplitud, movers, sectores, funding, Market Pulse,
+│                      #   capitalización y Fear & Greed) y screen (screener)
 └── core/
     ├── models/
     │   ├── signals.py    # Signal  (+ Side, reexportado de luarix_exchange)
