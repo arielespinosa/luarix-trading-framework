@@ -4,6 +4,19 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import groupby
 
+#: Duración de UNA vela por timeframe -- para convertir `hold_duration` (un
+#: timedelta) a "velas" (`avg_bars_in_trades`/etc.) y para la comparación
+#: contra TradingView, que reporta esas métricas en velas, no en tiempo.
+#: "1M" es una aproximación (30 días, no calendario exacto).
+_TIMEFRAME_DURATIONS: dict[str, timedelta] = {
+    "1s": timedelta(seconds=1), "1m": timedelta(minutes=1), "3m": timedelta(minutes=3),
+    "5m": timedelta(minutes=5), "15m": timedelta(minutes=15), "30m": timedelta(minutes=30),
+    "1h": timedelta(hours=1), "2h": timedelta(hours=2), "4h": timedelta(hours=4),
+    "6h": timedelta(hours=6), "8h": timedelta(hours=8), "12h": timedelta(hours=12),
+    "1d": timedelta(days=1), "3d": timedelta(days=3), "1w": timedelta(weeks=1),
+    "1M": timedelta(days=30),
+}
+
 
 @dataclass
 class TradeRecord:
@@ -25,12 +38,19 @@ class TradeRecord:
 
 class BacktestStats:
     def __init__(self, initial_capital: float, symbol: str = "",
-                 start_time: datetime | None = None):
+                 start_time: datetime | None = None,
+                 risk_free_rate: float = 0.02, timeframe: str | None = None):
         self.symbol = symbol
         self.initial_capital = initial_capital
         self.capital = initial_capital
         self.peak_capital = initial_capital
         self.start_time = start_time or datetime.now()
+        # Para Sharpe/Sortino (retorno mensual) y avg_bars_in_trades --
+        # default igual al de TradingView (`strategy()`'s `risk_free_rate`,
+        # 2% anual). `timeframe=None` deja avg_bars_in_trades en 0 (no hay
+        # con qué convertir duración a velas).
+        self.risk_free_rate = risk_free_rate
+        self.timeframe = timeframe
         self.end_time: datetime | None = None
         self._last_candle_time: datetime | None = None
         self._wall_clock_start = datetime.now()
@@ -56,6 +76,24 @@ class BacktestStats:
             TradeRecord(entry_id=entry_id, direction=direction,
                         signal_time=signal_time),
         )
+
+    def on_cancel(self, entry_id: str):
+        """La orden de entrada que `on_signal` registró se canceló/expiró/
+        rechazó SIN llegar a llenar -- pyramid-1 (`position_mode="single"`),
+        `reduce_only` sin posición que cerrar, o `candles_left` agotado (ver
+        `PaperBroker._expire_orders_out_of_candles`/`ParsedExecutionReport.
+        is_rejected_entry` en luarix-exchange-library). Sin esto, ese
+        registro se queda en `self.trades` para siempre con `fill_time=None`,
+        y `_persist_results` lo escribe como una operación "abierta" fantasma
+        que nunca existió de verdad -- no afecta a `n_trades`/win rate (esos
+        solo cuentan lo que pasa por `_close()`), pero sí contamina la lista
+        de operaciones/posiciones abiertas. Si la entrada YA llenó (no
+        debería llegar un cancel después de eso, pero por si acaso) no se
+        toca -- esto es solo para limpiar una señal que nunca se volvió
+        posición real."""
+        rec = self.trades.get(entry_id)
+        if rec is not None and rec.fill_time is None:
+            del self.trades[entry_id]
 
     def on_fill(self, entry_id: str, fill_price: float,
                 tp_price: float, sl_price: float,
@@ -101,6 +139,20 @@ class BacktestStats:
         if self._exposure_start is not None:
             self.total_exposure += self.end_time - self._exposure_start
             self._exposure_start = None
+        # Barrido final de señales que quedaron pendientes SIN resolver --
+        # distinto de `on_cancel` (que limpia en cuanto llega el evento de
+        # cancelación/expiración): una señal puede quedar "viva" porque el
+        # backtest se quedó sin velas para resolverla ANTES de que el
+        # broker emitiera ese evento (p.ej. una stop-order `validity=
+        # next_candle` colocada en la ÚLTIMA vela de la corrida -- nunca
+        # hay una vela siguiente que la haga expirar). Sin esto, ese
+        # registro sobrevive para siempre con `fill_time=None` y
+        # `_persist_results` lo escribe como una posición "abierta"
+        # fantasma que nunca existió -- confirmado en una corrida real
+        # (Parabolic SAR contra TradingView: "Total open trades" daba 2 en
+        # vez de 1).
+        for entry_id in [eid for eid, rec in self.trades.items() if rec.fill_time is None]:
+            del self.trades[entry_id]
 
     # --- Metricas derivadas -------------------------------------------------
 
@@ -180,10 +232,16 @@ class BacktestStats:
         return sum(self._losses) / len(self._losses) if self._losses else 0.0
 
     @property
+    def gross_profit(self) -> float:
+        return sum(w for w in self._wins if w > 0)
+
+    @property
+    def gross_loss(self) -> float:
+        return abs(sum(l for l in self._losses if l < 0))
+
+    @property
     def profit_factor(self) -> float:
-        gross_profit = sum(w for w in self._wins if w > 0)
-        gross_loss = abs(sum(l for l in self._losses if l < 0))
-        return gross_profit / gross_loss if gross_loss > 0 else float("inf")
+        return self.gross_profit / self.gross_loss if self.gross_loss > 0 else float("inf")
 
     @property
     def expectancy(self) -> float:
@@ -374,6 +432,161 @@ class BacktestStats:
             return -100.0
         return (ratio ** (1 / years) - 1) * 100
 
+    # --- Drawdown/run-up por tramos ------------------------------------------
+
+    def _legs(self) -> tuple[list[tuple[float, timedelta]], list[tuple[float, timedelta]]]:
+        """Segmenta `equity_curve` en tramos de drawdown y de run-up --
+        "pico a nuevo máximo histórico", el MISMO criterio que `max_drawdown`
+        (confirmado contra la documentación oficial de TradingView): un
+        tramo de drawdown empieza en cada pico que sea nuevo máximo
+        histórico y termina cuando el equity vuelve a SUPERAR ese pico --
+        ahí mismo empieza (y termina) el run-up que lo recuperó. Un wiggle
+        local que no llega a superar el pico anterior NO es un tramo nuevo,
+        sigue siendo parte del mismo drawdown en curso.
+
+        Devuelve `([(magnitud, duración), ...] de drawdown, ... de run-up)`.
+        """
+        curve = self.equity_curve
+        if len(curve) < 2:
+            return [], []
+        drawdown_legs: list[tuple[float, timedelta]] = []
+        run_up_legs: list[tuple[float, timedelta]] = []
+        peak_time, peak_value = curve[0]
+        trough_time, trough_value = curve[0]
+        in_drawdown = False
+        for t, v in curve[1:]:
+            if v >= peak_value:
+                if in_drawdown:
+                    drawdown_legs.append((peak_value - trough_value, trough_time - peak_time))
+                    run_up_legs.append((v - trough_value, t - trough_time))
+                    in_drawdown = False
+                peak_time, peak_value = t, v
+                trough_time, trough_value = t, v
+            else:
+                if v < trough_value:
+                    trough_time, trough_value = t, v
+                in_drawdown = True
+        return drawdown_legs, run_up_legs
+
+    @property
+    def avg_drawdown(self) -> float:
+        legs, _ = self._legs()
+        return sum(m for m, _ in legs) / len(legs) if legs else 0.0
+
+    @property
+    def avg_drawdown_duration(self) -> timedelta:
+        legs, _ = self._legs()
+        if not legs:
+            return timedelta()
+        return sum((d for _, d in legs), timedelta()) / len(legs)
+
+    @property
+    def max_run_up(self) -> float:
+        _, legs = self._legs()
+        return max((m for m, _ in legs), default=0.0)
+
+    @property
+    def avg_run_up(self) -> float:
+        _, legs = self._legs()
+        return sum(m for m, _ in legs) / len(legs) if legs else 0.0
+
+    @property
+    def avg_run_up_duration(self) -> timedelta:
+        _, legs = self._legs()
+        if not legs:
+            return timedelta()
+        return sum((d for _, d in legs), timedelta()) / len(legs)
+
+    # --- Sharpe / Sortino -----------------------------------------------------
+
+    def _monthly_returns(self) -> list[float]:
+        """Retorno % mes a mes a partir de `equity_curve` -- el ÚLTIMO valor
+        de cada mes calendario (la curva ya viene en orden cronológico, así
+        que sobrescribir el bucket se queda con el más reciente). Misma
+        convención que TradingView (`strategy()`), que calcula Sharpe/Sortino
+        sobre retornos MENSUALES, no diarios ni por operación."""
+        if len(self.equity_curve) < 2:
+            return []
+        buckets: dict[tuple[int, int], float] = {}
+        for t, v in self.equity_curve:
+            buckets[(t.year, t.month)] = v
+        values = list(buckets.values())
+        if len(values) < 2:
+            return []
+        returns = []
+        for prev, curr in zip(values, values[1:]):
+            if prev:
+                returns.append((curr - prev) / prev * 100)
+        return returns
+
+    @staticmethod
+    def _stdev(values: list[float]) -> float:
+        if len(values) < 2:
+            return 0.0
+        mean = sum(values) / len(values)
+        variance = sum((v - mean) ** 2 for v in values) / (len(values) - 1)
+        return variance ** 0.5
+
+    @property
+    def sharpe_ratio(self) -> float:
+        returns = self._monthly_returns()
+        if len(returns) < 2:
+            return 0.0
+        mean = sum(returns) / len(returns)
+        monthly_rf = self.risk_free_rate / 12 * 100
+        std = self._stdev(returns)
+        if std == 0:
+            return 0.0
+        return (mean - monthly_rf) / std * (12 ** 0.5)
+
+    @property
+    def sortino_ratio(self) -> float:
+        returns = self._monthly_returns()
+        if len(returns) < 2:
+            return 0.0
+        mean = sum(returns) / len(returns)
+        monthly_rf = self.risk_free_rate / 12 * 100
+        downside = [r for r in returns if r < 0]
+        if not downside:
+            return 0.0
+        downside_std = (sum(r ** 2 for r in downside) / len(returns)) ** 0.5
+        if downside_std == 0:
+            return 0.0
+        return (mean - monthly_rf) / downside_std * (12 ** 0.5)
+
+    # --- Velas por operación ----------------------------------------------------
+
+    def _candle_duration(self) -> timedelta | None:
+        if not self.timeframe:
+            return None
+        return _TIMEFRAME_DURATIONS.get(self.timeframe)
+
+    def _avg_bars(self, records: list[TradeRecord]) -> float:
+        duration = self._candle_duration()
+        if duration is None or not duration.total_seconds():
+            return 0.0
+        holds = [r.hold_duration for r in records if r.hold_duration is not None]
+        if not holds:
+            return 0.0
+        avg_seconds = sum(h.total_seconds() for h in holds) / len(holds)
+        return avg_seconds / duration.total_seconds()
+
+    @property
+    def avg_bars_in_trades(self) -> float:
+        return self._avg_bars([t for t in self.trades.values() if t.exit_time is not None])
+
+    @property
+    def avg_bars_in_winners(self) -> float:
+        return self._avg_bars(
+            [t for t in self.trades.values() if t.exit_time is not None and (t.pnl or 0) > 0]
+        )
+
+    @property
+    def avg_bars_in_losers(self) -> float:
+        return self._avg_bars(
+            [t for t in self.trades.values() if t.exit_time is not None and (t.pnl or 0) <= 0]
+        )
+
     # --- Salida -------------------------------------------------------------
 
     def to_dict(self) -> dict:
@@ -398,6 +611,8 @@ class BacktestStats:
             "largest_win":           round(self.largest_win, 2),
             "largest_loss":          round(self.largest_loss, 2),
             "profit_factor":         round(self.profit_factor, 2) if self.profit_factor != float("inf") else None,
+            "gross_profit":          round(self.gross_profit, 2),
+            "gross_loss":            round(self.gross_loss, 2),
             "expectancy":            round(self.expectancy, 2),
             "avg_trade":             round(self.avg_trade, 2),
             "max_consecutive_wins":  self.max_consecutive_wins,
@@ -410,6 +625,16 @@ class BacktestStats:
             "apr":                   round(self.apr, 2),
             "max_drawdown":          round(self.max_drawdown, 2),
             "max_drawdown_pct":      round(self.max_drawdown_pct, 2),
+            "avg_drawdown":          round(self.avg_drawdown, 2),
+            "avg_drawdown_duration": str(self.avg_drawdown_duration),
+            "max_run_up":            round(self.max_run_up, 2),
+            "avg_run_up":            round(self.avg_run_up, 2),
+            "avg_run_up_duration":   str(self.avg_run_up_duration),
+            "sharpe_ratio":          round(self.sharpe_ratio, 2),
+            "sortino_ratio":         round(self.sortino_ratio, 2),
+            "avg_bars_in_trades":    round(self.avg_bars_in_trades, 2),
+            "avg_bars_in_winners":   round(self.avg_bars_in_winners, 2),
+            "avg_bars_in_losers":    round(self.avg_bars_in_losers, 2),
             "backtest_duration":        str(self.backtest_duration),
             "total_exposure":           str(self.total_exposure),
             "avg_hold_time":            str(self.avg_hold_time),
