@@ -19,18 +19,18 @@ requires-python = ">=3.11"
 # libreria: cambiar el commit AQUI y en web-server a la vez.
 dependencies = [
     "pandas>=2.0",
-    "luarix-exchange-library @ git+https://github.com/arielespinosa/luarix-exchange-library.git@8795d90b6533961dfc354c9e825bde4928cddd9a",
+    "luarix-exchange-library @ git+https://github.com/arielespinosa/luarix-exchange-library.git@main",
 ]
 
 [project.optional-dependencies]
 # Pasarelas a los extras de luarix-exchange-library, para que
 # `pip install luarix-trading-framework[binance]` siga funcionando igual que
 # antes de la extraccion.
-binance = ["luarix-exchange-library[binance] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@8795d90b6533961dfc354c9e825bde4928cddd9a"]
-bitunix = ["luarix-exchange-library[bitunix] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@8795d90b6533961dfc354c9e825bde4928cddd9a"]
-yahoo = ["luarix-exchange-library[yahoo] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@8795d90b6533961dfc354c9e825bde4928cddd9a"]
-mt5 = ["luarix-exchange-library[mt5] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@8795d90b6533961dfc354c9e825bde4928cddd9a"]
-all = ["luarix-exchange-library[all] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@8795d90b6533961dfc354c9e825bde4928cddd9a"]
+binance = ["luarix-exchange-library[binance] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@main"]
+bitunix = ["luarix-exchange-library[bitunix] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@main"]
+yahoo = ["luarix-exchange-library[yahoo] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@main"]
+mt5 = ["luarix-exchange-library[mt5] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@main"]
+all = ["luarix-exchange-library[all] @ git+https://github.com/arielespinosa/luarix-exchange-library.git@main"]
 test = ["pytest>=8.0"]
 
 [tool.setuptools.packages.find]
