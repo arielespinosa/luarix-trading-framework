@@ -263,9 +263,31 @@ class BacktestStats:
 
     @property
     def max_drawdown_pct(self) -> float:
-        if self.peak_capital == 0:
+        """`max_t (pico_t - eq_t) / pico_t`, con el pico VIGENTE en cada punto.
+
+        Antes era `max_drawdown / peak_capital`: el peor drawdown en dolares
+        dividido entre el pico GLOBAL de la curva. Eso **subestimaba el
+        riesgo** siempre que el maximo global llegara despues de la peor
+        caida, que es lo normal en una estrategia que gana. Sobre la curva
+        `100 -> 150 -> 75 -> 200 -> 150` reportaba 37,5 % (75/200) donde el
+        estandar son 50 % (75/150).
+
+        Y no basta con cambiar el denominador: el peor drawdown en DOLARES y
+        el peor en PORCENTAJE pueden ser tramos distintos (`100 -> 50` es el
+        50 % y 50 dolares; `1000 -> 900` es el 10 % y 100 dolares), asi que
+        esta metrica necesita su propio recorrido y no puede derivarse de
+        `max_drawdown`. Ver `tests/test_stats_drawdown.py`.
+        """
+        if not self.equity_curve:
             return 0.0
-        return self.max_drawdown / self.peak_capital * 100
+        peak = self.equity_curve[0][1]
+        worst = 0.0
+        for _, eq in self.equity_curve:
+            if eq > peak:
+                peak = eq
+            if peak:
+                worst = max(worst, (peak - eq) / peak)
+        return worst * 100
 
     @property
     def backtest_duration(self) -> timedelta:
