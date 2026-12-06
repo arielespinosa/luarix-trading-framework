@@ -1,8 +1,117 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import groupby
+
+#: Periodos por año con los que se anualiza el riesgo. 365 y no 252: cripto
+#: opera todos los días del año, fines de semana incluidos.
+PERIODS_PER_YEAR = 365
+
+#: La tasa libre de riesgo del producto, anual y en fracción. Se resta del
+#: retorno porque ganar un 3 % cuando un bono paga un 3 % no es mérito.
+#: Vive acá para que el motor y el marketplace no puedan usar dos distintas,
+#: que es exactamente lo que pasaba.
+DEFAULT_RISK_FREE_RATE = 0.02
+
+#: Cuántos retornos hacen falta para que una desviación típica signifique
+#: algo. Dos es el mínimo matemático (el estimador muestral divide por n-1);
+#: quien publique una cifra a un tercero debería pedir bastantes más.
+MIN_PERIODS_FOR_RISK = 2
+
+
+def annualized_sharpe(
+    returns: list[float],
+    *,
+    risk_free_rate: float,
+    periods_per_year: int = PERIODS_PER_YEAR,
+    min_periods: int = MIN_PERIODS_FOR_RISK,
+) -> float:
+    """Sharpe: exceso de retorno por unidad de volatilidad, anualizado.
+
+    `returns` son retornos en FRACCIÓN (0.01 = 1 %), uno por periodo, y
+    `risk_free_rate` es anual y también en fracción (0.02 = 2 %). La elección
+    de unidad no es cosmética: la tasa y los retornos tienen que estar en la
+    misma, y mezclarlas es el error clásico de esta fórmula.
+
+    **Es LA fórmula del producto, y vive sola en un sitio a propósito.** Antes
+    había tres implementaciones con la misma etiqueta -- el motor (mensual,
+    ×√12, con tasa), el marketplace (diaria, ×√365, sin tasa) y el Monte
+    Carlo (por operación) --, así que el MISMO backtest publicaba un Sharpe en
+    su página y otro distinto en su ficha. Eso no era una decisión de diseño:
+    eran tres momentos sin que ninguno mirara a los otros.
+
+    Devuelve `0.0` -- y no `None` -- cuando no hay muestra suficiente o la
+    volatilidad es nula, por compatibilidad con los consumidores de siempre.
+    """
+    if len(returns) < min_periods:
+        return 0.0
+    media = sum(returns) / len(returns)
+    rf_periodo = risk_free_rate / periods_per_year
+    varianza = sum((r - media) ** 2 for r in returns) / (len(returns) - 1)
+    desviacion = varianza ** 0.5
+    if desviacion == 0:
+        return 0.0
+    return (media - rf_periodo) / desviacion * (periods_per_year ** 0.5)
+
+
+def calmar_from(apr: float | None, max_drawdown_pct: float | None) -> float | None:
+    """Calmar: retorno anualizado dividido por el peor drawdown, las dos en %.
+
+    Es la metrica que habla el idioma de quien arriesga el dinero: no "cual es
+    tu desviacion tipica" sino **"cuanto puede dolerme esto, y me compensa"**.
+    Un Calmar de 2 dice que el retorno anual es el doble de la peor caida que
+    hubo que aguantar para conseguirlo.
+
+    `None` cuando falta alguno de los dos o cuando no hubo drawdown: ahi el
+    ratio no esta definido. No se devuelve un numero grande -- "insuperable" y
+    "no medible" no son lo mismo.
+
+    Funcion suelta, y no solo una propiedad de `BacktestStats`, porque el
+    mismo calculo lo necesitan el panel de una estrategia en vivo
+    (`strategies/live_performance.py`) y la migracion que recalculo las
+    corridas viejas. Tres copias de una formula es como nacio el problema que
+    este modulo viene a cerrar.
+    """
+    if apr is None or not max_drawdown_pct:
+        return None
+    return apr / max_drawdown_pct
+
+
+def annualized_sortino(
+    returns: list[float],
+    *,
+    risk_free_rate: float,
+    periods_per_year: int = PERIODS_PER_YEAR,
+    min_periods: int = MIN_PERIODS_FOR_RISK,
+) -> float | None:
+    """Sortino: como el Sharpe, pero castigando solo la volatilidad a la BAJA.
+
+    Es la corrección que importa para una estrategia de trading: al Sharpe le
+    molesta un día de +15 % tanto como uno de -15 %, y a nadie le dolió nunca
+    acertar. Aquí el denominador es la semidesviación -- solo los retornos
+    negativos suman al numerador de la varianza, pero se divide entre TODOS
+    los periodos, que es la definición estándar.
+
+    `None` cuando no hay ningún periodo en pérdida: sin volatilidad a la baja
+    el ratio no está definido. Antes devolvía `0.0`, y eso hacía que **la
+    mejor curva posible se viera como una estrategia plana** -- un 0 significa
+    "no compensa el riesgo", y no perder nunca es lo contrario de eso.
+
+    `None` y no infinito: el canal que lo publica ya trata estas métricas como
+    opcionales (`optional double` en el proto, columna nullable en la base),
+    así que "no está definido" ya tiene una representación. Un infinito
+    pediría un caso especial en cada consumidor y no sobrevive a un JSON.
+    """
+    if len(returns) < min_periods:
+        return 0.0
+    media = sum(returns) / len(returns)
+    rf_periodo = risk_free_rate / periods_per_year
+    bajada = [r for r in returns if r < 0]
+    semidesviacion = (sum(r ** 2 for r in bajada) / len(returns)) ** 0.5 if bajada else 0.0
+    if semidesviacion == 0:
+        return None
+    return (media - rf_periodo) / semidesviacion * (periods_per_year ** 0.5)
 
 #: Duración de UNA vela por timeframe -- para convertir `hold_duration` (un
 #: timedelta) a "velas" (`avg_bars_in_trades`/etc.) y para la comparación
@@ -39,7 +148,7 @@ class TradeRecord:
 class BacktestStats:
     def __init__(self, initial_capital: float, symbol: str = "",
                  start_time: datetime | None = None,
-                 risk_free_rate: float = 0.02, timeframe: str | None = None):
+                 risk_free_rate: float = DEFAULT_RISK_FREE_RATE, timeframe: str | None = None):
         self.symbol = symbol
         self.initial_capital = initial_capital
         self.capital = initial_capital
@@ -521,60 +630,61 @@ class BacktestStats:
 
     # --- Sharpe / Sortino -----------------------------------------------------
 
-    def _monthly_returns(self) -> list[float]:
-        """Retorno % mes a mes a partir de `equity_curve` -- el ÚLTIMO valor
-        de cada mes calendario (la curva ya viene en orden cronológico, así
-        que sobrescribir el bucket se queda con el más reciente). Misma
-        convención que TradingView (`strategy()`), que calcula Sharpe/Sortino
-        sobre retornos MENSUALES, no diarios ni por operación."""
+    def _daily_returns(self) -> list[float]:
+        """Retorno día a día, en FRACCIÓN, a partir de `equity_curve` -- el
+        último valor de cada día natural (la curva viene en orden
+        cronológico, así que sobrescribir el bucket se queda con el más
+        reciente).
+
+        Diario y no mensual (cambiado el 2026-12-06, decisión del dueño). El
+        motivo es estadístico y no de convención: Sharpe y Sortino estiman una
+        desviación típica, y con 12 puntos mensuales ese estimador tiene un
+        error enorme. Un año diario da ~365 observaciones, 30 veces más
+        muestra.
+
+        El coste conocido, por honestidad: anualizar con `√N` asume retornos
+        independientes, y una estrategia de tendencia los tiene
+        autocorrelacionados, lo que hace que `√365` **subestime** el riesgo.
+        La corrección estándar para eso (Lo, 2002; Newey-West) es un ajuste
+        sobre la serie diaria, no renunciar al 97 % de los datos.
+
+        Una estrategia que pasa días fuera del mercado no distorsiona esto:
+        sale `Sharpe ≈ √(días en mercado) × (μ/σ)`, o sea penalizada por estar
+        parada, que es lo correcto.
+        """
         if len(self.equity_curve) < 2:
             return []
-        buckets: dict[tuple[int, int], float] = {}
+        buckets: dict[date, float] = {}
         for t, v in self.equity_curve:
-            buckets[(t.year, t.month)] = v
+            buckets[t.date()] = v
         values = list(buckets.values())
         if len(values) < 2:
             return []
-        returns = []
-        for prev, curr in zip(values, values[1:]):
-            if prev:
-                returns.append((curr - prev) / prev * 100)
-        return returns
-
-    @staticmethod
-    def _stdev(values: list[float]) -> float:
-        if len(values) < 2:
-            return 0.0
-        mean = sum(values) / len(values)
-        variance = sum((v - mean) ** 2 for v in values) / (len(values) - 1)
-        return variance ** 0.5
+        return [(curr - prev) / prev for prev, curr in zip(values, values[1:]) if prev]
 
     @property
     def sharpe_ratio(self) -> float:
-        returns = self._monthly_returns()
-        if len(returns) < 2:
-            return 0.0
-        mean = sum(returns) / len(returns)
-        monthly_rf = self.risk_free_rate / 12 * 100
-        std = self._stdev(returns)
-        if std == 0:
-            return 0.0
-        return (mean - monthly_rf) / std * (12 ** 0.5)
+        return annualized_sharpe(self._daily_returns(), risk_free_rate=self.risk_free_rate)
 
     @property
-    def sortino_ratio(self) -> float:
-        returns = self._monthly_returns()
-        if len(returns) < 2:
-            return 0.0
-        mean = sum(returns) / len(returns)
-        monthly_rf = self.risk_free_rate / 12 * 100
-        downside = [r for r in returns if r < 0]
-        if not downside:
-            return 0.0
-        downside_std = (sum(r ** 2 for r in downside) / len(returns)) ** 0.5
-        if downside_std == 0:
-            return 0.0
-        return (mean - monthly_rf) / downside_std * (12 ** 0.5)
+    def sortino_ratio(self) -> float | None:
+        return annualized_sortino(self._daily_returns(), risk_free_rate=self.risk_free_rate)
+
+    @property
+    def calmar_ratio(self) -> float | None:
+        """Retorno anualizado dividido por el peor drawdown, las dos en %.
+
+        Es la métrica que habla el idioma de quien arriesga el dinero: no
+        "¿cuál es tu desviación típica?" sino **"¿cuánto puede dolerme esto, y
+        me compensa?"**. Un Calmar de 2 dice que el retorno anual es el doble
+        de la peor caída que hubo que aguantar para conseguirlo.
+
+        `None` cuando no hubo ningún drawdown: el ratio no está definido
+        (dividir por cero), igual que el Sortino de una curva que nunca
+        pierde. No se devuelve un número grande: "insuperable" y "no medible"
+        no son lo mismo.
+        """
+        return calmar_from(self.apr, self.max_drawdown_pct)
 
     # --- Velas por operación ----------------------------------------------------
 
@@ -653,7 +763,10 @@ class BacktestStats:
             "avg_run_up":            round(self.avg_run_up, 2),
             "avg_run_up_duration":   str(self.avg_run_up_duration),
             "sharpe_ratio":          round(self.sharpe_ratio, 2),
-            "sortino_ratio":         round(self.sortino_ratio, 2),
+            # `None` = el ratio no está definido: sin volatilidad a la baja el
+            # Sortino no tiene denominador, y sin drawdown el Calmar tampoco.
+            "sortino_ratio":         None if self.sortino_ratio is None else round(self.sortino_ratio, 2),
+            "calmar_ratio":          None if self.calmar_ratio is None else round(self.calmar_ratio, 2),
             "avg_bars_in_trades":    round(self.avg_bars_in_trades, 2),
             "avg_bars_in_winners":   round(self.avg_bars_in_winners, 2),
             "avg_bars_in_losers":    round(self.avg_bars_in_losers, 2),
